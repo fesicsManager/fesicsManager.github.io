@@ -147,9 +147,9 @@ function parseBlock(b){
       if (/^다시/.test(l)){ a2 = afterColon(l); c2 = pick(l, /\(([^)]+)\)/); }
     });
     var cells = sky
-      ? [{k:'처음 낮', at:c1, v:pick(a1, /낮의 길이\s*([^,]+)/)},
+      ? [{k:'처음 낮', at:c1, v:pick(a1, /낮의 길이\s*(\d+\s*시간\s*\d+\s*분)/)},
          {k:'처음 남중', u:'°', at:c1, v:pick(a1, /남중 고도\s*([0-9.\-]+)/)},
-         {k:'다시 낮', at:c2, v:pick(a2, /낮의 길이\s*([^,]+)/)},
+         {k:'다시 낮', at:c2, v:pick(a2, /낮의 길이\s*(\d+\s*시간\s*\d+\s*분)/)},
          {k:'다시 남중', u:'°', at:c2, v:pick(a2, /남중 고도\s*([0-9.\-]+)/)}]
       : [{k:'처음 a', u:'cm', at:c1, v:pick(a1, /a\s*=\s*([0-9.\-]+)/)},
          {k:'처음 b', u:'cm', at:c1, v:pick(a1, /b\s*=\s*([0-9.\-]+)/)},
@@ -189,9 +189,9 @@ function parseBlock(b){
     });
     return {lab:'하늘', team:teamOf(head), raw:text,
       cells:[
-        {k:'하지 낮', at:suLat, v:pick(su, /낮의 길이\s*([^,]+)/)},
+        {k:'하지 낮', at:suLat, v:pick(su, /낮의 길이\s*(\d+\s*시간\s*\d+\s*분)/)},
         {k:'하지 남중', u:'°', at:suLat, v:pick(su, /남중 고도\s*([0-9.\-]+)/)},
-        {k:'동지 낮', at:wiLat, v:pick(wi, /낮의 길이\s*([^,]+)/)},
+        {k:'동지 낮', at:wiLat, v:pick(wi, /낮의 길이\s*(\d+\s*시간\s*\d+\s*분)/)},
         {k:'동지 남중', u:'°', at:wiLat, v:pick(wi, /남중 고도\s*([0-9.\-]+)/)}
       ],
       lats: {su: latNum(suLat), wi: latNum(wiLat)},
@@ -282,9 +282,15 @@ function latNum(s){
   }
   return null;
 }
+/* 아이들이 전각 숫자(１２３)나 천 단위 쉼표(1,300)를 넣으면 1 mA 로 읽혀
+   「1.5 V와 5 Ω이면 300 mA」 같은 엉뚱한 안내가 나왔다 (261203) */
+function plainNum(v){
+  return (v || '').replace(/[０-９]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
+                  .replace(/(\d),(?=\d{3}(\D|$))/g, '$1');
+}
 function num(v){
   if (!v) return null;
-  var x = parseFloat(v);
+  var x = parseFloat(plainNum(v));
   return isFinite(x) ? x : null;
 }
 function hm(v){                 /* '14시간 45분' → 885 */
@@ -477,7 +483,7 @@ function render(){
       html += '<td class="left">' + esc(r.cond || '—') + '</td>'
             + '<td class="left">' + (r.concl ? esc(r.concl) : '<span class="miss">없음</span>') + '</td>'
             + '<td class="flag">' + (flags.length ? esc(flags.join(' · ')) : '')
-            + why.map(function(t){ return '<div class="why">' + esc(t) + '</div>'; }).join('')
+            + why.map(function(t){ return '<div class="why">' + esc(t.replace(/^값 확인 필요 · /, '')) + '</div>'; }).join('')
             + '</td></tr>';
     });
     html += '</table>';
@@ -487,19 +493,44 @@ function render(){
   $('outCard').classList.remove('hidden');
 }
 
+/* 조 머리글 — 이 줄이 덩이 가운데서 나오면 거기서부터 새 조다 */
+var HEAD = /^(\[빛 실험대|\[하늘 실험실|\d+\s*조(\s|·|,|$))/;
+/* 과제방에서 긁으면 빈 줄이 없어져 두 조가 한 덩이로 붙는다. 그러면 뒤 조가
+   말없이 버려졌다 — 빈 줄이 없어도 머리글에서 끊는다 (261203) */
+function cutBlocks(blocks){
+  var out = [];
+  blocks.forEach(function(b){
+    var cur = [];
+    b.split('\n').forEach(function(l, i){
+      if (i && HEAD.test(l.trim()) && cur.join('\n').trim()){ out.push(cur.join('\n')); cur = []; }
+      cur.push(l);
+    });
+    if (cur.join('\n').trim()) out.push(cur.join('\n'));
+  });
+  return out;
+}
+
 function run(){
   var text = $('raw').value.replace(/\r/g, '');
   try { localStorage.setItem(KEY, text); } catch (e) {}
-  var blocks = text.split(/\n\s*\n/).map(function(b){ return b.trim(); })
-                   .filter(function(b){ return b; });
+  var blocks = cutBlocks(plainNum(text).split(/\n\s*\n/).map(function(b){ return b.trim(); })
+                   .filter(function(b){ return b; }));
   if (!blocks.length){ msg('붙여넣은 글이 없어요. 조와 조 사이는 빈 줄로 띄우세요.'); return; }
   parsed = blocks.map(parseBlock).filter(Boolean);
   /* '5덩이를 펼쳤어요' 만 떠서, 긁어 올 때 한 조가 통째로 빠져도 알 수 없었다.
      붙인 덩이 수와 제대로 읽은 조 수를 나란히 적는다 (261128, 24차) */
   var ok = parsed.filter(function(r){ return r.lab !== '모름' && r.team; }).length;
   var bad = blocks.length - ok;
+  /* 같은 조 번호가 둘이면 발표 화면과 '혼자 다른 값' 셈이 어긋난다 (261203) */
+  var seen = {}, dup = [];
+  parsed.forEach(function(r){
+    if (!r.team) return;
+    if (seen[r.team] && dup.indexOf(r.team) < 0) dup.push(r.team);
+    seen[r.team] = 1;
+  });
   msg(blocks.length + '건 중 ' + ok + '조를 읽었어요.'
-      + (bad ? ' ' + bad + '건은 형식을 확인해 주세요 — 조 번호나 머리글이 없는 글입니다.' : ''));
+      + (bad ? ' ' + bad + '건은 형식을 확인해 주세요 — 조 번호나 머리글이 없는 글입니다.' : '')
+      + (dup.length ? ' ' + dup.join('·') + ' 가 두 번 들어왔어요 — 같은 글을 거듭 붙였는지, 조 번호를 잘못 적었는지 보세요.' : ''));
   render();
 }
 
@@ -610,5 +641,5 @@ try {
   if (saved){ $('raw').value = saved; run(); }
 } catch (e) {}
 </script>
-<!-- labKit:start --><script src="/fesicsExternal/labkit.js?v=62b565440c05" defer></script><!-- labKit:end --></body>
+<!-- 교사용 쪽이라 labkit(예측 상자·사용법 안내)을 넣지 않는다. 다시 넣지 말 것 (261203) --></body>
 </html>
