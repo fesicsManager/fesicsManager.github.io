@@ -52,8 +52,19 @@
   .shAt{font-weight:400;color:#6b7f7c;font-size:15px;margin-top:2px;}
   .shTab td{font-size:32px;font-weight:700;}
   .shConcl{margin-top:12px;font-size:24px;}
+  /* 모아 보기 표에서는 「값 확인 필요」였는데 반 앞에 띄운 카드에서는 다른 값과
+     똑같이 보였다. 셈한 값은 적지 않는다 — 어디를 볼지만 알려 준다 (261207, 30차 2번) */
+  .shWarn{display:inline-block;margin-left:10px;font-size:15px;font-weight:700;
+    color:var(--warn);border:1.5px solid var(--warn);border-radius:6px;padding:1px 7px;
+    vertical-align:middle;}
+  .shNote{margin-top:10px;font-size:18px;font-weight:700;color:var(--warn);}
+  .shMiss{color:var(--warn);font-weight:700;}
+  /* 발표 화면을 닫는 순간 교사용 표가 반 앞에 드러나, 조 번호와 이름이 보였다
+     (261207, 30차 4·5번) */
+  #hidBar{margin-top:14px;}
   #show.hideConcl .shConcl{visibility:hidden;}
-  #shAsk{max-width:1100px;margin:26px auto 0;font-size:28px;font-weight:700;
+  /* 질문이 카드 아래에 있어 토론 중에 보이지 않았다 — 위로 올린다 (261207, 30차 3번) */
+  #shAsk{max-width:1100px;margin:0 auto 22px;font-size:28px;font-weight:700;
     color:var(--teal);text-align:center;}
   @media print{
     body{background:#fff;padding:0;}
@@ -81,6 +92,15 @@
     <p class="msg" id="msg"></p>
   </div>
 
+  <div class="card hidden" id="hidCard">
+    <h2>표를 가려 두었어요</h2>
+    <p class="hint">발표 화면을 닫으면 조 번호와 이름이 적힌 교사용 표가 반 앞에 드러났습니다.
+       교실 화면을 그대로 띄우고 있다면, 띄울 것을 내린 뒤에 표를 보세요.</p>
+    <div class="btns" id="hidBar">
+      <button type="button" id="bShowTable">표 보기</button>
+    </div>
+  </div>
+
   <div class="card hidden" id="outCard">
     <h2 id="outTitle">펼친 결과</h2>
     <div id="tables"></div>
@@ -102,11 +122,13 @@
 <!-- 반 앞에 띄울 화면. 원본 표가 뒤에 비치면 실명이 보여 교실에서 못 썼다 (261127, 24차) -->
 <div id="show" class="hidden">
   <div class="shBar">
+    <button type="button" id="shPrev">◀ 앞 기록</button>
+    <button type="button" id="shNext">다음 기록 ▶</button>
     <button type="button" id="shToggle">결론 보이기</button>
     <button type="button" id="shClose">닫기 (Esc)</button>
   </div>
-  <div id="shBody"></div>
   <p id="shAsk"></p>
+  <div id="shBody"></div>
 </div>
 
 <script>
@@ -603,6 +625,7 @@ function render(){
   $('tables').innerHTML = html;
   $('outTitle').textContent = '펼친 결과 — 모두 ' + parsed.length + '조';
   $('outCard').classList.remove('hidden');
+  $('hidCard').classList.add('hidden');
 }
 
 /* 조 머리글 — 이 줄이 덩이 가운데서 나오면 거기서부터 새 조다 */
@@ -667,6 +690,66 @@ $('bClear').onclick = function(){
   try { localStorage.removeItem(KEY); } catch (e) {}
   msg('지웠어요.');
 };
+/* 어느 칸이 「값 확인 필요」인지 — 안내 글이 적어 둔 기록값으로 가린다.
+   셈한 값은 카드에 쓰지 않는다. 학생이 조건을 찾아 스스로 셈할 자리라서다. */
+function whyOn(why, c){
+  if (!c.v) return false;
+  var v = String(c.v);
+  for (var i = 0; i < why.length; i++)
+    if (why[i].indexOf('기록은 ' + v) >= 0 || why[i].indexOf('= ' + v + ' cm 는') >= 0) return true;
+  return false;
+}
+var showPick = [], showLab = '';
+function openShow(picked){
+  var label = 'ABCDEFGHIJKLMN';
+  var ask = ($('ask').value || '').trim();
+  var html = '', rows = [];
+  picked.forEach(function(i){
+    var r = parsed.filter(function(x){ return x.idx === i; })[0];
+    if (r) rows.push(r);
+  });
+  if (!rows.length) return false;
+  rows.forEach(function(r, n){
+    var why = checkRow(r);
+    var cond = (r.cond || '').trim();
+    /* 조건 칸이 '-' 로 떠서 빈칸인 줄 몰랐다 — 빈칸 자체가 토론거리다 (30차 5번) */
+    var bare = !cond || cond === '-';
+    html += '<div class="shCol"><div class="shName">〈' + label[n] + '〉</div>'
+          + '<div class="shCond' + (bare ? ' shMiss' : '') + '">'
+          + (bare ? '같게 둔 조건 미기록' : esc(cond)) + '</div><table class="shTab">';
+    var lastAt = '', marked = false;
+    r.cells.forEach(function(c){
+      /* 네 줄에 같은 조건을 되풀이하면 읽기 나쁘다 — 바뀌는 자리에만 적는다 */
+      var show = c.at && c.at !== lastAt;
+      if (c.at) lastAt = c.at;
+      var warn = whyOn(why, c);
+      if (warn) marked = true;
+      html += '<tr><th>' + esc(c.k) + (c.u ? ' <span class="shUnit">(' + esc(c.u) + ')</span>' : '')
+            + (show ? '<div class="shAt">' + esc(c.at) + '</div>' : '')
+            + '</th><td>' + (c.v ? esc(c.v) : '—')
+            + (warn ? '<span class="shWarn">값 확인 필요</span>' : '') + '</td></tr>';
+    });
+    html += '</table>';
+    /* 셈과 상관없는 안내(두 가지를 한꺼번에 바꿨어요·바꾼 것이 없어요)는 그대로 띄운다 */
+    var notes = why.filter(function(t){ return t.indexOf('값 확인 필요 · ') !== 0
+                                           && t.indexOf('장면 확인 · ') !== 0; });
+    if (!marked && why.length && !notes.length)
+      notes = ['값 확인 필요 — 모아 보기 표에서 어느 값인지 보세요.'];
+    notes.forEach(function(t){ html += '<div class="shNote">' + esc(t) + '</div>'; });
+    html += '<div class="shConcl">'
+          + (r.concl ? esc(maskNames(r.concl)) : '결론 없음') + '</div></div>';
+  });
+  $('shBody').innerHTML = html;
+  $('shAsk').textContent = ask;
+  $('shAsk').style.display = ask ? '' : 'none';
+  $('hidCard').classList.add('hidden');
+  $('show').classList.remove('hidden');
+  $('show').classList.add('hideConcl');
+  $('shToggle').textContent = '결론 보이기';
+  document.body.style.overflow = 'hidden';
+  showPick = picked.slice();
+  return true;
+}
 $('bAnon').onclick = function(){
   var picked = [];
   var boxes = $('tables').querySelectorAll('input[type=checkbox]');
@@ -674,35 +757,32 @@ $('bAnon').onclick = function(){
     if (boxes[i].checked) picked.push(+boxes[i].getAttribute('data-i'));
   if (!picked.length){ msg('먼저 보여 줄 조를 골라 주세요. 둘을 고르면 견주기 좋아요.'); return; }
   if (picked.length > 3){ msg('한 화면에는 세 조까지 띄울 수 있어요.'); return; }
-  var label = 'ABCDEFGHIJKLMN';
-  var ask = ($('ask').value || '').trim();
-  var html = '';
-  picked.forEach(function(i, n){
-    var r = parsed.filter(function(x){ return x.idx === i; })[0];
-    if (!r) return;
-    html += '<div class="shCol"><div class="shName">〈' + label[n] + '〉</div>'
-          + '<div class="shCond">' + esc(r.cond || '조건 적지 않음') + '</div><table class="shTab">';
-    var lastAt = '';
-    r.cells.forEach(function(c){
-      /* 네 줄에 같은 조건을 되풀이하면 읽기 나쁘다 — 바뀌는 자리에만 적는다 */
-      var show = c.at && c.at !== lastAt;
-      if (c.at) lastAt = c.at;
-      html += '<tr><th>' + esc(c.k) + (c.u ? ' <span class="shUnit">(' + esc(c.u) + ')</span>' : '')
-            + (show ? '<div class="shAt">' + esc(c.at) + '</div>' : '')
-            + '</th><td>' + (c.v ? esc(c.v) : '—') + '</td></tr>';
-    });
-    html += '</table><div class="shConcl' + (ask ? '' : '') + '">'
-          + (r.concl ? esc(maskNames(r.concl)) : '결론 없음') + '</div></div>';
-  });
-  $('shBody').innerHTML = html;
-  $('shAsk').textContent = ask;
-  $('shAsk').style.display = ask ? '' : 'none';
-  $('show').classList.remove('hidden');
-  $('show').classList.add('hideConcl');
-  $('shToggle').textContent = '결론 보이기';
-  document.body.style.overflow = 'hidden';
-  msg('발표 화면을 열었어요. 결론은 먼저 가려 두었으니, 읽어 보고 [결론 보이기] 를 누르세요.');
+  if (!openShow(picked)) return;
+  /* 소재를 바꿔도 앞 소재의 질문이 그대로 남아 있었다 (261207, 30차 3번) */
+  var lab = (parsed.filter(function(x){ return x.idx === picked[0]; })[0] || {}).lab || '';
+  var moved = showLab && lab && lab !== showLab && ($('ask').value || '').trim();
+  showLab = lab;
+  msg('발표 화면을 열었어요. 결론은 먼저 가려 두었으니, 읽어 보고 [결론 보이기] 를 누르세요.'
+    + ' 띄운 채로 [다음 기록 ▶] 을 누르면 표를 거치지 않고 다음 기록으로 넘어가요.'
+    + (moved ? ' 소재가 바뀌었어요 — 토론 질문도 바꿀지 보세요.' : ''));
 };
+/* 조를 바꾸려면 닫고 고르고 다시 열어야 했다 — 그 사이 교사용 표가 반 앞에 드러났다.
+   띄운 채로 한 칸씩 밀어 준다 (261207, 30차 4번) */
+function slide(step){
+  var pool = parsed.filter(function(r){ return r.lab === showLab; })
+                   .map(function(r){ return r.idx; }).sort(function(a, b){ return a - b; });
+  if (!pool.length) return;
+  var at = showPick.map(function(i){ return pool.indexOf(i); });
+  if (at.indexOf(-1) >= 0) return;
+  var lo = Math.min.apply(null, at) + step, hi = Math.max.apply(null, at) + step;
+  if (lo < 0 || hi > pool.length - 1){
+    msg(step < 0 ? '이 소재의 첫 기록이에요.' : '이 소재의 마지막 기록이에요.');
+    return;
+  }
+  openShow(at.map(function(k){ return pool[k + step]; }));
+}
+$('shPrev').onclick = function(){ slide(-1); };
+$('shNext').onclick = function(){ slide(1); };
 /* 결론에 이름이 섞여 들어오는 일이 있다 — 반 앞에 띄우기 전에 가린다 */
 function maskNames(t){
   return t.split(' / ').map(function(one){
@@ -716,6 +796,15 @@ $('shToggle').onclick = function(){
 $('shClose').onclick = function(){
   $('show').classList.add('hidden');
   document.body.style.overflow = '';
+  /* 닫는 순간 조 번호와 이름이 반 앞에 드러났다 (261207, 30차 4번) */
+  if (!$('outCard').classList.contains('hidden')){
+    $('outCard').classList.add('hidden');
+    $('hidCard').classList.remove('hidden');
+  }
+};
+$('bShowTable').onclick = function(){
+  $('hidCard').classList.add('hidden');
+  $('outCard').classList.remove('hidden');
 };
 document.addEventListener('keydown', function(ev){
   if (ev.key === 'Escape' && !$('show').classList.contains('hidden')) $('shClose').click();
