@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script id="fxRafThrottle">
+(function(){
+  if (window.__fxRafThrottled) return; window.__fxRafThrottled = true;
+  var raf = window.requestAnimationFrame.bind(window), last = Date.now(), lastFrame = 0;
+  function poke(){ last = Date.now(); }
+  ['pointerdown','pointermove','keydown','touchstart','wheel','scroll','input','change','click'].forEach(function(ev){
+    window.addEventListener(ev, poke, {passive:true, capture:true});
+  });
+  window.requestAnimationFrame = function(cb){
+    var idle = Date.now() - last;
+    if (idle < 20000) return raf(cb);
+    var minGap = idle < 120000 ? 50 : 200;          /* 20 fps, then 5 fps while idle */
+    return raf(function(ts){
+      var now = performance.now();
+      if (now - lastFrame >= minGap){ lastFrame = now; cb(ts); }
+      else window.requestAnimationFrame(cb);
+    });
+  };
+})();
+</script>
+<meta charset="UTF-8">
+<!-- labgen:certEngEm1 -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>유전체 경계를 넘어도 전계는 그대로인가 | 전기기사 전기자기학 ①</title>
+<script src="/fesicsExternal/fxbig.js?v=f9e4c66f1f3d"></script>
+<style>
+:root{
+  --ink:#1E2833; --sub:#4A5868; --line:#D4DCE5; --paper:#FFFFFF; --bg:#EEF2F6; --dot:#C3CDD9;
+  --pri:#2B5FA3; --pri-d:#1F4B85; --pri-soft:rgba(43,95,163,.16);
+  --ep:#3867B0; --ek:#E08A2E; --heat:#C8463D;
+}
+html{font-size:21px}
+@media (max-width:760px){html{font-size:20px}}
+@media (max-width:420px){html{font-size:19px}}
+*{box-sizing:border-box}
+body{
+  margin:0; color:var(--ink); font-size:1rem; line-height:1.55; word-break:keep-all; overflow-wrap:anywhere;
+  font-family:"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;
+  background-color:var(--bg);
+  background-image:radial-gradient(var(--dot) 1.2px, transparent 1.4px);
+  background-size:22px 22px;
+}
+.container{width:97%; max-width:1840px; margin:0 auto; padding:1.2rem 0 2.5rem}
+header h1{font-size:1.6rem; margin:0 0 .35rem; letter-spacing:-.01em; line-height:1.3}
+header p{margin:0; color:var(--sub); max-width:62ch}
+
+/* 탭 */
+.tabs{display:flex; gap:.5rem; margin:1.1rem 0 1rem; flex-wrap:wrap}
+.tab{
+  font:inherit; font-weight:700; padding:.55rem 1.1rem; border-radius:999px; cursor:pointer;
+  border:2px solid var(--line); background:var(--paper); color:var(--sub);
+  transition:background .18s, color .18s, border-color .18s, transform .12s, filter .18s;
+}
+.tab:hover{border-color:var(--pri); color:var(--pri); transform:translateY(-1px)}
+.tab:active{transform:translateY(1px) scale(.98)}
+.tab[aria-selected="true"]{background:var(--pri); border-color:var(--pri); color:#fff}
+.tab[aria-selected="true"]:hover{filter:brightness(1.08); color:#fff}
+.panel[hidden]{display:none}
+
+/* 레이아웃 */
+.lab{display:grid; grid-template-columns:minmax(400px,480px) minmax(0,1fr); gap:1rem; align-items:start}
+@media (max-width:640px){.lab{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:1rem}
+.card + .card{margin-top:1rem}
+.card h2{font-size:1.15rem; margin:0 0 .6rem; line-height:1.35}
+.note{color:var(--sub); font-size:.95rem; margin:.6rem 0 0}
+
+#scene{width:100%; height:320px; display:block; border-radius:10px; background:#F7F9FC}
+
+/* 에너지 막대 */
+.ebar{display:flex; height:30px; border-radius:8px; overflow:hidden; background:#E6EBF1; margin-top:.8rem}
+.ebar div{height:100%; transition:none}
+.ebar .ep{background:var(--ep)} .ebar .ek{background:var(--ek)} .ebar .ht{background:var(--heat)}
+.elegend{display:grid; grid-template-columns:repeat(3,1fr); gap:.3rem; margin-top:.45rem; font-size:.95rem}
+.elegend > span{display:flex; align-items:flex-start; gap:.35rem; line-height:1.3}
+.elegend > span > span{display:block}
+.elegend i{width:14px; height:14px; border-radius:3px; flex:none; margin-top:.2rem}
+.elegend b{display:block; font-variant-numeric:tabular-nums}
+
+/* 조작부 */
+.ctrl{margin-bottom:.75rem}
+.ctrl .row{display:flex; justify-content:space-between; align-items:baseline}
+.ctrl .val{font-weight:700; color:var(--pri); font-variant-numeric:tabular-nums}
+input[type=range]{
+  -webkit-appearance:none; appearance:none; width:100%; height:30px; margin:0;
+  background:transparent; cursor:pointer; touch-action:manipulation; --p:50%;
+}
+input[type=range]:focus{outline:none}
+input[type=range]:focus-visible{outline:3px solid var(--pri-soft); outline-offset:2px; border-radius:6px}
+input[type=range]::-webkit-slider-runnable-track{
+  height:8px; border-radius:4px;
+  background:linear-gradient(to right, var(--pri) var(--p), #D5DDE6 var(--p));
+}
+input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none; width:24px; height:24px; border-radius:50%; margin-top:-8px;
+  background:#fff; border:3px solid var(--pri); transition:transform .15s, box-shadow .15s;
+}
+input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12); box-shadow:0 0 0 6px var(--pri-soft)}
+input[type=range]:active::-webkit-slider-thumb{transform:scale(1.22); box-shadow:0 0 0 9px var(--pri-soft)}
+input[type=range]::-moz-range-track{height:8px; border-radius:4px; background:#D5DDE6}
+input[type=range]::-moz-range-progress{height:8px; border-radius:4px; background:var(--pri)}
+input[type=range]::-moz-range-thumb{
+  box-sizing:border-box; width:24px; height:24px; border-radius:50%;
+  background:#fff; border:3px solid var(--pri); transition:transform .15s, box-shadow .15s;
+}
+input[type=range]:hover::-moz-range-thumb{transform:scale(1.12); box-shadow:0 0 0 6px var(--pri-soft)}
+input[type=range]:active::-moz-range-thumb{transform:scale(1.22); box-shadow:0 0 0 9px var(--pri-soft)}
+input[type=range]:disabled{cursor:not-allowed; opacity:.45}
+input[type=range]:disabled::-webkit-slider-thumb{transform:none; box-shadow:none}
+
+.seg{display:grid; grid-template-columns:1fr 1fr; gap:.45rem}
+.seg button{
+  font:inherit; font-size:.95rem; text-align:left; line-height:1.3; padding:.5rem .6rem; cursor:pointer;
+  border:2px solid var(--line); border-radius:10px; background:#fff; color:var(--ink);
+  transition:border-color .18s, background .18s, transform .12s;
+}
+.seg button small{display:block; color:var(--sub); font-size:.95rem; font-variant-numeric:tabular-nums}
+.seg button:hover:not(:disabled){border-color:var(--pri); transform:translateY(-1px)}
+.seg button:active:not(:disabled){transform:translateY(1px) scale(.98)}
+.seg button[aria-pressed="true"]{border-color:var(--pri); background:#EAF1FA}
+.seg button:disabled{cursor:not-allowed; opacity:.5}
+
+.actions{display:flex; gap:.6rem; margin-top:1rem; flex-wrap:wrap}
+.btn{
+  font:inherit; font-weight:700; padding:.65rem 1.2rem; border-radius:12px; cursor:pointer;
+  border:2px solid var(--pri); background:var(--pri); color:#fff;
+  transition:filter .18s, transform .12s, background .18s, color .18s, opacity .18s;
+}
+.btn:hover:not(:disabled){filter:brightness(1.1); transform:translateY(-2px)}
+.btn:active:not(:disabled){transform:translateY(1px) scale(.97)}
+.btn.ghost{background:#fff; color:var(--pri)}
+.btn.ghost:hover:not(:disabled){background:#EAF1FA; filter:none}
+.btn.warn{background:#fff; color:#A33A32; border-color:#E0B4AF}
+.btn.warn:hover:not(:disabled){background:#FBEDEB; filter:none}
+.btn:disabled{opacity:.45; cursor:not-allowed}
+button:focus-visible{outline:3px solid var(--pri-soft); outline-offset:2px}
+
+/* 측정 결과 */
+.stats{display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:.5rem .9rem; margin:0}
+.stats div{border-left:4px solid var(--line); padding:.15rem 0 .15rem .6rem}
+.stats dt{color:var(--sub); font-size:.95rem}
+.stats dd{margin:0; font-weight:700; font-size:1.15rem; font-variant-numeric:tabular-nums}
+.stats .c-ep{border-color:var(--ep)} .stats .c-ek{border-color:var(--ek)} .stats .c-ht{border-color:var(--heat)}
+.msg{padding:.7rem .9rem; border-radius:10px; background:#F3F6FA; color:var(--sub); margin:0}
+.msg.stop{background:#FBEFE3; color:#8A4B12}
+
+/* 기록 표 */
+.tablewrap{max-height:430px; overflow:auto; border:1px solid var(--line); border-radius:10px}
+table{border-collapse:collapse; width:100%; font-size:.95rem; font-variant-numeric:tabular-nums}
+th,td{padding:.4rem .6rem; text-align:right; white-space:nowrap; border-bottom:1px solid #E8EDF2}
+th{position:sticky; top:0; background:#E9EFF6; z-index:1; font-weight:700}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+tbody tr:hover{background:#F5F8FB}
+.empty td{text-align:center; color:var(--sub); padding:1.2rem}
+.dotc{display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:.35rem; vertical-align:-1px}
+
+/* 데이터 검증 */
+.vgrid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem}
+@media (max-width:640px){.vgrid{grid-template-columns:minmax(0,1fr)}}
+.vgrid .card + .card{margin-top:0}
+.chart{width:100%; height:300px; display:block}
+.legend{display:flex; flex-wrap:wrap; gap:.4rem 1rem; font-size:.95rem; margin:0 0 1rem}
+.legend span{display:flex; align-items:center}
+.readout{margin:.6rem 0 0; padding:0; list-style:none}
+.readout li{padding:.2rem 0; font-variant-numeric:tabular-nums}
+.ask{margin:.6rem 0 0; color:var(--sub); font-size:.95rem}
+.shortage{text-align:center; padding:2.2rem 1rem}
+.shortage strong{display:block; font-size:1.3rem; margin-bottom:.4rem}
+.mtable{margin-top:.6rem}
+.mtable table{font-size:.95rem}
+.mtable h3{font-size:1rem; margin:.8rem 0 .3rem}
+
+@media (prefers-reduced-motion:reduce){*{transition:none !important}}
+.seg.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.seg.c4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.seg.c4 button{text-align:center; padding:.5rem .3rem}
+.center td,.center th{text-align:center !important}
+.inlegend{display:flex; flex-wrap:wrap; gap:.3rem 1rem; font-size:.95rem; margin:0 0 .4rem}
+.inlegend span{display:flex; align-items:center}
+.gap-top{margin-top:.6rem}
+.wrap td{white-space:normal; text-align:left !important}
+.hbars{display:grid; gap:.5rem; margin:.4rem 0}
+.hb{display:grid; grid-template-columns:minmax(0,9rem) minmax(0,1fr) auto; gap:.6rem; align-items:center}
+.hb .ht{height:18px; background:#E6EBF1; border-radius:6px; overflow:hidden}
+.hb .ht i{display:block; height:100%}
+.hb b{font-variant-numeric:tabular-nums}
+</style>
+<style id="fxPrincipleCss">
+.fx-principle{display:none}
+.fx-principle.fx-open{display:block}
+.fx-hide{display:none!important}
+.fx-p-card{background:#fff;border:1px solid #d9e2e0;border-radius:16px;padding:20px 22px;margin:0 0 20px;line-height:1.75;font-size:1rem;color:#173238;box-shadow:0 4px 18px rgba(23,50,56,.06)}
+.fx-p-card h2{margin:0 0 14px;font-size:1.3rem;color:#173238}
+.fx-p-card h3{margin:20px 0 6px;font-size:1.08rem;color:#22707c}
+.fx-p-card p{margin:6px 0}
+.fx-p-card ul,.fx-p-card ol{margin:6px 0 6px 20px;padding:0}
+.fx-p-card li{margin:3px 0}
+.fx-p-card .fx-formula{display:inline-block;font-family:"IBM Plex Mono",Consolas,monospace;background:#eef2f0;border-radius:8px;padding:2px 9px;margin:2px 0;white-space:nowrap}
+.fx-p-card .fx-note{background:#fff7e8;border-left:4px solid #d98e3b;border-radius:8px;padding:10px 14px;margin:14px 0}
+.fx-p-card .fx-model{background:#eef6f7;border-left:4px solid #2f8f9d;border-radius:8px;padding:10px 14px;margin:14px 0}
+.fx-p-card table{border-collapse:collapse;margin:8px 0;font-size:.95rem}
+.fx-p-card th,.fx-p-card td{border:1px solid #d9e2e0;padding:5px 10px;text-align:left}
+.fx-p-card th{background:#eef2f0}
+.fx-p-details{margin:24px 0 0}
+.fx-p-details>summary{cursor:pointer;font-weight:700;font-size:1.1rem;padding:12px 16px;background:#eef6f7;border:1px solid #d9e2e0;border-radius:12px;color:#173238}
+.fx-p-details[open]>summary{border-radius:12px 12px 0 0}
+.fx-p-details .fx-p-card{border-radius:0 0 16px 16px;border-top:none}
+@media (max-width:640px){.fx-p-card{padding:16px 14px;font-size:.96rem}.fx-p-card .fx-formula{white-space:normal;max-width:100%}.fx-p-card table{display:block;max-width:100%;overflow-x:auto}}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>유전체 경계를 넘어도 전계는 그대로인가</h1>
+    <p>공기 쪽 전계 E₁ = 1000 V/m가 유전체 경계면으로 들어가요(경계면에 진전하는 없어요). <b>유전체 비유전율 εr₂</b>와 <b>입사각 θ₁</b>(경계면의 법선과 이루는 각)을 고르고 <b>측정하기</b>를 누르면 유전체 속 전계 E₂와 굴절각 θ₂, 전속밀도가 나와요. 경계를 넘어도 전계가 그대로인지 확인해 보세요.<br><span style="font-size:.9em;color:#a86825">※ 전속밀도의 법선 성분 D₁cosθ₁ = D₂cosθ₂, 전계의 접선 성분 E₁sinθ₁ = E₂sinθ₂, ε₀ = 8.855×10⁻¹² F/m로 계산한 값이에요.</span></p>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-explore" aria-selected="true" aria-controls="panel-explore">🔬 자유 탐구</button>
+    <button class="tab" role="tab" id="tab-verify" aria-selected="false" aria-controls="panel-verify">✅ 데이터 검증</button>
+  </div>
+
+<section id="fxPrinciple" class="fx-principle" hidden aria-label="전기 원리">
+<div class="fx-p-card">
+<h2>📖 전기 원리 — 어떤 원리로 이렇게 될까?</h2>
+<h3>🔑 핵심 원리 — 이어지는 것은 D의 법선 성분과 E의 접선 성분</h3>
+<p>경계면에 진전하가 없으면 경계조건은 두 줄이에요. <b>전속밀도의 법선 성분</b>이 같고, <b>전계의 접선 성분</b>이 같아요. 수직으로 들어가면 접선 성분이 없으니 D가 그대로이고, D = εE 이므로 전계는 비유전율만큼 줄어요.</p>
+<p><span class="fx-formula">D₁cosθ₁ = D₂cosθ₂ · E₁sinθ₁ = E₂sinθ₂ · tanθ₂ / tanθ₁ = ε₂ / ε₁</span></p>
+<table><tr><th>유전체 εr₂</th><th>입사각 θ₁</th><th>유전체 속 전계 E₂</th><th>굴절각 θ₂</th></tr>
+<tr><td>1 (공기)</td><td>0°</td><td>1000 V/m</td><td>0°</td></tr>
+<tr><td>2</td><td>0°</td><td>500 V/m</td><td>0°</td></tr>
+<tr><td>4</td><td>0°</td><td>250 V/m</td><td>0°</td></tr>
+<tr><td>5</td><td>0°</td><td>200 V/m</td><td>0°</td></tr>
+<tr><td>4</td><td>45°</td><td>약 729 V/m</td><td>약 76°</td></tr></table>
+<ul>
+<li>수직 입사의 전속밀도는 모두 ε₀ × 1000 = 8.855×10⁻⁹ C/m²로 같아요.</li>
+<li><b>ε₁ &lt; ε₂ 이면 θ₁ &lt; θ₂</b>. 유전율이 큰 쪽에서 전기력선이 경계면 쪽으로 더 누워요.</li>
+</ul>
+<h3>🔁 분극</h3>
+<ul>
+<li>유전체 속 분자가 전계 방향으로 늘어서는 것이 분극이에요. 분극의 세기 P = D − ε₀E = ε₀(εr − 1)E [C/m²].</li>
+<li>εr = 4, E₂ = 250 V/m: P = 8.855×10⁻¹² × 3 × 250 ≈ 6.64×10⁻⁹, ε₀E₂ ≈ 2.21×10⁻⁹, 더하면 D = 8.855×10⁻⁹ C/m²로 공기 쪽 D와 같아요.</li>
+</ul>
+<h3>📝 시험 포인트</h3>
+<p>공기에서 εr = 2인 유전체로 45° 입사: tanθ₂ = 2 × tan45° = 2, θ₂ ≈ 63°. 수직 입사라면 전계 1/2배, 전속밀도는 그대로.</p>
+</div>
+</section>
+
+
+
+
+
+
+  <section class="panel" id="panel-explore" role="tabpanel">
+    <div class="lab">
+      <div>
+        <div class="card">
+          <canvas id="scene" aria-label="유전체 경계를 넘어도 전계는 그대로인가 실험 장면"></canvas>
+          <p class="note">위쪽 흰 칸이 공기, 아래 색칠한 칸이 유전체예요. 빨간 선이 전기력선이고 점선은 경계면의 법선이에요. 유전체 속 작은 타원은 전계 방향으로 늘어선 분자(분극)이고, 경계면 바로 아래 − 는 분극이 만든 표면 전하예요. 오른쪽 막대는 경계 양쪽에서 그대로 이어지는 성분과 바뀌는 성분을 견준 것이에요.</p>
+        </div>
+        <div class="card">
+          <div id="controls"></div>
+          <div class="actions">
+            <button class="btn" id="runBtn">측정하기</button>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h2>결과</h2>
+          <div id="result"></div>
+        </div>
+        <div class="card">
+          <h2>기록한 데이터 <span id="recCount" style="color:var(--sub);font-weight:400"></span></h2>
+          <div class="tablewrap">
+            <table><thead><tr id="recHead"></tr></thead><tbody id="recBody"></tbody></table>
+          </div>
+          <div class="actions"><button class="btn warn" id="clearBtn" disabled>기록 모두 지우기</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="panel-verify" role="tabpanel" hidden>
+    <div id="verifyBody"></div>
+  </section>
+</div>
+
+<script>
+(function(){
+'use strict';
+/* ================= 공통 도구 ================= */
+var FONT = 'Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+var ANIM_MS = 1500;
+var PAL = ['#2B5FA3', '#2E9E78', '#A8702F', '#7657B3', '#C8463D', '#3A8FB7', '#D98E04', '#5C6B7A'];
+var $ = function(id){ return document.getElementById(id); };
+function f(x, d){ var s = x.toFixed(d); if (/^-0\.?0*$/.test(s)) s = s.slice(1); return s.replace('-', '−'); }
+function sgn(x, d){ var s = f(x, d); return (x > 0 && /[1-9]/.test(s) ? '+' : '') + s; }
+function decOf(step){ for (var d = 0; d < 4; d++){ var s = step * Math.pow(10, d); if (Math.abs(s - Math.round(s)) < 1e-6) return d; } return 4; }
+function fitCanvas(cv){
+  var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  var c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return {c:c, W:W, H:H};
+}
+function niceStep(raw){
+  var mag = Math.pow(10, Math.floor(Math.log10(raw))), r = raw / mag;
+  return (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * mag;
+}
+function axisFrom(lo, hi){
+  if (hi - lo <= 0) hi = lo + 1;
+  var step = niceStep((hi - lo) / 4);
+  return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
+}
+function txt(c, s, x, y, o){
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
+}
+function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
+function meter(c, x, y, w, s){
+  c.fillStyle = '#26313D'; c.fillRect(x, y, w, 34);
+  txt(c, s, x + w - 10, y + 18, {bold:true, color:'#7CF0B0', align:'right', base:'middle'});
+}
+function arrow(c, x1, y1, x2, y2, color, lw){
+  var a = Math.atan2(y2 - y1, x2 - x1), h = 9;
+  c.strokeStyle = color; c.fillStyle = color; c.lineWidth = lw || 2;
+  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+  c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - 0.4), y2 - h * Math.sin(a - 0.4)); c.lineTo(x2 - h * Math.cos(a + 0.4), y2 - h * Math.sin(a + 0.4)); c.closePath(); c.fill();
+}
+function nmColor(nm){
+  var r = 0, g = 0, b = 0;
+  if (nm < 440){ r = -(nm - 440) / 60; b = 1; } else if (nm < 490){ g = (nm - 440) / 50; b = 1; }
+  else if (nm < 510){ g = 1; b = -(nm - 510) / 20; } else if (nm < 580){ r = (nm - 510) / 70; g = 1; }
+  else if (nm < 645){ r = 1; g = -(nm - 645) / 65; } else { r = 1; }
+  var fct = nm < 420 ? 0.4 + 0.6 * (nm - 380) / 40 : nm > 700 ? 0.4 + 0.6 * (780 - nm) / 80 : 1;
+  return [r, g, b].map(function(v){ return Math.round(255 * Math.pow(Math.max(0, v) * fct, 0.8)); });
+}
+function mean(a){ return a.reduce(function(s, x){ return s + x; }, 0) / a.length; }
+function dot(color){ return '<span class="dotc" style="background:' + color + '"></span>'; }
+function legend(items){ return '<div class="inlegend">' + items.map(function(it){ return '<span>' + dot(it.color) + it.label + '</span>'; }).join('') + '</div>'; }
+function distinct(arr){ var o = {}; arr.forEach(function(v){ o[v] = 1; }); return Object.keys(o).length; }
+function fit0(pts){ var n = 0, d = 0; pts.forEach(function(p){ n += p.x * p.y; d += p.x * p.x; }); return n / d; }
+function linfit(pts){
+  var n = pts.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  pts.forEach(function(p){ sx += p.x; sy += p.y; sxx += p.x * p.x; sxy += p.x * p.y; });
+  var k = (n * sxy - sx * sy) / (n * sxx - sx * sx); return {k:k, b:(sy - k * sx) / n};
+}
+function groupBy(arr, keyFn){ var g = {}; arr.forEach(function(d){ var k = keyFn(d); (g[k] = g[k] || []).push(d); }); return g; }
+function card(title, inner){ return '<div class="card"><h2>' + title + '</h2>' + inner + '</div>'; }
+function tableHTML(head, rows, cls){
+  return '<div class="tablewrap' + (cls ? ' ' + cls : '') + '"><table><thead><tr>' + head.map(function(h){ return '<th>' + h + '</th>'; }).join('') +
+    '</tr></thead><tbody>' + rows.map(function(r){ return '<tr>' + r.map(function(x){ return '<td>' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+}
+/* 산점도: series [{color, pts:[{x,y}], hollow}], lines [{k,b,from,to,color,dash} | {h,color,dash}] */
+function drawScatter(cv, opt){
+  var o = fitCanvas(cv), c = o.c, W = o.W, H = o.H;
+  if (!W) return;
+  var padL = 78, padR = 18, padT = 14, padB = 62, xs = [], ys = [];
+  opt.series.forEach(function(s){ s.pts.forEach(function(p){ xs.push(p.x); ys.push(p.y); }); });
+  (opt.lines || []).forEach(function(l){ if (l.h != null) ys.push(l.h); });
+  if (!xs.length){ xs = [1]; ys = [1]; }
+  var head = opt.yHead || 1.08;
+  var xl = Math.min(0, Math.min.apply(null, xs)), xh = Math.max(0, Math.max.apply(null, xs));
+  var yl = Math.min(0, Math.min.apply(null, ys)), yh = Math.max(0, Math.max.apply(null, ys));
+  if (opt.square){ xl = yl = Math.min(xl, yl); xh = yh = Math.max(xh, yh); }
+  var ax = axisFrom(xl * 1.08, xh * 1.08), ay = opt.square ? ax : axisFrom(yl * head, yh * head);
+  if (opt.xHi != null){ ax = {lo:0, hi:opt.xHi, step:opt.xStep || niceStep(opt.xHi / 4)}; }
+  if (opt.tightX){ var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), px = (x1 - x0) * 0.1 || 1; ax = axisFrom(x0 - px, x1 + px); }
+  if (opt.tightY){ var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys), py = (y1 - y0) * 0.15 || 0.5; ay = axisFrom(y0 - py, y1 + py); }
+  var pw = W - padL - padR, ph = H - padT - padB;
+  var X = function(x){ return padL + (x - ax.lo) / (ax.hi - ax.lo) * pw; };
+  var Y = function(y){ return padT + ph - (y - ay.lo) / (ay.hi - ay.lo) * ph; };
+  c.clearRect(0, 0, W, H); c.font = '18px ' + FONT;
+  c.strokeStyle = '#E3E8EE'; c.lineWidth = 1; c.fillStyle = '#4A5868';
+  var i, v, nx = Math.round((ax.hi - ax.lo) / ax.step), ny = Math.round((ay.hi - ay.lo) / ay.step);
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (i = 0; i <= nx; i++){ v = ax.lo + i * ax.step; c.beginPath(); c.moveTo(X(v), padT); c.lineTo(X(v), padT + ph); c.stroke(); c.fillText(f(v, decOf(ax.step)), X(v), padT + ph + 6); }
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (i = 0; i <= ny; i++){ v = ay.lo + i * ay.step; c.beginPath(); c.moveTo(padL, Y(v)); c.lineTo(padL + pw, Y(v)); c.stroke(); c.fillText(f(v, decOf(ay.step)), padL - 8, Y(v)); }
+  c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5;
+  c.beginPath(); c.moveTo(padL, padT); c.lineTo(padL, padT + ph); c.lineTo(padL + pw, padT + ph); c.stroke();
+  if (ay.lo < 0){ c.beginPath(); c.moveTo(padL, Y(0)); c.lineTo(padL + pw, Y(0)); c.stroke(); }
+  if (ax.lo < 0){ c.beginPath(); c.moveTo(X(0), padT); c.lineTo(X(0), padT + ph); c.stroke(); }
+  c.fillStyle = '#1E2833'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+  c.fillText(opt.xLabel, padL + pw / 2, H - 4);
+  c.save(); c.translate(18, padT + ph / 2); c.rotate(-Math.PI / 2); c.textBaseline = 'middle'; c.fillText(opt.yLabel, 0, 0); c.restore();
+  c.save(); c.beginPath(); c.rect(padL, padT, pw, ph); c.clip();
+  (opt.lines || []).forEach(function(l){
+    c.strokeStyle = l.color; c.lineWidth = 2; c.setLineDash(l.dash ? [7, 5] : []); c.beginPath();
+    if (l.h != null){ c.moveTo(padL, Y(l.h)); c.lineTo(padL + pw, Y(l.h)); }
+    else {
+      var b = l.b || 0, x1 = Math.max(l.from != null ? l.from : ax.lo, ax.lo), x2 = Math.min(l.to != null ? l.to : ax.hi, ax.hi);
+      c.moveTo(X(x1), Y(l.k * x1 + b)); c.lineTo(X(x2), Y(l.k * x2 + b));
+    }
+    c.stroke();
+  });
+  c.setLineDash([]);
+  opt.series.forEach(function(s){ s.pts.forEach(function(p){
+    c.lineWidth = 2.5;
+    if (s.hollow){ c.fillStyle = '#fff'; c.strokeStyle = s.color; }
+    else { c.fillStyle = s.color; c.strokeStyle = '#fff'; }
+    c.beginPath(); c.arc(X(p.x), Y(p.y), 6.5, 0, Math.PI * 2); c.fill(); c.stroke();
+  }); });
+  c.restore();
+}
+
+/* 탐구 화면용 좌표축: xr, yr = [lo, hi, step] */
+function plotBox(c, x, y, w, h, xr, yr, xLabel, yLabel){
+  var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; };
+  c.fillStyle = '#F7F9FC'; c.fillRect(x, y, w, h);
+  c.strokeStyle = '#E1E7EE'; c.lineWidth = 1; c.font = '18px ' + FONT; c.fillStyle = '#4A5868';
+  var i, v, nx = Math.round((xr[1] - xr[0]) / xr[2]), ny = Math.round((yr[1] - yr[0]) / yr[2]);
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (i = 0; i <= nx; i++){ v = xr[0] + i * xr[2]; c.beginPath(); c.moveTo(X(v), y); c.lineTo(X(v), y + h); c.stroke(); c.fillText(f(v, decOf(xr[2])), X(v), y + h + 6); }
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (i = 0; i <= ny; i++){ v = yr[0] + i * yr[2]; c.beginPath(); c.moveTo(x, Y(v)); c.lineTo(x + w, Y(v)); c.stroke(); c.fillText(f(v, decOf(yr[2])), x - 6, Y(v)); }
+  c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h); c.lineTo(x + w, y + h); c.stroke();
+  if (yr[0] < 0){ c.beginPath(); c.moveTo(x, Y(0)); c.lineTo(x + w, Y(0)); c.stroke(); }
+  if (xr[0] < 0){ c.beginPath(); c.moveTo(X(0), y); c.lineTo(X(0), y + h); c.stroke(); }
+  c.fillStyle = '#1E2833'; c.textAlign = 'center'; c.textBaseline = 'top'; c.fillText(xLabel, x + w / 2, y + h + 30);
+  c.save(); c.translate(x - 54, y + h / 2); c.rotate(-Math.PI / 2); c.textBaseline = 'middle'; c.fillText(yLabel, 0, 0); c.restore();
+  c.textBaseline = 'alphabetic';
+  return {X:X, Y:Y};
+}
+function glow(c, x, y, r, color, alpha){
+  if (alpha <= 0) return;
+  var g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, color); g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.globalAlpha = Math.min(alpha, 1); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1;
+}
+function hbars(items, max){
+  return '<div class="hbars">' + items.map(function(it){
+    return '<div class="hb"><span class="hl">' + it.label + '</span><span class="ht"><i style="width:' + Math.max(0, Math.min(100, it.v / max * 100)) + '%;background:' + it.color + '"></i></span><b>' + it.text + '</b></div>';
+  }).join('') + '</div>';
+}
+
+/* ================= 실험별 설정 ================= */
+var LAB = (function anonymous(
+) {
+
+function T(c, s, x, y, sz, col, al, b){ c.font = (b ? '700 ' : '') + sz + 'px ' + FONT; c.fillStyle = col || '#1E2833'; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic'; c.fillText(s, x, y); }
+function rnd(x, sig){ if (!x) return 0; var e = Math.floor(Math.log10(Math.abs(x))), m = Math.pow(10, sig - 1 - e), v = x * m; return Math.round(v + (v > 0 ? 1e-7 : -1e-7)) / m; }
+function SUP(n){ var M = {'-':'⁻', '0':'⁰', '1':'¹', '2':'²', '3':'³', '4':'⁴', '5':'⁵', '6':'⁶', '7':'⁷', '8':'⁸', '9':'⁹'}; return String(n).split('').map(function(ch){ return M[ch]; }).join(''); }
+function cln(v){ return String(+(+v).toPrecision(12)).replace('-', '−'); }
+function fx(x, sig, lo, hi){ sig = sig || 3; lo = lo || 1e-3; hi = hi || 1e4; if (!x) return '0'; var r = rnd(x, sig), a = Math.abs(r); if (a >= lo && a < hi) return cln(r); var e = Math.floor(Math.log10(a) + 1e-12), m = rnd(r / Math.pow(10, e), sig); if (Math.abs(m) >= 10){ m /= 10; e++; } return cln(m) + '×10' + SUP(e); }
+function ap(x, sig){ if (!x) return ''; var r = rnd(x, sig || 3); return Math.abs(r - x) > 1e-9 * Math.abs(x) ? '약 ' : ''; }
+function fm(x, sig, lo, hi){ return ap(x, sig) + fx(x, sig, lo, hi); }
+function panel(c, x, y, w, h, title){ c.fillStyle = '#F7F9FC'; c.fillRect(x, y, w, h); c.strokeStyle = '#C9D3DF'; c.lineWidth = 1; c.strokeRect(x, y, w, h); if (title) T(c, title, x + 8, y + 17, 12, '#4A5868', 'left', true); }
+function curve(c, o){
+  panel(c, o.x, o.y, o.w, o.h, o.title);
+  var L = o.x + 30, R = o.x + o.w - 10, TT = o.y + 26, B = o.y + o.h - 22, y0 = o.y0 || 0;
+  var X = function(v){ return L + (v - o.x0) / (o.x1 - o.x0) * (R - L); };
+  var Y = function(v){ return B - (Math.max(y0, Math.min(v, o.y1)) - y0) / (o.y1 - y0) * (B - TT); };
+  seg(c, L, B, R, B, '#8C99A8', 1.2); seg(c, L, TT, L, B, '#8C99A8', 1.2);
+  (o.xt || []).forEach(function(t){ seg(c, X(t), B, X(t), B + 4, '#8C99A8', 1); T(c, String(t), X(t), B + 15, 10, '#4A5868', 'center'); });
+  if (o.xl) T(c, o.xl, R, B - 5, 10, '#4A5868', 'right');
+  (o.vl || []).forEach(function(v){ seg(c, X(v.x), TT, X(v.x), B, '#B5C0CC', 1, [4, 4]); if (v.label) T(c, v.label, X(v.x) + 4, TT + 10, 10, '#5C6B7A'); });
+  (o.fns || []).forEach(function(F){
+    c.strokeStyle = F.col; c.lineWidth = F.w || 2.2; c.setLineDash(F.dash || []); c.beginPath();
+    var n = 160, st = false;
+    for (var i = 0; i <= n; i++){
+      var xv = o.x0 + (o.x1 - o.x0) * i / n, yv = F.fn(xv);
+      if (!isFinite(yv)){ st = false; continue; }
+      if (!st){ c.moveTo(X(xv), Y(yv)); st = true; } else c.lineTo(X(xv), Y(yv));
+    }
+    c.stroke(); c.setLineDash([]);
+  });
+  (o.marks || []).forEach(function(m){ if (!isFinite(m.y)) return; c.fillStyle = m.col || '#C8463D'; c.beginPath(); c.arc(X(m.x), Y(m.y), 5, 0, Math.PI * 2); c.fill(); if (m.label) T(c, m.label, X(m.x) + (m.al === 'right' ? -8 : 8), Y(m.y) - 8, 11, m.col || '#C8463D', m.al || 'left', true); });
+  return {X:X, Y:Y};
+}
+function bar(c, x, y, w, frac, col, label, val){
+  T(c, label, x, y - 4, 11, '#4A5868', 'left', true);
+  c.fillStyle = '#E6EBF1'; c.fillRect(x, y, w, 12);
+  c.fillStyle = col; c.fillRect(x, y, Math.max(0, Math.min(1, frac)) * w, 12);
+  if (val) T(c, val, x + w, y - 4, 11, col, 'right', true);
+}
+
+      var ER = [1, 2, 4, 5], TH = [0, 45], E1 = 1000, e0 = 8.855e-12;
+      var PG = ['① 4000 V/m', '② 2000 V/m', '③ 1000 V/m', '④ 250 V/m'];
+      function solve(ei, ti){
+        var er = ER[ei], t1 = TH[ti] * Math.PI / 180, Et = E1 * Math.sin(t1), En1 = E1 * Math.cos(t1), En2 = En1 / er, E2 = Math.sqrt(Et * Et + En2 * En2), t2 = Math.atan2(Et, En2);
+        return {ei:ei, ti:ti, er:er, th1:TH[ti], t1:t1, t2:t2, th2:t2 * 180 / Math.PI, Et:Et, En1:En1, En2:En2, E2:E2, Dn:e0 * En1, D2:e0 * er * E2, P:e0 * (er - 1) * E2};
+      }
+      function deg(v){ var r = Math.round(v); return (Math.abs(v - r) > 1e-6 ? '약 ' : '') + r + '°'; }
+      return {
+        sceneHeight: function(w){ return w < 560 ? 560 : 400; },
+        minRec: 3,
+        idle: '비유전율·입사각과 예측을 고른 뒤 <b>측정하기</b>를 누르세요.',
+        shortHint: '수직 입사(0°)에서 비유전율 1, 2, 4, 5를 차례로 재고, 45°도 재 보세요.',
+        params: [
+          {key:'e', type:'seg', label:'유전체 비유전율 εr₂', cols:4, value:2, options:['1 (공기)', '2', '4', '5']},
+          {key:'t', type:'seg', label:'입사각 θ₁ (법선과 이루는 각)', cols:2, value:0, options:['0° 수직', '45°']},
+          {key:'g', type:'seg', label:'예측: 공기(εr = 1) 중의 전계 1000 V/m가 비유전율 4인 유전체 경계면에 수직으로 들어갈 때, 유전체 속 전계의 세기는? (경계면에 진전하는 없다)', cols:4, value:2, options:PG,
+            note:'뭉치는 "경계는 선일 뿐이니까 그대로! ③"이라고 했어요.'}
+        ],
+        compute: function(p){ var S = solve(p.e, p.t); S.ok = p.g === 3; return S; },
+        draw: function(c, W, H, p, r, tau){
+          var nar = W < 560, S = solve(p.e, p.t), show = r && tau >= 0.9, i, j;
+          var vw = nar ? W : W * 0.6, top = 10, bot = nar ? 330 : H - 10, yb = (top + bot) / 2 - 10, hx = vw * 0.48, Lu = yb - top - 10, Ld = bot - yb - 10;
+          c.fillStyle = '#FFFFFF'; c.fillRect(4, top, vw - 8, yb - top);
+          c.fillStyle = 'rgba(58,143,183,' + (0.06 + 0.05 * (S.er - 1)) + ')'; c.fillRect(4, yb, vw - 8, bot - yb);
+          c.strokeStyle = '#C9D3DF'; c.lineWidth = 1; c.strokeRect(4, top, vw - 8, bot - top);
+          seg(c, 4, yb, vw - 4, yb, '#3A6F8F', 2.5);
+          T(c, '공기 εr₁ = 1', 12, top + 18, 12, '#4A5868', 'left', true);
+          T(c, '유전체 εr₂ = ' + S.er, 12, bot - 8, 12, '#2B5F7A', 'left', true);
+          if (S.er > 1){
+            var nm = Math.round(10 * (1 - 1 / S.er) * Math.cos(S.t1)) + 1;
+            for (i = 0; i < nm; i++){ var mxx = 20 + (vw - 40) * (i + 0.5) / nm; T(c, '−', mxx, yb + 13, 13, PAL[0], 'center', true); }
+            c.save(); c.beginPath(); c.rect(4, yb + 16, vw - 8, bot - yb - 18); c.clip();
+            for (i = 0; i < 6; i++) for (j = 0; j < 2; j++){
+              var ox = 30 + (vw - 60) * (i + 0.5) / 6 + (j ? 18 : 0), oy = yb + 40 + j * (nar ? 55 : 70) + 20;
+              c.save(); c.translate(ox, oy); c.rotate(Math.PI / 2 - S.t2);
+              c.strokeStyle = 'rgba(43,95,163,0.45)'; c.lineWidth = 1; c.beginPath(); c.ellipse(0, 0, 11, 5, 0, 0, Math.PI * 2); c.stroke();
+              T(c, '−', -6, 4, 9, PAL[0], 'center', true); T(c, '+', 6, 4, 9, PAL[4], 'center', true); c.restore();
+            }
+            c.restore();
+          }
+          seg(c, hx, top + 4, hx, bot - 4, '#8C99A8', 1.2, [5, 4]);
+          T(c, '법선', hx + 4, top + 16, 10, '#5C6B7A');
+          var e = r ? tau : 1, eu = Math.min(1, e * 2), ed = r ? Math.max(0, Math.min(1, e * 2 - 1)) : 1;
+          var col = r ? PAL[4] : 'rgba(200,70,61,0.35)', sp = nar ? 52 : 64;
+          for (i = -2; i <= 2; i++){
+            var bx = hx + i * sp / Math.max(0.5, Math.cos(S.t1)), sx = bx - Lu * Math.tan(S.t1), sy = top + 4;
+            c.save(); c.beginPath(); c.rect(4, top, vw - 8, bot - top); c.clip();
+            var ux = sx + (bx - sx) * eu, uy = sy + (yb - sy) * eu;
+            seg(c, sx, sy, ux, uy, col, i === 0 ? 2.6 : 1.6);
+            if (eu > 0.6) arrow(c, sx + (bx - sx) * 0.55, sy + (yb - sy) * 0.55, sx + (bx - sx) * 0.62, sy + (yb - sy) * 0.62, col, 1.6);
+            if (ed > 0){ var ex = bx + Ld * Math.tan(S.t2) * ed, ey = yb + Ld * ed; seg(c, bx, yb, ex, ey, col, i === 0 ? 2.6 : 1.6);
+              if (ed > 0.6) arrow(c, bx + (ex - bx) * 0.5, yb + (ey - yb) * 0.5, bx + (ex - bx) * 0.57, yb + (ey - yb) * 0.57, col, 1.6); }
+            c.restore();
+          }
+          if (S.t1 > 0){ c.strokeStyle = '#1E2833'; c.lineWidth = 1.2; c.beginPath(); c.arc(hx, yb, 34, -Math.PI / 2 - S.t1, -Math.PI / 2); c.stroke(); T(c, 'θ₁', hx - 14, yb - 38, 12, '#1E2833', 'center', true); }
+          if (r && ed >= 1 && S.t2 > 0.01){ c.strokeStyle = '#1E2833'; c.lineWidth = 1.2; c.beginPath(); c.arc(hx, yb, 40, Math.PI / 2 - S.t2, Math.PI / 2); c.stroke(); T(c, 'θ₂', hx + 26, yb + 54, 12, '#1E2833', 'center', true); }
+          var bx2 = nar ? 12 : W * 0.63, by = nar ? bot + 26 : 30, bw = nar ? W - 24 : W * 0.34;
+          if (r){
+            var lab = function(v, u){ return show ? v + u : '?'; };
+            bar(c, bx2, by, bw, 1, '#8C99A8', '공기 쪽 전계 E₁', '1000 V/m');
+            bar(c, bx2, by + 34, bw, S.E2 / 1000 * Math.min(1, tau * 1.2), PAL[4], '유전체 속 전계 E₂', lab(fm(S.E2), ' V/m'));
+            bar(c, bx2, by + 74, bw, S.Et / 1000, PAL[2], '접선 성분 E sinθ — 양쪽 같음', fm(S.Et) + ' V/m');
+            bar(c, bx2, by + 108, bw, 1 * Math.cos(S.t1), PAL[0], '법선 성분 D cosθ — 양쪽 같음', fm(S.Dn, 4) + ' C/m²');
+            if (show){
+              var ty = by + 148, fs = nar ? 12 : 13;
+              T(c, 'E₂ = ' + fm(S.E2) + ' V/m · θ₂ = ' + deg(S.th2), bx2, ty, fs, '#1E2833', 'left', true);
+              T(c, '분극 P = ' + fm(S.P) + ' C/m²', bx2, ty + 22, fs, PAL[0], 'left');
+              T(c, r.ok ? '○ 맞았어요 — εr 4면 1000/4 = 250 V/m' : '✕ 달라요 — D가 이어지므로 E는 1/4, 250 V/m', bx2, ty + 46, fs, r.ok ? PAL[1] : PAL[4], 'left', true);
+            }
+          } else T(c, '비유전율과 입사각을 고르고 측정하기를 누르세요.', bx2, by + 10, nar ? 12 : 13, '#5C6B7A');
+        },
+        stats: function(p, r){
+          return [['유전체 비유전율 εr₂', String(r.er)], ['입사각 θ₁', r.th1 + '°'], ['유전체 속 전계 E₂', fm(r.E2) + ' V/m', PAL[4]], ['굴절각 θ₂', deg(r.th2), PAL[3]],
+            ['전속밀도 법선 성분 (양쪽 같음)', fm(r.Dn, 4) + ' C/m²', PAL[0]], ['분극의 세기 P', fm(r.P) + ' C/m²'], ['내 예측', PG[p.g] + (r.ok ? ' — ○' : ' — ✕'), r.ok ? PAL[1] : PAL[4]]];
+        },
+        columns: ['유전체 εr₂', '입사각 θ₁', '유전체 속 전계 E₂', '굴절각 θ₂', 'D 법선 성분'],
+        record: function(p, r){ return {e:p.e, t:p.t}; },
+        row: function(d){ var S = solve(d.e, d.t); return [S.er === 1 ? '1 (공기)' : String(S.er), S.th1 + '°', fm(S.E2) + ' V/m', deg(S.th2), fm(S.Dn, 4) + ' C/m²']; },
+        verify: function(rec, box){
+          box.innerHTML = '<div class="vgrid">' +
+            card('비유전율과 유전체 속 전계', '<div id="db1"></div><p class="ask">수직 입사에서 비유전율이 4일 때 유전체 속 전계는 공기 쪽의 몇 배였나요? 전속밀도는 어땠나요?</p>') +
+            card('꺾이는 전기력선', '<div id="db2"></div>' +
+              tableHTML(['경계에서', '이어지는 것', '바뀌는 것'], [['수직 입사', 'D (전속밀도)', 'E = E₁ε₁/ε₂'], ['비스듬히', 'D 법선 · E 접선', '방향 tanθ₂ = (ε₂/ε₁)tanθ₁']]) +
+              '<p class="ask">과제: 공기에서 비유전율 2인 유전체로 45°로 들어갈 때 굴절각을 구하고, 수직 입사라면 전계와 전속밀도가 각각 몇 배가 되는지 적어 보세요.</p>') + '</div>';
+          var seen = {}; rec.forEach(function(d){ seen[d.e + '_' + d.t] = d; });
+          var ks = Object.keys(seen).map(function(k){ return seen[k]; }).sort(function(a, b){ return a.t - b.t || a.e - b.e; });
+          $('db1').innerHTML = tableHTML(['εr₂', 'θ₁', 'E₂', 'θ₂'], ks.map(function(d){ var S = solve(d.e, d.t); return [String(S.er), S.th1 + '°', fm(S.E2) + ' V/m', deg(S.th2)]; })) +
+            '<p class="msg">' + (seen['2_0'] ? '수직 입사 εr 4: 1000 → 250 V/m, 1/4이에요. 전속밀도는 8.855×10⁻⁹ C/m² 그대로예요. ' : '수직 입사에서 εr 4를 재 보세요. ') +
+            (seen['2_1'] ? '45° 입사 εr 4: 굴절각 약 76°로 경계면 쪽으로 누웠어요.' : '45° 입사도 재 보세요.') + '</p>';
+          $('db2').innerHTML = hbars(ks.map(function(d){ var S = solve(d.e, d.t); return {label:'εr ' + S.er + ' · ' + S.th1 + '°', v:S.E2, color:d.t ? PAL[3] : PAL[4], text:fm(S.E2) + ' V/m'}; }), 1000);
+        }
+      };
+    
+})();
+
+/* ================= 엔진 ================= */
+var p = {}, running = false, result = null, records = [];
+var scene = $('scene'), runBtn = $('runBtn'), recBtn = document.createElement('button'), clearBtn = $('clearBtn');
+
+function sizeScene(){ scene.style.height = (typeof LAB.sceneHeight === 'function' ? LAB.sceneHeight(scene.clientWidth) : LAB.sceneHeight) + 'px'; }
+function draw(r, tau){ var o = fitCanvas(scene); if (!o.W) return; o.c.clearRect(0, 0, o.W, o.H); LAB.draw(o.c, o.W, o.H, p, r, tau); }
+function paintSlider(el){ el.style.setProperty('--p', ((el.value - el.min) / (el.max - el.min) * 100) + '%'); }
+
+function buildControls(){
+  var box = $('controls');
+  LAB.params.forEach(function(q){
+    p[q.key] = q.value;
+    var wrap = document.createElement('div'); wrap.className = 'ctrl';
+    if (q.type === 'range'){
+      wrap.innerHTML = '<div class="row"><label for="r_' + q.key + '">' + q.label + '</label><span class="val" id="v_' + q.key + '"></span></div>' +
+        '<input type="range" id="r_' + q.key + '" min="' + q.min + '" max="' + q.max + '" step="' + q.step + '" value="' + q.value + '">';
+      box.appendChild(wrap);
+      var el = $('r_' + q.key);
+      el.addEventListener('input', function(){ p[q.key] = parseFloat(el.value); onParamChange(); });
+    } else {
+      wrap.innerHTML = '<div class="row"><span>' + q.label + '</span></div><div class="seg' + (q.cols ? ' c' + q.cols : '') + '" id="seg_' + q.key + '"></div>' +
+        (q.note ? '<p class="note">' + q.note + '</p>' : '');
+      box.appendChild(wrap);
+      var sb = $('seg_' + q.key);
+      q.options.forEach(function(html, i){
+        var b = document.createElement('button'); b.type = 'button'; b.innerHTML = html;
+        b.setAttribute('aria-pressed', i === q.value ? 'true' : 'false');
+        b.addEventListener('click', function(){
+          if (running) return;
+          p[q.key] = i;
+          Array.prototype.forEach.call(sb.children, function(x, j){ x.setAttribute('aria-pressed', j === i ? 'true' : 'false'); });
+          onParamChange();
+        });
+        sb.appendChild(b);
+      });
+    }
+  });
+}
+function syncLabels(){
+  LAB.params.forEach(function(q){ if (q.type === 'range'){ $('v_' + q.key).textContent = q.fmt(p[q.key]); paintSlider($('r_' + q.key)); } });
+}
+function lockControls(on){
+  Array.prototype.forEach.call($('controls').querySelectorAll('input,button'), function(el){ el.disabled = on; });
+  runBtn.disabled = on;
+  clearBtn.disabled = on || records.length === 0;
+}
+function showIdle(){ $('result').innerHTML = '<p class="msg">' + LAB.idle + '</p>'; }
+function onParamChange(){ result = null; recBtn.disabled = true; syncLabels(); draw(null, 0); showIdle(); }
+function showStats(r){
+  $('result').innerHTML = '<dl class="stats">' + LAB.stats(p, r).map(function(s){
+    return '<div' + (s[2] ? ' style="border-color:' + s[2] + '"' : '') + '><dt>' + s[0] + '</dt><dd>' + s[1] + '</dd></div>';
+  }).join('') + '</dl>';
+}
+
+runBtn.addEventListener('click', function(){
+  scene.scrollIntoView({behavior:'smooth', block:'center'});
+  if (running) return;
+  var r = LAB.compute(p);
+  result = null; recBtn.disabled = true;
+  if (r.fail){ draw(null, 0); $('result').innerHTML = '<p class="msg stop">' + r.fail + '</p>'; return; }
+  running = true; lockControls(true);
+  $('result').innerHTML = '<p class="msg">측정 중…</p>';
+  setTimeout(function(){
+    var t0 = performance.now();
+    function step(now){
+      var tau = Math.min((now - t0) / ANIM_MS, 1);
+      draw(r, tau);
+      if (tau < 1) requestAnimationFrame(step); else finish(r);
+    }
+    requestAnimationFrame(step);
+  }, 300);
+});
+function finish(r){ running = false; result = r; lockControls(false); showStats(r); autoRecord(); }
+function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제거) */
+  if (!result) return;
+  var d = LAB.record(p, result);
+  (Array.isArray(d) ? d : [d]).forEach(function(x){ x._no = records.length + 1; records.push(x); });
+  renderTable();
+  if (!autoRecord.nudged && records.length >= (LAB.minRec || 4)) { autoRecord.nudged = true; nudgeVerify(); }
+}
+function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
+  var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
+  var d = document.createElement('p'); d.className = 'msg';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
+  res.appendChild(d);
+}
+
+clearBtn.addEventListener('click', function(){
+  if (!records.length || !confirm('기록한 데이터를 모두 지울까요?')) return;
+  records = []; renderTable();
+});
+function renderTable(){
+  var body = $('recBody');
+  $('recCount').textContent = records.length ? '(' + records.length + '개)' : '';
+  clearBtn.disabled = running || records.length === 0;
+  if (!records.length){
+    body.innerHTML = '<tr class="empty"><td colspan="' + (LAB.columns.length + 1) + '">아직 기록이 없어요. 실행하면 여기에 자동으로 쌓입니다.</td></tr>';
+    return;
+  }
+  body.innerHTML = records.map(function(d){
+    return '<tr><td>' + d._no + '</td>' + LAB.row(d).map(function(x){ return '<td>' + x + '</td>'; }).join('') + '</tr>';
+  }).join('');
+  var wrap = body.closest('.tablewrap'); wrap.scrollTop = wrap.scrollHeight;
+}
+function renderVerify(){
+  var box = $('verifyBody'), need = LAB.minRec || 4;
+  if (records.length < need){
+    box.innerHTML = '<div class="card shortage"><strong>데이터 부족</strong>분석하려면 기록이 ' + need + '개 이상 필요해요. 지금 ' + records.length + '개입니다. ' + LAB.shortHint + '</div>';
+    return;
+  }
+  LAB.verify(records, box);
+}
+function redrawExplore(){ if (running) return; sizeScene(); draw(result, result ? 1 : 0); }
+
+var tabs = [$('tab-explore'), $('tab-verify')], panels = [$('panel-explore'), $('panel-verify')];
+tabs.forEach(function(t, i){
+  t.addEventListener('click', function(){
+    tabs.forEach(function(x, j){ x.setAttribute('aria-selected', i === j ? 'true' : 'false'); });
+    panels.forEach(function(pn, j){ pn.hidden = i !== j; });
+    if (i === 1) renderVerify(); else redrawExplore();
+  });
+});
+var rt, lastW = window.innerWidth;
+window.addEventListener('resize', function(){
+  // 폭이 그대로면(사이트가 iframe 높이를 맞추거나 휴대폰 주소창이 접힐 때) 다시 그리지 않는다 —
+  // 다시 그리면 높이가 또 바뀌어 검증 화면이 계속 흔들리고 그래프·CSV 버튼이 깜빡였다
+  if (window.innerWidth === lastW) return;
+  lastW = window.innerWidth;
+  clearTimeout(rt);
+  rt = setTimeout(function(){ if (!panels[1].hidden) renderVerify(); else redrawExplore(); }, 120);
+});
+
+$('recHead').innerHTML = '<th>번호</th>' + LAB.columns.map(function(h){ return '<th>' + h + '</th>'; }).join('');
+buildControls(); syncLabels(); renderTable(); showIdle(); sizeScene(); draw(null, 0);
+})();
+</script>
+<script id="fxPrincipleJs">
+(function(){
+  var panel=document.getElementById('fxPrinciple'); if(!panel) return;
+  var tabs=document.querySelector('.tabs'); if(!tabs) return;
+  var first=tabs.querySelector('button'); if(!first) return;
+  var m=first.className.match(/\b(active|on|is-active|selected|current)\b/);
+  var actCls=m?m[1]:'active';
+  var btn=document.createElement('button');
+  btn.type='button'; btn.id='fxPrincipleBtn';
+  btn.className=first.className.replace(/\b(active|on|is-active|selected|current)\b/g,'').replace(/\s+/g,' ').trim();
+  if(first.getAttribute('role')) btn.setAttribute('role','tab');
+  if(first.hasAttribute('aria-selected')) btn.setAttribute('aria-selected','false');
+  btn.setAttribute('aria-controls','fxPrinciple');
+  btn.textContent='\uD83D\uDCD6 전기 원리';
+  tabs.appendChild(btn);
+  var bar=tabs;
+  while(bar.parentElement && bar.parentElement!==document.body && bar.parentElement.children.length<=2) bar=bar.parentElement;
+  bar.insertAdjacentElement('afterend', panel);
+  var hidden=[];
+  function open(){
+    hidden=[]; var el=panel.nextElementSibling;
+    while(el){
+      var cls=el.className||''; if(typeof cls!=='string') cls='';
+      if(!/^(SCRIPT|STYLE|FOOTER|TEMPLATE)$/.test(el.tagName) && !/\b(zl-nudge|toast|popup|mini-toast)\b/.test(cls) && getComputedStyle(el).position!=='fixed'){
+        el.classList.add('fx-hide'); hidden.push(el);
+      }
+      el=el.nextElementSibling;
+    }
+    panel.classList.add('fx-open'); panel.removeAttribute('hidden');
+    Array.prototype.forEach.call(tabs.querySelectorAll('button'),function(b){ b.classList.remove(actCls); if(b.hasAttribute('aria-selected')) b.setAttribute('aria-selected','false'); });
+    btn.classList.add(actCls); if(btn.hasAttribute('aria-selected')) btn.setAttribute('aria-selected','true');
+    var y=tabs.getBoundingClientRect().top+window.pageYOffset-12; if(window.pageYOffset>y) window.scrollTo({top:Math.max(0,y),behavior:'smooth'});
+  }
+  function close(){
+    hidden.forEach(function(el){ el.classList.remove('fx-hide'); }); hidden=[];
+    panel.classList.remove('fx-open'); panel.setAttribute('hidden','');
+    btn.classList.remove(actCls); if(btn.hasAttribute('aria-selected')) btn.setAttribute('aria-selected','false');
+  }
+  btn.addEventListener('click',function(e){ e.stopImmediatePropagation(); e.preventDefault(); if(!panel.classList.contains('fx-open')) open(); },true);
+  document.addEventListener('click',function(e){
+    if(!panel.classList.contains('fx-open')) return;
+    var t=e.target; if(!t || t===btn || btn.contains(t)) return;
+    if(tabs.contains(t)) close();
+  },true);
+})();
+</script>
+<!-- fxNoteLink:start -->
+<style>
+.fx-note-cta{margin-top:18px;padding:16px 18px;border-radius:14px;background:#fff8ee;border:1px dashed #d98e3b;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;font-size:.98rem;line-height:1.6}
+.fx-note-cta a{display:inline-block;background:#173238;color:#fff;text-decoration:none;font-weight:700;padding:10px 18px;border-radius:10px;white-space:nowrap}
+.fx-note-cta a:hover{filter:brightness(1.15)}
+</style>
+<script>
+(function(){
+  var href='../notes/certEngEm1/03_dielectric_boundary_refraction_lab_CertEngEm1_Ep03.html';
+  var ok=function(el){ return el && !/^(BUTTON|A|INPUT|NAV)$/.test(el.tagName) ? el : null; };
+  var host=ok(document.getElementById('validationContent'))||ok(document.getElementById('verifyContent'))||ok(document.getElementById('verifyTab'))
+    ||ok(document.getElementById('panel-verify'))||ok(document.getElementById('panel-validate'))||ok(document.getElementById('verifyBody'))
+    ||ok(document.querySelector('#tab-validate .card, #tab-validate, #tab-verify .card, #tab-verify'))
+    ||ok(document.querySelector('section#verify, section#validate, #verify.panel, #validate.panel'))
+    ||ok(document.querySelector('#paneB .card, #paneB'))
+    ||ok(document.querySelector('#panelB .card, #panelB'))
+    ||ok(document.querySelector('.app, main, .wrap'))||document.body;
+  if(host){
+    var d=document.createElement('div'); d.className='fx-note-cta';
+    d.innerHTML='<div>📝 실험을 마쳤다면 <b>자습 노트</b>에서 실험에서 본 현상을 원리로 정리해 보세요.</div><a href="'+href+'">자습 노트 열기 →</a>';
+    host.appendChild(d);
+  }
+})();
+</script>
+<!-- fxNoteLink:end -->
+<!-- labKit:start --><script src="/fesicsExternal/labkit.js?v=62b565440c05" defer></script><!-- labKit:end --><!-- fxTabbar:start --><script src="/fesicsExternal/fxtabbar.js?v=21bd71b0c705" defer></script><!-- fxTabbar:end --></body>
+</html>
