@@ -15,3 +15,9 @@ JS·CSS를 수정한 뒤 Node 24 이상에서 `node scripts/version-assets.ts .`
 피제곱근이나 지수가 여러 항이면 `√(a² + b²)`, `x^(m+n)`처럼 범위를 괄호로 명시하세요. 계수나 변수 이름만 보고 수식의 의미를 추측하지 않습니다.
 
 회귀 검사는 설치된 Chrome과 Playwright로 `node --test tests/math-typography.test.cjs`를 실행합니다. Playwright가 공용 위치에 설치되어 있으면 `PLAYWRIGHT_MODULE` 환경 변수에 해당 모듈 경로를 지정하세요.
+
+## 실험 한/영 전환
+
+`fesicsExternal/labLang.js`가 실험 HTML 안의 사전(`<script type="application/json" id="labLangEn">`)을 읽어 화면과 Canvas 글자를 KO/EN 버튼으로 바꿉니다. 실험 코드는 고치지 않습니다. 사전이 없는 실험에는 버튼이 나오지 않습니다.
+
+새 실험에 넣는 순서: `fxfit.js` 바로 뒤에 빈 사전 `{}`과 `labLang.js`를 넣고 → `?lang=en`으로 열어 조작·검증·과학 원리를 모두 거친 뒤 콘솔에서 `labLang.missing()`으로 빠진 글을 받아 → 사전을 채웁니다. 사전 쓰는 법은 `labLang.js` 머리말에 있습니다. 검사는 `node --test tests/lab-lang.test.cjs`입니다.
