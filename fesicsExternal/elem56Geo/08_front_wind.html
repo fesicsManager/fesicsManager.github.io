@@ -61,7 +61,7 @@ header.page-head p{font-size:1.02rem;color:var(--ink-soft);margin:0;line-height:
 
 /* ---- layout ---- */
 .card{background:var(--card);border-radius:18px;border:1px solid var(--grid);box-shadow:0 4px 18px rgba(23,50,56,.06);padding:22px;}
-.explore-grid{display:grid;grid-template-columns:minmax(280px,340px) 1fr;gap:24px;align-items:start;}
+.explore-grid{display:grid;grid-template-columns:minmax(280px,340px) 1fr;gap:24px;align-items:start;}.explore-grid>*{min-width:0;}.table-wrap{overflow-x:auto;}
 @media (max-width:640px){.explore-grid{grid-template-columns:1fr;}}
 .canvas-panel canvas{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--grid);background:#f6f8f7;}
 .control-block{margin-top:16px;}
@@ -621,10 +621,12 @@ document.querySelectorAll('#frontButtons .btn-choice').forEach(function(b){
   });
 });
 
-function rainStreaks(c,x0,x1,yTop,yBot,heavy,t){
+function rainStreaks(c,x0,x1,yTop,yBot,heavy,t,rate){
   c.strokeStyle= heavy ? 'rgba(47,110,150,0.95)' : 'rgba(90,150,190,0.75)';
   c.lineWidth= heavy ? 3 : 1.6;
   var step= heavy ? 11 : 16;
+  /* 시간당 비의 양(rate)이 많을수록 빗줄기가 촘촘하다 */
+  if(rate) step=Math.max(4, Math.min(40, 18/Math.sqrt(rate)));
   for(var x=x0;x<x1;x+=step){
     var off=((x*7 + t*(heavy?260:110))%(yBot-yTop));
     var y=yTop+off;
@@ -643,10 +645,15 @@ function drawFront(p){
 
   var isCold=(frontType==='cold');
   var t=p;
-  var showRain=(frontCalc().total>=1);
+  var fc=frontCalc();
+  var showRain=(fc.total>=1);
+  /* 구름 크기: 온도차가 클수록 공기가 세게 밀려 올라가 구름이 크고 높다 (기준 8°C = 1배) */
+  var cs= dT<=DT0 ? 0.6+0.4*(dT-2)/(DT0-2) : 1+0.2*(dT-DT0)/8;
+  /* 구름 색: 습도가 높을수록 짙다 */
+  var cg=Math.round(130-50*(hum-40)/60);
 
   if(isCold){
-    var fx=60+250*p;                          /* 전선 앞머리 위치 */
+    var fx=60+200*p;                          /* 전선 앞머리 위치 (큰 구름이 오른쪽 글자를 가리지 않게) */
     /* 찬 공기 쐐기 (급한 경사) */
     fCtx.fillStyle='rgba(47,143,157,0.42)';
     fCtx.beginPath();
@@ -662,12 +669,15 @@ function drawFront(p){
     arrowOn(fCtx, 24, G-22, 74, G-22, '#2f8f9d', 4, 12);
     /* 적란운: 좁고 높다 */
     if(p>0.15){
-      fCtx.fillStyle='rgba(90,105,115,0.92)';
-      puff(fCtx,fx-14,206,26); puff(fCtx,fx+16,196,30); puff(fCtx,fx+2,160,34);
-      puff(fCtx,fx+22,132,28); puff(fCtx,fx-8,112,26); puff(fCtx,fx+16,86,24);
+      var cb=function(dx,y,r){ puff(fCtx, fx+dx*cs, 214-(214-y)*cs, r*cs); };
+      fCtx.fillStyle='rgba('+cg+','+(cg+15)+','+(cg+25)+',0.92)';
+      cb(-14,206,26); cb(16,196,30); cb(2,160,34);
+      cb(22,132,28); cb(-8,112,26); cb(16,86,24);
       fCtx.fillStyle='rgba(235,238,240,0.95)';
-      puff(fCtx,fx+4,66,22); puff(fCtx,fx+34,70,17);
-      if(showRain) rainStreaks(fCtx, fx-20, fx+50, 212, G, true, t);
+      cb(4,66,22); cb(34,70,17);
+      /* 비 내리는 폭: 기준 50 km = 70 px */
+      var rw=Math.max(10, fc.width*1.4);
+      if(showRain) rainStreaks(fCtx, fx+15-rw/2, fx+15+rw/2, 212, G, true, t, fc.rate);
     }
     fCtx.fillStyle='#2f8f9d'; fCtx.font="700 20px 'Noto Sans KR',sans-serif"; fCtx.textAlign='left';
     fCtx.fillText('찬 공기', 14, 150);
@@ -690,15 +700,16 @@ function drawFront(p){
     arrowOn(fCtx, wx-70, G-16, wx+120, 168, '#c1443c', 4, 12);
     /* 넓고 얇은 층운 */
     if(p>0.15){
-      fCtx.fillStyle='rgba(140,152,160,0.9)';
+      fCtx.fillStyle='rgba('+(cg+10)+','+(cg+22)+','+(cg+30)+',0.9)';
       for(var i=0;i<7;i++){
         var cx=wx+26+i*40;
         if(cx>W-6) break;
         var cy=G-14-(cx-wx)*136/310;   /* 구름은 전선면 위(따뜻한 공기 쪽)에 */
-        puff(fCtx,cx,cy-26,20); puff(fCtx,cx+18,cy-30,16);
+        puff(fCtx,cx,cy-26*cs,20*cs); puff(fCtx,cx+18,cy-30*cs,16*cs);
       }
-      var rx0=Math.max(wx+10,0), rx1=W-6;
-      if(showRain) rainStreaks(fCtx, rx0, rx1, 168, G, false, t);
+      /* 비 내리는 폭: 600 km = 전선 앞 화면 끝까지 */
+      var rx0=Math.max(wx+10,0), rx1=Math.min(W-6, rx0+(W-6-rx0)*fc.width/600);
+      if(showRain) rainStreaks(fCtx, rx0, rx1, 168, G, false, t, fc.rate);
     }
     fCtx.fillStyle='#2f8f9d'; fCtx.font="700 20px 'Noto Sans KR',sans-serif"; fCtx.textAlign='right';
     fCtx.fillText('찬 공기', W-14, 228);
@@ -1112,7 +1123,7 @@ document.getElementById('predictBtn').addEventListener('click', function(){
 })();
 </script>
 <!-- fxNoteLink:end -->
-<!-- fxSound:start --><script src="../fxsound.js?v=333a930ae6d4" defer></script><!-- fxSound:end --><!-- labKit:start --><script src="../labkit.js?v=62b565440c05" defer></script><!-- labKit:end -->
+<!-- fxSound:start --><script src="../fxsound.js?v=333a930ae6d4" defer></script><!-- fxSound:end --><!-- labKit:start --><script src="../labkit.js?v=c43d850b1aff" defer></script><!-- labKit:end -->
 <script src="/fesicsExternal/embed-resize.js?v=9bbcf3721089"></script>
 <!-- fxTabbar:start --><script src="/fesicsExternal/fxtabbar.js?v=21bd71b0c705" defer></script><!-- fxTabbar:end --></body>
 </html>

@@ -61,7 +61,7 @@ header.page-head p{font-size:1.02rem;color:var(--ink-soft);margin:0;line-height:
 
 /* ---- layout ---- */
 .card{background:var(--card);border-radius:18px;border:1px solid var(--grid);box-shadow:0 4px 18px rgba(23,50,56,.06);padding:22px;}
-.explore-grid{display:grid;grid-template-columns:minmax(280px,340px) 1fr;gap:24px;align-items:start;}
+.explore-grid{display:grid;grid-template-columns:minmax(280px,340px) 1fr;gap:24px;align-items:start;}.explore-grid>*{min-width:0;}.table-wrap{overflow-x:auto;}
 @media (max-width:640px){.explore-grid{grid-template-columns:1fr;}}
 .canvas-panel canvas{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--grid);background:#f6f8f7;}
 .control-block{margin-top:16px;}
@@ -522,7 +522,8 @@ function gForce(h,b){ return brakeA(h,b)/G; }
 var setH=20, setB=3, records=[], busy=false, revealed=false, phase='ready', drop=0, brake=0;
 var canvas=document.getElementById('rCanvas'), ctx=canvas.getContext('2d');
 var TOP=54, GND=328, TX=214;
-function yOfH(h){ return GND-(GND-TOP)*(h/HMAX); }
+var AXMAX=60;                          /* 그림 높이 눈금: 낙하 50m + 제동 10m 까지 */
+function yOfH(h){ return GND-(GND-TOP)*(h/AXMAX); }   /* 땅에서 잰 높이(m) → 그림 y */
 
 function resetRun(){
   phase='ready'; drop=0; brake=0; revealed=false;
@@ -582,27 +583,48 @@ function draw(){
   }
   ctx.fillStyle='#5c656c'; ctx.fillRect(TX-64,TOP-42,128,14);
 
+  /* 제동 구간 — 탑 아래쪽 setB m, 높이 눈금과 같은 비율로 */
+  var yB=yOfH(setB), yS=yOfH(setH+setB);
+  ctx.fillStyle='rgba(255,209,102,0.6)'; ctx.fillRect(TX-52,yB,104,GND-yB);
+  ctx.strokeStyle='#c1443c'; ctx.lineWidth=2; ctx.setLineDash([5,4]);
+  ctx.beginPath(); ctx.moveTo(TX-58,yB); ctx.lineTo(TX+58,yB); ctx.stroke(); ctx.setLineDash([]);
+  /* 왼쪽 괄호: 낙하 구간 · 제동 구간 (오른쪽은 속력 글자가 지나감) */
+  var BX=94;
+  ctx.lineWidth=2.5;
+  ctx.strokeStyle='#2f8f9d';
+  ctx.beginPath(); ctx.moveTo(BX+5,yS); ctx.lineTo(BX,yS); ctx.lineTo(BX,yB-1); ctx.lineTo(BX+5,yB-1); ctx.stroke();
+  ctx.strokeStyle='#c1443c';
+  ctx.beginPath(); ctx.moveTo(BX+5,yB+1); ctx.lineTo(BX,yB+1); ctx.lineTo(BX,GND); ctx.lineTo(BX+5,GND); ctx.stroke();
+  ctx.font="700 16px 'Noto Sans KR',sans-serif"; ctx.textAlign='right';
+  var lyB=Math.min(GND-4, (yB+GND)/2+6), lyS=Math.min((yS+yB)/2+6, lyB-20);
+  ctx.fillStyle='#c1443c'; ctx.fillText('제동 '+setB+'m', BX-6, lyB);
+  ctx.fillStyle='#22707c'; ctx.fillText('낙하 '+setH+'m', BX-6, lyS);
+
   /* 높이 눈금 */
   ctx.font="600 15px 'IBM Plex Mono',monospace"; ctx.textAlign='right';
-  for(var m=0;m<=HMAX;m+=10){
+  for(var m=0;m<=AXMAX;m+=10){
     var yy=yOfH(m);
     ctx.strokeStyle='rgba(23,50,56,0.3)'; ctx.lineWidth=1.5;
     ctx.beginPath(); ctx.moveTo(TX-70,yy); ctx.lineTo(TX-58,yy); ctx.stroke();
-    ctx.fillStyle='#4a636a'; ctx.fillText(m+'m', TX-76, yy+5);
+    ctx.fillStyle='#4a636a'; ctx.fillText(m+'m', TX-76, m===0 ? yy-4 : yy+5);   /* 0m 은 땅에 가리지 않게 위로 */
   }
   /* 출발 높이 표시 */
   ctx.strokeStyle='#c1443c'; ctx.lineWidth=2.5; ctx.setLineDash([6,5]);
-  ctx.beginPath(); ctx.moveTo(TX-70,yOfH(setH)); ctx.lineTo(TX+130,yOfH(setH)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(TX-70,yS); ctx.lineTo(TX+130,yS); ctx.stroke(); ctx.setLineDash([]);
   ctx.fillStyle='#c1443c'; ctx.font="700 18px 'Noto Sans KR',sans-serif"; ctx.textAlign='left';
-  ctx.fillText('출발 '+setH+'m', TX+58, yOfH(setH)<74 ? yOfH(setH)+22 : yOfH(setH)-8);   /* 맨 위에서는 스톱워치와 겹쳐서 선 아래에 */
+  ctx.fillText('출발', TX+58, yS<74 ? yS+22 : yS-8);   /* 맨 위에서는 스톱워치와 겹쳐서 선 아래에 */
 
   /* 땅 */
   ctx.fillStyle='#8fb173'; ctx.fillRect(0,GND,440,336-GND);
   ctx.fillStyle='#7a9a63'; ctx.fillRect(0,GND,440,5);
 
-  /* 캡슐 */
-  var cy=yOfH(h)-17*drop;   /* 다 떨어지면 캡슐 바닥이 땅에 닿게(가운데가 땅선에 오면 반쯤 땅속에 묻혀 보임) */
-  var shake=(phase==='brake')? Math.sin(brake*40)*3*(1-brake) : 0;
+  /* 캡슐 — 바닥이 지금 높이에 오게. 낙하는 제동 구간 위까지, 제동 구간에서는 고르게 느려지며 땅에서 멈춘다 */
+  var inBrake=(phase==='brake'||phase==='done');
+  var fb=inBrake ? 1-(1-brake)*(1-brake) : 0;          /* 고르게 느려질 때 지나간 비율 */
+  var posM=inBrake ? setB*(1-fb) : setB+setH*(1-drop);
+  if(inBrake) v=vmax*(1-brake);
+  var cy=yOfH(posM)-17;
+  var shake=(phase==='brake')? Math.sin(brake*40)*Math.min(3,gForce(setH,setB)/2)*(1-brake) : 0;
   drawCapsule(cy, shake);
   /* 속력 표시 */
   if(phase!=='ready'){
@@ -617,18 +639,6 @@ function draw(){
       ctx.closePath(); ctx.fill();
     }
   }
-  /* 착지 먼지 */
-  if(phase==='brake'){
-    ctx.fillStyle='rgba(180,165,130,'+(0.6*(1-brake))+')';
-    for(var d=0;d<8;d++){
-      var a=Math.PI+d*Math.PI/7;
-      var rr=14+brake*46;
-      ctx.beginPath();
-      ctx.arc(TX+Math.cos(a)*rr, GND-6+Math.sin(a)*rr*0.3, 6-brake*3, 0, Math.PI*2);
-      ctx.fill();
-    }
-  }
-
   /* 스톱워치 */
   ctx.fillStyle='#173238'; ctx.fillRect(310,20,114,38);
   ctx.fillStyle='#7ef0c0'; ctx.font="700 22px 'IBM Plex Mono',monospace"; ctx.textAlign='center';
@@ -675,7 +685,9 @@ document.getElementById('runBtn').addEventListener('click', function(){
     }
     if(phase==='fall'&&window.fxSound&&fxSound.hiss) fxSound.hiss(Math.min(1, hitSpeed(setH)/31.3), 0.65);   /* 브레이크가 걸리는 순간 쉭: 빠를수록 크게 */
     drop=1; phase='brake';
-    var b=Math.min(1,(ts-t0-dur)/650);
+    /* 제동 구간을 지나는 시간 = 2 × 제동 길이 ÷ 도달 속력 (낙하와 같은 비율로 느리게 재생) */
+    var bdur=Math.max(450, Math.min(2200, 700*2*setB/hitSpeed(setH)));
+    var b=Math.min(1,(ts-t0-dur)/bdur);
     brake=b; draw();
     if(b<1){ requestAnimationFrame(frame); }
     else{
@@ -861,7 +873,7 @@ document.querySelectorAll('[data-q="rel"]').forEach(function(btn){
 })();
 </script>
 <!-- fxNoteLink:end -->
-<!-- fxSound:start --><script src="../fxsound.js?v=333a930ae6d4" defer></script><!-- fxSound:end --><!-- labKit:start --><script src="../labkit.js?v=62b565440c05" defer></script><!-- labKit:end -->
+<!-- fxSound:start --><script src="../fxsound.js?v=333a930ae6d4" defer></script><!-- fxSound:end --><!-- labKit:start --><script src="../labkit.js?v=c43d850b1aff" defer></script><!-- labKit:end -->
 <script src="/fesicsExternal/embed-resize.js?v=9bbcf3721089"></script>
 <!-- fxTabbar:start --><script src="/fesicsExternal/fxtabbar.js?v=21bd71b0c705" defer></script><!-- fxTabbar:end --></body>
 </html>

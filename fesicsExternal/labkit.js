@@ -38,6 +38,9 @@
     s.textContent = [
       '.lk-ui{font-family:inherit;color:#1f2937;line-height:1.5;box-sizing:border-box;text-align:left}',
       '.lk-ui *{box-sizing:border-box}',
+      /* 휴대폰: 기록 표처럼 넓은 내용이 실험 칸을 옆으로 밀어내지 않게 (표는 안에서 옆으로 넘겨 봄) */
+      '.explore-grid>*,.two-col>*{min-width:0}',
+      '.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}',
       '.lk-poe{margin:0 0 14px;padding:12px 14px;border:1px solid #f3d27a;background:#fffbea;border-radius:12px;font-size:15px}',
       '.lk-poe.lk-done{border-color:#a7dcb5;background:#f0fbf3}',
       '.lk-poe.lk-mini{padding:6px 10px;background:#fffdf3;font-size:14px}',
