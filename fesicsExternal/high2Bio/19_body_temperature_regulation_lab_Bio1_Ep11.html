@@ -232,8 +232,59 @@ function sim(tout,g,m){
   return {T:T,path:path};
 }
 
+/* ---- 그림 도구 (장면 삽화용) ---- */
+function lg(c, x0, y0, x1, y1, s){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < s.length; i += 2) g.addColorStop(s[i], s[i + 1]); return g; }
+function rg(c, x, y, r, s, dx, dy){ var g = c.createRadialGradient(x + (dx || 0), y + (dy || 0), 0, x, y, r); for (var i = 0; i < s.length; i += 2) g.addColorStop(s[i], s[i + 1]); return g; }
+function rr(c, x, y, w, h, r, fill, st, lw){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); ink(c, fill, st, lw); }
+function el(c, x, y, rx, ry, fill, st, lw, rot){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), rot || 0, 0, Math.PI * 2); ink(c, fill, st, lw); }
+function ink(c, fill, st, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (st){ c.strokeStyle = st; c.lineWidth = lw || 1.5; c.stroke(); } }
+/* 점들을 부드럽게 잇는 도형 */
+function blob(c, p, fill, st, lw){ var n = p.length, i; c.beginPath(); c.moveTo((p[n - 1][0] + p[0][0]) / 2, (p[n - 1][1] + p[0][1]) / 2); for (i = 0; i < n; i++){ var q = p[(i + 1) % n]; c.quadraticCurveTo(p[i][0], p[i][1], (p[i][0] + q[0]) / 2, (p[i][1] + q[1]) / 2); } c.closePath(); ink(c, fill, st, lw); }
+function ln(c, p, st, lw, dash){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; if (dash) c.setLineDash(dash); c.strokeStyle = st; c.lineWidth = lw || 1.5; c.beginPath(); c.moveTo(p[0], p[1]); for (var i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); c.stroke(); c.restore(); }
+function cv(c, x0, y0, x1, y1, x2, y2, st, lw){ c.save(); c.lineCap = 'round'; c.strokeStyle = st; c.lineWidth = lw || 1.5; c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo(x1, y1, x2, y2); c.stroke(); c.restore(); }
+function shd(c, x, y, rx, ry, a){ c.save(); c.translate(x, y); c.scale(1, ry / rx); var g = c.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, 'rgba(30,40,51,' + (a || 0.28) + ')'); g.addColorStop(1, 'rgba(30,40,51,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, Math.PI * 2); c.fill(); c.restore(); }
+/* 글씨: 폭(maxW)을 넘으면 줄이고, 그림 위에서는 흰 테두리(halo) */
+function T(c, s, x, y, o){ o = o || {}; var z = o.size || 18, b = o.bold ? '700 ' : ''; if (o.it) b = 'italic ' + b; c.font = b + z + 'px ' + 'sans-serif'; if (o.maxW){ var w = c.measureText(s).width; if (w > o.maxW) c.font = b + Math.max(12, Math.floor(z * o.maxW / w)) + 'px ' + 'sans-serif'; } c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; if (o.halo){ c.save(); c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = o.halo === 1 ? 'rgba(255,255,255,.92)' : o.halo; c.strokeText(s, x, y); c.restore(); } c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textBaseline = 'alphabetic'; }
+/* 바뀌지 않는 그림은 한 번만 그려 두고 다시 쓴다 */
+var _bk = {}, _bn = 0;
+function bg(c, key, x, y, w, h, fn){ var m = c.getTransform(), s = Math.round(Math.sqrt(m.a * m.a + m.b * m.b) * 1000) / 1000 || 1, k = key + '|' + Math.round(w * 10) + '|' + Math.round(h * 10) + '|' + s, b = _bk[k]; if (!b){ if (_bn++ > 60){ _bk = {}; _bn = 0; } b = document.createElement('canvas'); b.width = Math.max(1, Math.ceil(w * s)); b.height = Math.max(1, Math.ceil(h * s)); var q = b.getContext('2d'); q.scale(s, s); fn(q, w, h); _bk[k] = b; } c.drawImage(b, x, y, b.width / s, b.height / s); }
+function rnd(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+/* 바깥 온도 속의 사람. sh: 떨림 0~1, sw: 땀 0~1, T: 체온, g: 조절 세기, q: 주위로 나가는 열(W, 음수면 들어옴) */
+function bodyScene(c, W, H, tout, T0, sh, sw, g, q, tm){
+  var i, cold = tout <= 5, hot = tout >= 30, x = 220 + (sh > 0 ? Math.sin(tm * 260) * 1.8 * sh : 0), y = 0;
+  bg(c, 'env' + tout, 0, 0, W, H, function(k){
+    var s = tout <= 0 ? ['#C9DDEE', '#EEF5FA', '#FFFFFF', '#DCE8F1'] : tout <= 15 ? ['#D5E5EF', '#F3F7F4', '#D7DFB8', '#B9C694'] : tout < 30 ? ['#CBE8F8', '#F4FBF4', '#BFDf9E', '#93C073'] : ['#FFE2A8', '#FFF6E0', '#EBD39A', '#D2AE66'];
+    rr(k, 2, 2, W - 4, H - 2, 8, lg(k, 0, 0, 0, H, [0, s[0], 0.8, s[1], 1, s[1]])); k.save(); rr(k, 2, 2, W - 4, H - 2, 8); k.clip();
+    k.beginPath(); k.moveTo(0, H - 34); k.quadraticCurveTo(W * 0.4, H - 48, W, H - 32); k.lineTo(W, H); k.lineTo(0, H); k.closePath(); ink(k, lg(k, 0, H - 44, 0, H, [0, s[2], 1, s[3]]));
+    if (hot){ var R = 15 + (tout - 30) * 0.5; el(k, 392, 78, R * 2.6, R * 2.6, rg(k, 392, 78, R * 2.6, [0, 'rgba(255,205,70,.8)', 1, 'rgba(255,205,70,0)'])); el(k, 392, 78, R, R, '#FFC933', '#E89A1E', 1.4); }
+    if (cold){ [[128, 30, 0.8], [372, 66, 1]].forEach(function(z){ el(k, z[0], z[1], 34 * z[2], 12 * z[2], 'rgba(255,255,255,.9)'); el(k, z[0] + 12, z[1] - 9, 19 * z[2], 12 * z[2], 'rgba(255,255,255,.9)'); }); }
+    if (!cold && tout <= 15) for (i = 0; i < 9; i++) el(k, 20 + i * 51, H - 12 - (i * 37 % 20), 4, 2, i % 2 ? '#D08A3A' : '#B8642E', null, 0, i); if (!hot && tout > 15) for (i = 0; i < 40; i++) ln(k, [6 + i * 11, H - 4 - (i * 7 % 24), 8 + i * 11, H - 11 - (i * 7 % 24)], '#6FA84A', 1.6);
+    k.restore();
+  });
+  if (cold) for (i = 0; i < 22; i++) el(c, ((i + 0.5) * 0.7549 % 1) * (W - 20) + 10, 8 + (((i + 0.5) * 0.5698 + tm) % 1) * (H - 26), 2 + i % 2, 2 + i % 2, '#FFFFFF', '#B4CBDC', 0.7);
+  // 몸: 체온에 따라 살빛이 달라짐
+  var f = Math.max(-1, Math.min(1, (T0 - 36.5) / 3)), sk = f > 0 ? 'rgb(' + Math.round(244) + ',' + Math.round(196 - 50 * f) + ',' + Math.round(158 - 52 * f) + ')' : 'rgb(' + Math.round(244 + 34 * f) + ',' + Math.round(196 - 4 * f) + ',' + Math.round(158 - 56 * f) + ')', ol = '#A8714C', shirt = '#5E9AD6', sd = '#2F6BA8';
+  shd(c, x, H - 14, 52, 8, 0.3);
+  ln(c, [x - 13, 142, x - 14, H - 24], '#2E4664', 21); ln(c, [x + 13, 142, x + 14, H - 24], '#2E4664', 21); ln(c, [x - 14, 146, x - 15, H - 28], '#4A6890', 5); ln(c, [x + 11, 146, x + 12, H - 28], '#4A6890', 5); rr(c, x - 30, H - 25, 28, 12, 6, '#F6F8FA', '#5C6B7A', 1.4); rr(c, x + 2, H - 25, 28, 12, 6, '#F6F8FA', '#5C6B7A', 1.4);
+  var hug = T0 < 36.3 && sh > 0; // 추우면 팔을 감싸 안음
+  if (!hug) [-1, 1].forEach(function(s){ ln(c, [x + 27 * s, 92, x + 37 * s, 118, x + 38 * s, 143], ol, 14.5); ln(c, [x + 27 * s, 92, x + 37 * s, 118, x + 38 * s, 143], sk, 12); ln(c, [x + 25 * s, 88, x + 34 * s, 108], sd, 17); ln(c, [x + 25 * s, 88, x + 34 * s, 107], shirt, 14.5); el(c, x + 38 * s, 148, 7.5, 9, sk, ol, 1.2); for (var j = -1; j <= 1; j++) ln(c, [x + 38 * s + j * 3.4, 153, x + 38 * s + j * 3.6, 158], ol, 1); });
+  c.beginPath(); c.moveTo(x - 15, 74); c.bezierCurveTo(x - 34, 78, x - 35, 88, x - 30, 104); c.lineTo(x - 26, 152); c.lineTo(x + 26, 152); c.lineTo(x + 30, 104); c.bezierCurveTo(x + 35, 88, x + 34, 78, x + 15, 74); c.closePath(); ink(c, lg(c, x - 32, 0, x + 32, 0, [0, sd, 0.4, '#7FB4E8', 1, sd]), sd, 1.4);
+  if (hug){ ln(c, [x - 28, 90, x - 33, 114, x + 16, 118], ol, 14.5); ln(c, [x - 28, 90, x - 33, 114, x + 16, 118], sk, 12); ln(c, [x + 28, 90, x + 33, 110, x - 14, 106], ol, 14.5); ln(c, [x + 28, 90, x + 33, 110, x - 14, 106], sk, 12); [-1, 1].forEach(function(s){ ln(c, [x + 27 * s, 88, x + 31 * s, 100], shirt, 14.5); }); [[x - 40, 88], [x - 43, 104], [x + 40, 88], [x + 43, 104]].forEach(function(z, i){ var s = i < 2 ? -1 : 1; cv(c, z[0], z[1], z[0] + 5 * s, z[1] + 4, z[0], z[1] + 9, '#5C7FA6', 2); }); }
+  rr(c, x - 7, 64, 14, 15, 5, sk, ol, 1); [-1, 1].forEach(function(s){ el(c, x + 22 * s, 44, 4.4, 6.4, sk, ol, 1.2); }); el(c, x, 42, 22, 26, rg(c, x, 42, 29, [0, '#FFF0E2', 0.8, sk, 1, sk], -5, -7), ol, 1.5);
+  c.beginPath(); c.moveTo(x - 22, 40); c.bezierCurveTo(x - 27, 6, x + 27, 6, x + 22, 40); c.bezierCurveTo(x + 17, 28, x + 8, 30, x, 25); c.bezierCurveTo(x - 7, 31, x - 17, 28, x - 22, 40); ink(c, '#3B2A20');
+  [-8, 8].forEach(function(z){ el(c, x + z, 44, 2.4, 3.2, '#26180F'); el(c, x + z + 0.8, 42.8, 0.8, 0.8, '#fff'); el(c, x + z * 1.5, 52, 4.4, 3, 'rgba(230,80,60,' + (0.18 + 0.4 * Math.max(0, f)) + ')'); }); cv(c, x - 1, 46, x + 2, 50, x - 1, 51, ol, 1.2);
+  if (sh > 0.05){ c.beginPath(); for (i = 0; i <= 6; i++) c.lineTo(x - 7 + i * 2.4, 58 + (i % 2 ? 1.8 : -1.8)); c.strokeStyle = '#8A3A34'; c.lineWidth = 1.8; c.stroke(); } else if (sw > 0.3 || f > 0.5) el(c, x, 58, 4, 3, '#A8433A'); else if (f < -0.5) cv(c, x - 6, 60, x, 55, x + 6, 60, '#5C5C8A', 1.8); else cv(c, x - 6, 56, x, 61, x + 6, 56, '#A8433A', 1.8);
+  // 시상하부 (밝기 = 조절 세기)
+  el(c, x, 26, 12, 12, 'rgba(142,108,201,' + 0.28 * g + ')'); el(c, x, 26, 5, 4, 'rgba(' + Math.round(150 - 20 * g) + ',' + Math.round(150 - 60 * g) + ',' + Math.round(155 + 50 * g) + ',1)', '#fff', 1.3);
+  var nd = Math.round(sw * 12); for (i = 0; i < nd; i++){ var dx = x + [-18, 17, -10, 24, -29, 30, 12, -34, 36, 4, -24, 20][i], dy = [34, 32, 62, 50, 100, 98, 66, 128, 126, 30, 82, 84][i] + ((tm * 6 + i * 0.37) % 1) * 9; c.beginPath(); c.moveTo(dx, dy - 6); c.quadraticCurveTo(dx + 5, dy + 3, dx, dy + 4); c.quadraticCurveTo(dx - 5, dy + 3, dx, dy - 6); ink(c, '#7CC4EE', '#2F86B8', 0.9); }
+  // 주위와 주고받는 열: 화살표 굵기와 길이 = 열의 양
+  var a = Math.min(1, Math.abs(q) / 300), L = 14 + 34 * a, wd = 5 + 9 * a, col = q > 0 ? '#EE8A3C' : '#D8402F'; if (Math.abs(q) > 3) [[-1, 96], [1, 96], [-1, 134], [1, 134]].forEach(function(z){ var x0 = 220 + z[0] * 54, x1 = x0 + z[0] * L, s = q > 0 ? x0 : x1, e = q > 0 ? x1 : x0, d = e > s ? 1 : -1; c.beginPath(); c.moveTo(s, z[1] - wd / 2); c.lineTo(e - d * wd, z[1] - wd / 2); c.lineTo(e - d * wd, z[1] - wd); c.lineTo(e, z[1]); c.lineTo(e - d * wd, z[1] + wd); c.lineTo(e - d * wd, z[1] + wd / 2); c.lineTo(s, z[1] + wd / 2); c.closePath(); ink(c, col, '#fff', 1.4); });
+  // 바깥 온도계
+  var hx = 40, h0 = 168, h1 = 74, hy = h0 - (tout + 15) / 65 * (h0 - h1); rr(c, hx - 8, h1 - 8, 16, h0 - h1 + 14, 8, 'rgba(255,255,255,.95)', '#7F8C9A', 1.5); for (i = 0; i <= 6; i++){ var yy = h0 - (i * 10 - 10 + 15) / 65 * (h0 - h1); ln(c, [hx + 2, yy, hx + 6, yy], '#5C6B7A', 1); } ln(c, [hx - 2, h0, hx - 2, hy], tout < 10 ? '#2563eb' : '#dc2626', 4.4); el(c, hx - 1, h0 + 6, 10, 10, rg(c, hx - 1, h0 + 6, 10, tout < 10 ? [0, '#9CC0FF', 1, '#2563eb'] : [0, '#FFA8A0', 1, '#dc2626'], -3, -3), '#46525F', 1.2);
+}
+
 var LAB = {
-  cw:440, ch:430, cvTitle:'체온 기록판 (2시간)',
+  cw:440, ch:628, cvTitle:'체온 기록판 (2시간)',
   action:'2시간 지켜보기',
   hint0:'바깥 온도와 조절 세기를 정하고 2시간을 지켜보자. 조절 세기 0 %는 떨림도 땀도 없는 몸, 100 %는 시상하부가 제대로 일하는 몸이다.',
   sliders:[
@@ -255,68 +306,72 @@ var LAB = {
     var g=S.gain/100;
     var m=(t===null)?0:Math.round(Math.min(1,t)*MIN_T);
     var r=sim(S.tout,g,Math.max(1,m));
-    var T=(m===0)?TSET:r.T;
-    var GX=56, GY=74, GW=352, GH=220;
+    var T0=(m===0)?TSET:r.T;
+    var cold=Math.max(0,TSET-T0), hot=Math.max(0,T0-TSET);
+    var P=BASAL+g*SHIVER*Math.min(1,cold/3.33), E=g*SWEAT*Math.min(1,hot/1.0), q=KLOSS*(T0-S.tout);
+    /* 사람과 둘레 */
+    bodyScene(ctx,LAB.cw,212,S.tout,T0,(P-BASAL)/SHIVER,E/SWEAT,g,q,(t===null||ran)?0.3:t);
+    T(ctx,'바깥',12,28,{size:17,bold:true,color:'#1d4ed8',halo:1}); T(ctx,S.tout+' °C',12,52,{size:20,bold:true,color:'#1d4ed8',halo:1});
+    ln(ctx,[230,26,286,26],'#7657B3',1.3); T(ctx,'시상하부 '+S.gain+' %',290,32,{size:17,bold:true,color:'#5B3F96',halo:1});
+    T(ctx,q>=0?'빠져나가는 열':'들어오는 열',428,180,{size:16,align:'right',color:'#8A3E10',halo:1}); T(ctx,Math.abs(q).toFixed(0)+' W',428,202,{size:18,bold:true,align:'right',color:'#8A3E10',halo:1});
+
+    var GX=52, GY=248, GW=368, GH=250;
     var TMIN=28, TMAX=46;
     function ty(v){ return GY+GH-(v-TMIN)/(TMAX-TMIN)*GH; }
     function tx(mm){ return GX+mm/MIN_T*GW; }
 
     /* 격자 */
-    ctx.fillStyle='#f8fbff'; ctx.fillRect(GX,GY,GW,GH);
-    ctx.strokeStyle='#e2e8f0'; ctx.lineWidth=1;
+    ctx.fillStyle=lg(ctx,0,GY,0,GY+GH,[0,'#FFF4F0',0.5,'#F8FBFF',1,'#EFF5FF']); ctx.fillRect(GX,GY,GW,GH);
+    ctx.lineWidth=1;
     var v,i;
     for(v=TMIN;v<=TMAX;v+=2){
-      ctx.beginPath(); ctx.moveTo(GX,ty(v)); ctx.lineTo(GX+GW,ty(v)); ctx.stroke();
-      lbl(ctx,v+'',GX-8,ty(v)+5,'#94a3b8',13,'right');
+      ctx.strokeStyle='#dfe7f0'; ctx.beginPath(); ctx.moveTo(GX,ty(v)); ctx.lineTo(GX+GW,ty(v)); ctx.stroke();
+      lbl(ctx,v+'',GX-7,ty(v)+6,'#64748b',16,'right');
     }
     for(i=0;i<=MIN_T;i+=30){
-      ctx.beginPath(); ctx.moveTo(tx(i),GY); ctx.lineTo(tx(i),GY+GH); ctx.stroke();
-      lbl(ctx,i+'분',tx(i),GY+GH+20,'#94a3b8',13,'center');
+      ctx.strokeStyle='#dfe7f0'; ctx.beginPath(); ctx.moveTo(tx(i),GY); ctx.lineTo(tx(i),GY+GH); ctx.stroke();
+      lbl(ctx,i+'분',Math.min(tx(i),LAB.cw-24),GY+GH+20,'#64748b',16,'center');
     }
     ctx.strokeStyle='#cbd5e1'; ctx.lineWidth=2; ctx.strokeRect(GX,GY,GW,GH);
-    lbl(ctx,'체온(°C)',GX-8,GY-12,'#475569',14,'right');
+    lbl(ctx,'체온(°C)',14,GY-13,'#475569',16);
 
     /* 36.5 설정선 */
     ctx.setLineDash([6,5]); ctx.strokeStyle='#16a34a'; ctx.lineWidth=2;
     ctx.beginPath(); ctx.moveTo(GX,ty(TSET)); ctx.lineTo(GX+GW,ty(TSET)); ctx.stroke();
     ctx.setLineDash([]);
-    lbl(ctx,'설정값 36.5',GX+GW-4,ty(TSET)-8,'#15803d',13,'right');
 
     /* 바깥 온도선 */
     if(S.tout>=TMIN && S.tout<=TMAX){
       ctx.setLineDash([3,4]); ctx.strokeStyle='#2563eb'; ctx.lineWidth=2;
       ctx.beginPath(); ctx.moveTo(GX,ty(S.tout)); ctx.lineTo(GX+GW,ty(S.tout)); ctx.stroke();
       ctx.setLineDash([]);
-      lbl(ctx,'바깥 '+S.tout+'°C',GX+6,ty(S.tout)-8,'#1d4ed8',13);
-    } else {
-      lbl(ctx,'바깥 '+S.tout+'°C (눈금 밖)',GX+6,GY+GH-8,'#1d4ed8',13);
     }
 
     /* 체온 곡선 */
-    ctx.strokeStyle='#dc2626'; ctx.lineWidth=3; ctx.beginPath();
-    for(i=0;i<r.path.length;i++){
+    ctx.strokeStyle='#dc2626'; ctx.lineWidth=3.4; ctx.lineJoin='round'; ctx.beginPath();
+    for(i=0;i<=m&&i<r.path.length;i++){
       var X=tx(i), Y=ty(Math.max(TMIN,Math.min(TMAX,r.path[i])));
       if(i===0) ctx.moveTo(X,Y); else ctx.lineTo(X,Y);
     }
     ctx.stroke();
     /* 지금 점 */
-    ctx.beginPath(); ctx.arc(tx(m),ty(Math.max(TMIN,Math.min(TMAX,T))),6,0,6.3);
-    ctx.fillStyle='#dc2626'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.stroke();
+    el(ctx,tx(m),ty(Math.max(TMIN,Math.min(TMAX,T0))),7,7,'#dc2626','#fff',2);
+    /* 곡선은 36.5 에서 바깥 온도 쪽으로 가므로 설정값 이름은 반대쪽에 쓴다 */
+    T(ctx,'설정값 36.5',GX+GW-6,ty(TSET)+(S.tout>=21?22:-9),{size:16,bold:true,align:'right',color:'#15803d',halo:1});
+    if(S.tout>=TMIN && S.tout<=TMAX) T(ctx,'바깥 '+S.tout+' °C',GX+8,ty(S.tout)+(S.tout>TSET&&S.tout<43?-8:20),{size:16,bold:true,color:'#1d4ed8',halo:1});
+    else T(ctx,'바깥 '+S.tout+' °C (눈금 밖)',GX+8,GY+GH-9,{size:16,bold:true,color:'#1d4ed8',halo:1});
 
     /* 지금 작동하는 조절 */
-    var cold=Math.max(0,TSET-T), hot=Math.max(0,T-TSET);
-    var P=BASAL+g*SHIVER*Math.min(1,cold/3.33), E=g*SWEAT*Math.min(1,hot/1.0);
-    lbl(ctx,'열 생산 '+P.toFixed(0)+' W'+(P>BASAL+1?'  (떨림)':''),GX,GY+GH+46,'#b45309',15);
-    lbl(ctx,'땀 '+E.toFixed(0)+' W'+(E>1?'  (땀 흘림)':''),GX+200,GY+GH+46,'#0369a1',15);
+    lbl(ctx,'열 생산 '+P.toFixed(0)+' W'+(P>BASAL+1?' (떨림)':''),20,GY+GH+52,'#b45309',18);
+    lbl(ctx,'땀 '+E.toFixed(0)+' W'+(E>1?' (땀 흘림)':''),246,GY+GH+52,'#0369a1',18);
 
     /* 아래 눈금판 */
-    ctx.fillStyle='#f1f6fd'; ctx.fillRect(20,372,400,46);
-    ctx.strokeStyle='#c7d8ee'; ctx.lineWidth=2; ctx.strokeRect(20,372,400,46);
+    rr(ctx,16,GY+GH+68,408,50,10,lg(ctx,0,GY+GH+68,0,GY+GH+118,[0,'#FBFDFF',1,'#E6EFFA']),'#c7d8ee',2);
     var txt;
     if(t===null) txt='아직 지켜보지 않았다 (시작 체온 36.5 °C)';
-    else if(m<MIN_T) txt=m+'분 — 체온 '+T.toFixed(2)+' °C';
-    else txt='2시간 뒤 '+T.toFixed(2)+' °C  (36.5 에서 '+(T-TSET>=0?'+':'')+(T-TSET).toFixed(2)+')';
-    lbl(ctx,txt,38,402,'#1f2937',19);
+    else if(m<MIN_T) txt=m+'분 — 체온 '+T0.toFixed(2)+' °C';
+    else { var df=T0-TSET, ds=Math.abs(df).toFixed(2); txt='2시간 뒤 '+T0.toFixed(2)+' °C (36.5 에서 '+(+ds===0?'0':(df>0?'+':'−')+ds)+')'; }
+    T(ctx,txt,220,GY+GH+100,{size:20,bold:true,align:'center',maxW:392,color:'#1f2937'});
   },
   record:function(S){
     var r=sim(S.tout,S.gain/100,MIN_T);
