@@ -327,7 +327,8 @@ function txt(c, s, x, y, o){
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function meter(c, x, y, w, s){
-  c.fillStyle = '#26313D'; c.fillRect(x, y, w, 34);
+  var mg = c.createLinearGradient(0, y, 0, y + 34); mg.addColorStop(0, '#46535F'); mg.addColorStop(0.14, '#1C2530'); mg.addColorStop(1, '#2A3541');
+  c.fillStyle = '#AEBAC6'; IL.rr(c, x - 2, y - 2, w + 4, 38, 8); c.fill(); c.fillStyle = mg; IL.rr(c, x, y, w, 34, 6); c.fill();
   txt(c, s, x + w - 10, y + 18, {bold:true, color:'#7CF0B0', align:'right', base:'middle'});
 }
 function arrow(c, x1, y1, x2, y2, color, lw){
@@ -442,6 +443,56 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ---------- 그림 도구 (장면을 삽화처럼 그리는 데 씀) ---------- */
+var IL = (function(){
+  var PIC = {}, cnt = 0, T2 = Math.PI * 2;
+  function rnd(i){ var s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
+  function stops(g, st){ st.forEach(function(s){ g.addColorStop(s[0], s[1]); }); return g; }
+  function lin(c, x0, y0, x1, y1, st){ return stops(c.createLinearGradient(x0, y0, x1, y1), st); }
+  function rad(c, x, y, r, st, fx, fy){ return stops(c.createRadialGradient(fx == null ? x : fx, fy == null ? y : fy, 0, x, y, r), st); }
+  function rr(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function circ(c, x, y, r, fill){ c.fillStyle = fill; c.beginPath(); c.arc(x, y, Math.max(0, r), 0, T2); c.fill(); }
+  function ell(c, x, y, a, b, rot, fill){ c.fillStyle = fill; c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), rot || 0, 0, T2); c.fill(); }
+  function poly(c, pts, fill, stroke, lw){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1; c.stroke(); } }
+  function line(c, pts, color, lw){ c.strokeStyle = color; c.lineWidth = lw || 1; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 움직이지 않는 그림은 한 번만 그려 두고 다시 씀 */
+  function pic(c, key, x, y, w, h, fn){
+    var s = c.getTransform().a || 1, k = key + '|' + Math.round(w) + '|' + Math.round(h) + '|' + s.toFixed(2);
+    if (!PIC[k]){ if (cnt > 70){ PIC = {}; cnt = 0; } cnt++; var cv = document.createElement('canvas'); cv.width = Math.max(1, Math.ceil(w * s)); cv.height = Math.max(1, Math.ceil(h * s)); var g = cv.getContext('2d'); g.scale(s, s); g.lineCap = g.lineJoin = 'round'; fn(g, w, h); PIC[k] = cv; }
+    c.drawImage(PIC[k], x, y, PIC[k].width / s, PIC[k].height / s);
+  }
+  function setFont(c, o){ c.font = (o.bold ? '700 ' : '') + (o.size || 16) + 'px ' + FONT; }
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 16; setFont(c, o); var w = c.measureText(s).width;
+    if (o.maxW && w > o.maxW){ z = Math.max(11, Math.floor(z * o.maxW / w * 10) / 10); setFont(c, {bold:o.bold, size:z}); w = c.measureText(s).width; }
+    var al = o.align || 'left', lx = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
+    if (o.chip){ c.fillStyle = o.chip; rr(c, lx - 5, y - z * 0.98, w + 10, z * 1.36, 5); c.fill(); }
+    c.fillStyle = o.color || '#1E2833'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText(s, lx, y); return w;
+  }
+  /* 띄어쓰기에서 줄을 나눠 쓰고 줄 수를 돌려줌 */
+  function wrap(c, s, x, y, mw, lh, o){
+    o = o || {}; setFont(c, o); var ls = [], cur = '';
+    String(s).split(' ').forEach(function(q){ var t = cur ? cur + ' ' + q : q; if (cur && c.measureText(t).width > mw){ ls.push(cur); cur = q; } else cur = t; }); if (cur) ls.push(cur);
+    ls.forEach(function(l, i){ tx(c, l, x, y + i * lh, {bold:o.bold, size:o.size, color:o.color, align:o.align, maxW:mw}); }); return ls.length;
+  }
+  function ball(c, x, y, r, a, b, d){ circ(c, x, y, r, rad(c, x, y, r, [[0, a], [0.55, b], [1, d]], x - r * 0.35, y - r * 0.35)); }
+  function cloud(c, x, y, s, top, bot){
+    c.fillStyle = lin(c, 0, y - s, 0, y + s * 0.6, [[0, top || '#FFFFFF'], [1, bot || '#C9D6E2']]);
+    c.beginPath(); [[-1.15, 0.12, 0.45], [-0.55, -0.22, 0.6], [0.15, -0.42, 0.72], [0.8, -0.08, 0.55], [1.25, 0.2, 0.36]].forEach(function(q){ c.moveTo(x + (q[0] + q[2]) * s, y + q[1] * s); c.arc(x + q[0] * s, y + q[1] * s, q[2] * s, 0, T2); });
+    c.fill(); c.beginPath(); rr(c, x - 1.5 * s, y + 0.05 * s, 3 * s, 0.52 * s, 0.26 * s); c.fill();
+  }
+  function stars(g, w, h, n, seed){ for (var i = 0; i < n; i++){ var a = 0.25 + rnd(i * 3 + 2 + (seed || 0)) * 0.7, r = rnd(i * 7 + (seed || 0)) > 0.93 ? 1.3 : 0.6; circ(g, rnd(i * 5 + (seed || 0)) * w, rnd(i * 11 + 1 + (seed || 0)) * h, r, 'rgba(255,255,255,' + a.toFixed(2) + ')'); } }
+  /* 굽은 화살표: 점들을 따라 띠를 그리고 끝에 화살촉 */
+  function flow(c, P, color, lw, head){
+    var n = P.length, a = Math.atan2(P[n - 1][1] - P[n - 2][1], P[n - 1][0] - P[n - 2][0]), h = head || lw * 2.4, e = P[n - 1];
+    c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = color; c.lineWidth = lw; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+    for (var i = 1; i < n - 1; i++) c.quadraticCurveTo(P[i][0], P[i][1], (P[i][0] + P[i + 1][0]) / 2, (P[i][1] + P[i + 1][1]) / 2);
+    c.lineTo(e[0] - Math.cos(a) * h * 0.7, e[1] - Math.sin(a) * h * 0.7); c.stroke(); c.restore();
+    c.fillStyle = color; c.beginPath(); c.moveTo(e[0], e[1]); c.lineTo(e[0] - h * Math.cos(a - 0.5), e[1] - h * Math.sin(a - 0.5)); c.lineTo(e[0] - h * Math.cos(a + 0.5), e[1] - h * Math.sin(a + 0.5)); c.closePath(); c.fill();
+  }
+  return {rnd:rnd, lin:lin, rad:rad, rr:rr, circ:circ, ell:ell, poly:poly, line:line, pic:pic, tx:tx, wrap:wrap, ball:ball, cloud:cloud, stars:stars, flow:flow};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 // 복사 강제력: CO₂ ΔF = 5.35·ln(C/280) W/m² (Myhre 등, 1998), 태양 ΔF = ΔS/4·(1 − α), 반사율 ΔF = −Δα·S/4
@@ -455,7 +506,7 @@ function forc(p){
   return {fC:fC, fS:fS, fA:fA, fV:fV, tot:fC + fS + fA + fV};
 }
 return {
-  sceneHeight: 440,
+  sceneHeight: 640,
   idle: '이산화 탄소 농도와 자연적 요인을 정한 뒤 <b>100년 계산하기</b>를 누르세요. 산업화 이전(1850년 무렵)을 기준으로 지구 평균 기온의 변화를 봅니다.',
   shortHint: '자유 탐구 탭에서 이산화 탄소 농도만 바꿔 가며 기록하고, 자연적 요인도 하나씩 바꿔 보세요.',
   params: [
@@ -470,30 +521,56 @@ return {
     return {F:F, dT:dT, Te:Te};
   },
   draw: function(c, W, H, p, r, tau){
+    var i, q, x0 = 14, y0 = 12, w = W - 28, h = 172, gy = y0 + h - 40;
+    // 지구 모습: CO₂ 분자 수, 태양 밝기, 얼음 넓이, 화산이 조절값을 따라 바뀜
+    c.save(); IL.rr(c, x0, y0, w, h, 6); c.clip();
+    c.fillStyle = IL.lin(c, 0, y0, 0, gy, [[0, '#8FC3EA'], [0.7, '#D9EEFA'], [1, '#F3F8F4']]); c.fillRect(x0, y0, w, h);
+    c.fillStyle = 'rgba(232,120,70,' + Math.max(0, Math.min(0.32, (p.co2 - 280) / 2600)).toFixed(3) + ')'; c.fillRect(x0, y0, w, h);
+    var sx = x0 + 34, sy = y0 + 32, sr = 14 + (p.s - 1) * 3, rays = 8 + p.s * 3; IL.circ(c, sx, sy, sr + 14, 'rgba(255,222,120,' + (0.25 + p.s * 0.12) + ')');
+    for (i = 0; i < rays; i++){ var a = i / rays * Math.PI * 2; IL.line(c, [[sx + Math.cos(a) * (sr + 4), sy + Math.sin(a) * (sr + 4)], [sx + Math.cos(a) * (sr + 8 + p.s * 3), sy + Math.sin(a) * (sr + 8 + p.s * 3)]], '#F2A93B', 2); }
+    IL.ball(c, sx, sy, sr, '#FFF8D8', '#FFD766', '#EFA22F');
+    // 바다와 땅
+    c.fillStyle = IL.lin(c, 0, gy, 0, y0 + h, [[0, '#5AA6D2'], [1, '#2C6E9F']]); c.fillRect(x0, gy + 6, w, 40);
+    c.beginPath(); c.moveTo(x0 + w * 0.36, y0 + h); c.quadraticCurveTo(x0 + w * 0.4, gy + 2, x0 + w * 0.52, gy); c.lineTo(x0 + w, gy - 2); c.lineTo(x0 + w, y0 + h); c.closePath(); c.fillStyle = IL.lin(c, 0, gy, 0, y0 + h, [[0, '#9CC27E'], [0.35, '#7FA763'], [1, '#6E5A40']]); c.fill();
+    // 얼음 (반사율)
+    var iw = w * [0.12, 0.21, 0.33][p.a]; IL.poly(c, [[x0, gy - 13], [x0 + iw * 0.35, gy - 17], [x0 + iw * 0.7, gy - 7], [x0 + iw, gy + 6], [x0 + iw * 0.9, gy + 14], [x0, gy + 18]], IL.lin(c, 0, gy - 17, 0, gy + 18, [[0, '#FFFFFF'], [1, '#B5DAEE']]), '#8DB6CD', 1); IL.line(c, [[x0 + iw * 0.4, gy - 15], [x0 + iw * 0.45, gy], [x0 + iw * 0.38, gy + 12]], 'rgba(110,165,195,.7)', 1);
+    if (p.a !== 1) IL.tx(c, p.a ? '얼음 많음' : '얼음 적음', x0 + 6, gy + 34, {size:13, bold:true, color:'#fff'});
+    // 화산
+    var vx = x0 + w * 0.55; IL.poly(c, [[vx - 32, gy + 3], [vx - 8, gy - 34], [vx + 8, gy - 34], [vx + 34, gy + 3]], IL.lin(c, vx - 32, 0, vx + 34, 0, [[0, '#A28A74'], [0.45, '#7D6654'], [1, '#594739']])); IL.ell(c, vx, gy - 34, 8, 3, 0, p.v ? '#FF8A3C' : '#4B3B30');
+    if (p.v){ IL.line(c, [[vx + 3, gy - 34], [vx + 8, gy - 18], [vx + 6, gy - 8]], '#FF6B2C', 3); for (i = 0; i < 9; i++) IL.circ(c, vx + Math.sin(i * 1.9) * (4 + i * 1.6), gy - 40 - i * 7, 6 + i * 1.5, 'rgba(98,102,112,' + (0.75 - i * 0.045) + ')'); c.fillStyle = 'rgba(120,124,134,.42)'; IL.rr(c, x0 + 66, y0 + 8, w - 76, 15, 7); c.fill(); }
+    // 공장: 굴뚝 연기는 산업화 이전(280 ppm)보다 많을 때
+    var fx = x0 + w * 0.78; c.fillStyle = IL.lin(c, fx, 0, fx + 52, 0, [[0, '#C9D2DB'], [1, '#93A1AF']]); c.fillRect(fx, gy - 18, 52, 19); IL.poly(c, [[fx, gy - 18], [fx, gy - 26], [fx + 13, gy - 18], [fx + 13, gy - 26], [fx + 26, gy - 18]], '#7D8B9A'); [32, 43].forEach(function(z){ c.fillStyle = '#B5664F'; c.fillRect(fx + z, gy - 40, 6, 23); c.fillStyle = '#F3E9E4'; c.fillRect(fx + z, gy - 36, 6, 3); }); for (i = 0; i < 4; i++){ c.fillStyle = '#FFE9A8'; c.fillRect(fx + 5 + i * 11, gy - 11, 6, 5); }
+    var sm = Math.max(0, Math.min(6, Math.round((p.co2 - 280) / 120))); [35, 46].forEach(function(z){ for (i = 0; i < sm; i++) IL.circ(c, fx + z - i * 3 + Math.sin(i * 2) * 2, gy - 45 - i * 7, 3.5 + i * 1.1, 'rgba(130,136,146,' + (0.55 - i * 0.06) + ')'); });
+    // CO₂ 분자
+    var n = Math.round(p.co2 / 40);
+    for (i = 0; i < n; i++){ var cl = i % 7, rw = Math.floor(i / 7), mx = x0 + 78 + (w - 100) * (cl + 0.5 * (rw % 2)) / 6.6 + (IL.rnd(i) - 0.5) * 9, my = y0 + 33 + rw * 17 + (IL.rnd(i + 40) - 0.5) * 6, an = IL.rnd(i + 80) * 3; c.save(); c.translate(mx, my); c.rotate(an); IL.ball(c, -5, 0, 3.4, '#FFB3A6', '#D9503F', '#A23025'); IL.ball(c, 5, 0, 3.4, '#FFB3A6', '#D9503F', '#A23025'); IL.ball(c, 0, 0, 3.7, '#7E8A97', '#3D4956', '#1E2833'); c.restore(); }
+    c.restore(); c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; IL.rr(c, x0, y0, w, h, 6); c.stroke();
+    IL.tx(c, 'CO₂ 분자 그림 1개 = 40 ppm', x0 + w, y0 + h + 17, {size:13, color:'#4A5868', align:'right'});
     // 복사 강제력 막대
-    var F = r ? r.F : forc(p), items = [['CO₂', F.fC, '#C8463D'], ['태양', F.fS, '#D98E04'], ['반사율', F.fA, '#3A8FB7'], ['화산', F.fV, '#7C8794'], ['합계', F.tot, '#1E2833']];
-    var bx = 110, bw = W - bx - 30, zero = bx + bw / 2, sc = bw / 2 / 8;
-    txt(c, '복사 강제력 (W/m²)', 12, 24, {bold:true});
-    c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(zero, 36); c.lineTo(zero, 36 + items.length * 30); c.stroke();
+    var F = r ? r.F : forc(p), items = [['CO₂', F.fC, '#E88A80', '#B5342A'], ['태양', F.fS, '#F6C25E', '#C77F04'], ['반사율', F.fA, '#8CC6E2', '#2C7CA1'], ['화산', F.fV, '#B3BCC6', '#66717D'], ['합계', F.tot, '#56636F', '#1E2833']];
+    var bx = 70, bw = W - bx - 16, zero = bx + bw / 2, sc = bw / 2 / 12, ty = y0 + h + 40;
+    IL.tx(c, '복사 강제력 (W/m²)', 12, ty, {bold:true, size:17});
+    IL.tx(c, '식힘 ←', zero - 8, ty + 18, {size:12.5, color:'#2C7CA1', align:'right'}); IL.tx(c, '→ 데움', zero + 8, ty + 18, {size:12.5, color:'#B5342A'});
     items.forEach(function(it, i){
-      var y = 40 + i * 30, w = Math.max(-8, Math.min(8, it[1])) * sc;
+      var y = ty + 26 + i * 27, ww = Math.max(-12, Math.min(12, it[1])) * sc;
+      if (i % 2 === 0){ c.fillStyle = 'rgba(43,95,163,.06)'; c.fillRect(8, y - 2, W - 16, 26); }
       txt(c, it[0], 12, y + 12, {base:'middle', bold:i === 4});
-      c.fillStyle = it[2]; c.fillRect(Math.min(zero, zero + w), y, Math.abs(w), 22);
-      /* 막대가 길어 숫자가 캔버스 밖으로 잘리면 막대 안쪽에 흰 글자로 */
-      var vs = sgn(it[1], 2); c.font = '18px ' + FONT; var vw = c.measureText(vs).width;
-      var inside = w >= 0 ? zero + w + 6 + vw > W - 4 : zero + w - 6 - vw < 4;
-      if (inside) txt(c, vs, w >= 0 ? zero + w - 6 : zero + w + 6, y + 12, {base:'middle', align:w >= 0 ? 'right' : 'left', color:'#fff'});
-      else txt(c, vs, w >= 0 ? zero + w + 6 : zero + w - 6, y + 12, {base:'middle', align:w >= 0 ? 'left' : 'right', color:'#1E2833'});
+      c.fillStyle = IL.lin(c, 0, y, 0, y + 22, [[0, it[2]], [1, it[3]]]); IL.rr(c, Math.min(zero, zero + ww), y, Math.abs(ww), 22, 3); c.fill();
+      var vs = sgn(it[1], 2); c.font = '18px ' + FONT; var vw = c.measureText(vs).width, inside = ww >= 0 ? zero + ww + 6 + vw > W - 4 : zero + ww - 6 - vw < bx - 6;
+      if (inside) txt(c, vs, ww >= 0 ? zero + ww - 6 : zero + ww + 6, y + 12, {base:'middle', align:ww >= 0 ? 'right' : 'left', color:'#fff'});
+      else txt(c, vs, ww >= 0 ? zero + ww + 6 : zero + ww - 6, y + 12, {base:'middle', align:ww >= 0 ? 'left' : 'right', color:'#1E2833'});
     });
+    IL.line(c, [[zero, ty + 22], [zero, ty + 26 + items.length * 27]], '#8C99A8', 1.5);
     // 기온 변화 그래프
-    var P = plotBox(c, 70, 230, W - 100, H - 300, [0, 100, 20], [-4, 8, 2], '변화 뒤 흐른 시간 (년)', '기온 변화 (℃)');
+    var top = ty + 26 + items.length * 27 + 52, gh = H - top - 64, P = plotBox(c, 70, top, W - 100, gh, [0, 100, 20], [-8, 12, 4], '변화 뒤 흐른 시간 (년)', '기온 변화 (℃)');
+    c.fillStyle = 'rgba(200,70,61,.07)'; c.fillRect(70, top, W - 100, P.Y(0) - top); c.fillStyle = 'rgba(43,95,163,.08)'; c.fillRect(70, P.Y(0), W - 100, top + gh - P.Y(0));
     if (!r) return;
-    var k = Math.min(tau / 0.9, 1), tN = 100 * k;
-    c.strokeStyle = '#C8463D'; c.lineWidth = 3; c.beginPath();
-    for (var t = 0; t <= tN; t += 1){ var y = r.dT * (1 - Math.exp(-t / TAU)); if (t) c.lineTo(P.X(t), P.Y(Math.max(-4, Math.min(8, y)))); else c.moveTo(P.X(t), P.Y(0)); }
-    c.stroke();
-    c.strokeStyle = 'rgba(200,70,61,.4)'; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(P.X(0), P.Y(Math.max(-4, Math.min(8, r.dT)))); c.lineTo(P.X(100), P.Y(Math.max(-4, Math.min(8, r.dT)))); c.stroke(); c.setLineDash([]);
-    meter(c, W - 190, 196, 180, sgn(r.dT * (1 - Math.exp(-tN / TAU)), 2) + ' ℃');
+    var k = Math.min(tau / 0.9, 1), tN = 100 * k, col = r.dT >= 0 ? '#C8463D' : '#2B5FA3', yy = 0;
+    c.strokeStyle = col; c.lineWidth = 3; c.beginPath();
+    for (var t = 0; t <= tN; t += 1){ yy = r.dT * (1 - Math.exp(-t / TAU)); if (t) c.lineTo(P.X(t), P.Y(yy)); else c.moveTo(P.X(t), P.Y(0)); }
+    c.stroke(); IL.circ(c, P.X(Math.floor(tN)), P.Y(yy), 4.5, col);
+    c.globalAlpha = 0.5; c.lineWidth = 2; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(P.X(0), P.Y(r.dT)); c.lineTo(P.X(100), P.Y(r.dT)); c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+    meter(c, W - 152, top - 44, 136, sgn(r.dT * (1 - Math.exp(-tN / TAU)), 2) + ' ℃');
   },
   stats: function(p, r){
     return [['CO₂에 의한 강제력', sgn(r.F.fC, 2) + ' W/m²', '#C8463D'], ['자연적 요인 강제력 합', sgn(r.F.fS + r.F.fA + r.F.fV, 2) + ' W/m²'], ['전체 복사 강제력', sgn(r.F.tot, 2) + ' W/m²', '#1E2833'],
