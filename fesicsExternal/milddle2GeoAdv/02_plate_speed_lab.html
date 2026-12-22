@@ -570,9 +570,116 @@ function renderTable(){
 
 /* ---- 판 이동 캔버스 ---- */
 const canvas=document.getElementById('plateCanvas'), ctx=canvas.getContext('2d');
+/* 그림 꾸미기용 고정 난수 (매 프레임 같은 자리) */
+function plateRng(seed){ let s=seed; return ()=>{ s=(s*16807)%2147483647; return (s-1)/2147483646; }; }
+const PLATE_GRAINS=(()=>{ const r=plateRng(7), a=[]; for(let i=0;i<140;i++) a.push([r(),r(),r()]); return a; })();
+/* 하늘·맨틀처럼 변하지 않는 배경은 화면 밖 캔버스에 장소마다 한 번만 그려 둔다 */
+const plateBgCache={};
+function plateArrowPath(g,pts){
+  g.beginPath(); pts.forEach((p,i)=> i? g.lineTo(p[0],p[1]) : g.moveTo(p[0],p[1])); g.stroke();
+  const n=pts.length, a=pts[n-1], b=pts[n-2], ang=Math.atan2(a[1]-b[1],a[0]-b[0]);
+  g.beginPath(); g.moveTo(a[0],a[1]);
+  g.lineTo(a[0]-9*Math.cos(ang-0.5), a[1]-9*Math.sin(ang-0.5));
+  g.lineTo(a[0]-9*Math.cos(ang+0.5), a[1]-9*Math.sin(ang+0.5)); g.closePath(); g.fill();
+}
+function plateCell(g,cx,cy,rx,ry,a0,a1){
+  const pts=[]; for(let i=0;i<=24;i++){ const a=a0+(a1-a0)*i/24; pts.push([cx+rx*Math.cos(a), cy+ry*Math.sin(a)]); }
+  plateArrowPath(g,pts);
+}
+function plateBackground(kind,W,H){
+  if(plateBgCache[kind]) return plateBgCache[kind];
+  const c=document.createElement('canvas'); c.width=W; c.height=H; const g=c.getContext('2d');
+  const cy=200, horizon = kind==='atlantic'? cy-52 : cy+10, mTop = kind==='atlantic'? cy+40 : cy+70;
+  /* 하늘 */
+  const sky=g.createLinearGradient(0,0,0,horizon);
+  sky.addColorStop(0,'#f5f9fa'); sky.addColorStop(1,'#d6eaf1');
+  g.fillStyle=sky; g.fillRect(0,0,W,horizon);
+  /* 옅은 구름 (글자 줄 바깥 양 끝) */
+  g.fillStyle='rgba(255,255,255,.9)';
+  [[34,horizon-20,1],[W-40,horizon-28,.85]].forEach(cl=>{
+    const [x,y,s]=cl;
+    [[0,0,13],[14,-6,11],[27,0,10],[12,4,10]].forEach(p=>{ g.beginPath(); g.arc(x+p[0]*s,y+p[1]*s,p[2]*s,0,7); g.fill(); });
+  });
+  /* 맨틀: 깊을수록 뜨거운 색 */
+  const m=g.createLinearGradient(0,mTop,0,H);
+  m.addColorStop(0,'#f2cfa6'); m.addColorStop(.45,'#ecae7f'); m.addColorStop(1,'#df8b5f');
+  g.fillStyle=m; g.fillRect(0,mTop,W,H-mTop);
+  /* 맨틀 알갱이 질감 */
+  const r=plateRng(kind==='atlantic'?11:23);
+  for(let i=0;i<220;i++){
+    const x=r()*W, y=mTop+r()*(H-mTop), s=0.6+r()*1.4;
+    g.fillStyle= r()<0.5? 'rgba(150,62,30,.16)' : 'rgba(255,236,200,.35)';
+    g.beginPath(); g.arc(x,y,s,0,7); g.fill();
+  }
+  /* 맨틀 대류 화살표 */
+  g.strokeStyle='rgba(150,60,30,.45)'; g.fillStyle='rgba(150,60,30,.45)'; g.lineWidth=2.4;
+  if(kind==='atlantic'){
+    const yc=cy+112, rx=86, ry=26;
+    plateCell(g,W/2-96,yc,rx,ry,-0.38*Math.PI,-0.88*Math.PI);
+    plateCell(g,W/2-96,yc,rx,ry, 0.88*Math.PI, 0.38*Math.PI);
+    plateCell(g,W/2+96,yc,rx,ry,-0.62*Math.PI,-0.12*Math.PI);
+    plateCell(g,W/2+96,yc,rx,ry, 0.12*Math.PI, 0.62*Math.PI);
+    g.fillStyle='#7a3d1f'; g.font="700 12px 'Noto Sans KR',sans-serif"; g.textAlign='center';
+    g.fillText('맨틀 대류', W/2-96, yc+4);
+    g.fillText('맨틀 대류', W/2+96, yc+4);
+  }else{
+    g.fillStyle='#7a3d1f'; g.font="700 12px 'Noto Sans KR',sans-serif"; g.textAlign='center';
+    g.fillText('맨틀', 34, cy+150);
+  }
+  plateBgCache[kind]=c; return c;
+}
+/* 나무 한 그루 */
+function plateTree(x,y,s,pine){
+  ctx.fillStyle='#6b4a2e'; ctx.fillRect(x-1.2*s,y-6*s,2.4*s,6*s);
+  if(pine){
+    ctx.fillStyle='#4f7a45';
+    ctx.beginPath(); ctx.moveTo(x,y-20*s); ctx.lineTo(x+7*s,y-6*s); ctx.lineTo(x-7*s,y-6*s); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#5f8f52';
+    ctx.beginPath(); ctx.moveTo(x,y-24*s); ctx.lineTo(x+5*s,y-13*s); ctx.lineTo(x-5*s,y-13*s); ctx.closePath(); ctx.fill();
+  }else{
+    ctx.fillStyle='#5f8f52'; ctx.beginPath(); ctx.arc(x,y-11*s,7*s,0,7); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,.18)'; ctx.beginPath(); ctx.arc(x-2.5*s,y-13.5*s,3*s,0,7); ctx.fill();
+  }
+}
+/* 퇴적층 띠로 채우기 (현재 path 안쪽) */
+function plateStrata(x0,x1,yTop,yBot,cols,bend){
+  const n=cols.length, step=(yBot-yTop)/n;
+  for(let i=0;i<n;i++){
+    ctx.fillStyle=cols[i];
+    ctx.beginPath();
+    for(let x=x0;x<=x1;x+=8){ const y=yTop+step*i - (bend? bend(x,i):0); x===x0? ctx.moveTo(x,y):ctx.lineTo(x,y); }
+    for(let x=x1;x>=x0;x-=8){ const y=yTop+step*(i+1)+1 - (bend? bend(x,i+1):0); ctx.lineTo(x,y); }
+    ctx.closePath(); ctx.fill();
+  }
+}
+function plateGrains(x0,y0,w,h,col){
+  ctx.fillStyle=col;
+  PLATE_GRAINS.forEach(p=>{ ctx.beginPath(); ctx.arc(x0+p[0]*w, y0+p[1]*h, 0.7+p[2]*1.1, 0, 7); ctx.fill(); });
+}
+function plateBigArrow(x,y,dir){
+  ctx.fillStyle='#fff'; ctx.strokeStyle='#173238'; ctx.lineWidth=2; ctx.lineJoin='round';
+  ctx.beginPath();
+  ctx.moveTo(x,y-4); ctx.lineTo(x+dir*22,y-4); ctx.lineTo(x+dir*22,y-10); ctx.lineTo(x+dir*36,y);
+  ctx.lineTo(x+dir*22,y+10); ctx.lineTo(x+dir*22,y+4); ctx.lineTo(x,y+4); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+}
+function plateCaption(text,W,y){
+  ctx.font="600 15px 'Noto Sans KR',sans-serif"; ctx.textAlign='center';
+  const w=ctx.measureText(text).width+24;
+  ctx.fillStyle='rgba(255,255,255,.88)'; ctx.strokeStyle='rgba(23,50,56,.18)'; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.roundRect? ctx.roundRect(W/2-w/2,y-17,w,25,12) : ctx.rect(W/2-w/2,y-17,w,25); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#4a636a'; ctx.fillText(text, W/2, y);
+}
+function plateTag(text,x,y,fg,bg){
+  ctx.font="700 12px 'Noto Sans KR',sans-serif"; ctx.textAlign='center';
+  if(bg){ const w=ctx.measureText(text).width+12;
+    ctx.fillStyle=bg; ctx.beginPath(); ctx.roundRect? ctx.roundRect(x-w/2,y-13,w,18,8):ctx.rect(x-w/2,y-13,w,18); ctx.fill(); }
+  ctx.fillStyle=fg; ctx.fillText(text,x,y);
+}
 function draw(){
   const W=canvas.width, H=canvas.height;
-  ctx.clearRect(0,0,W,H); ctx.fillStyle='#f6f8f7'; ctx.fillRect(0,0,W,H);
+  const t=performance.now()/1000;
+  ctx.clearRect(0,0,W,H);
   const cy=200;
   /* 최대 벌어짐(px)은 로그 스케일로 압축 */
   const km=distKm();
@@ -580,44 +687,162 @@ function draw(){
   const gap = Math.min(gapMax, Math.log10(1+km)/Math.log10(1+120000)*gapMax) * (busy? anim : 1);
 
   if(site().k==='atlantic'){
-    /* 바다 */
-    ctx.fillStyle='#cfe6ee'; ctx.fillRect(0,cy-52,W,104);
-    /* 두 대륙 */
-    ctx.fillStyle='#8fae72'; ctx.strokeStyle='#5f7a4c'; ctx.lineWidth=2;
-    ctx.beginPath(); ctx.roundRect? ctx.roundRect(10,cy-52,W/2-14-gap,104,8):ctx.rect(10,cy-52,W/2-14-gap,104); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect? ctx.roundRect(W/2+4+gap,cy-52,W/2-14-gap,104,8):ctx.rect(W/2+4+gap,cy-52,W/2-14-gap,104); ctx.fill(); ctx.stroke();
-    /* 해령 */
-    ctx.fillStyle='#c1443c';
-    ctx.beginPath(); ctx.moveTo(W/2-10,cy+20); ctx.lineTo(W/2,cy-14); ctx.lineTo(W/2+10,cy+20); ctx.closePath(); ctx.fill();
-    /* 화살표 */
-    [[-1,W/2-gap-26],[1,W/2+gap+26]].forEach(a=>{
-      ctx.strokeStyle='#173238'; ctx.lineWidth=3;
-      ctx.beginPath(); ctx.moveTo(a[1],cy+64); ctx.lineTo(a[1]+a[0]*26,cy+64); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(a[1]+a[0]*26,cy+64); ctx.lineTo(a[1]+a[0]*17,cy+59); ctx.lineTo(a[1]+a[0]*17,cy+69); ctx.closePath();
-      ctx.fillStyle='#173238'; ctx.fill();
+    ctx.drawImage(plateBackground('atlantic',W,H),0,0);
+    const sea=cy-52, floor=cy+28, crustB=cy+52;
+    const eL=W/2-10-gap, eR=W/2+10+gap;          /* 두 대륙의 바다 쪽 끝 (벌어진 만큼) */
+    /* 바닷물 */
+    const wg=ctx.createLinearGradient(0,sea,0,floor);
+    wg.addColorStop(0,'#bfe3ef'); wg.addColorStop(1,'#5f9fbd');
+    ctx.fillStyle=wg; ctx.fillRect(0,sea,W,floor-sea+2);
+    /* 물결 */
+    ctx.strokeStyle='rgba(255,255,255,.85)'; ctx.lineWidth=1.6;
+    ctx.beginPath();
+    for(let x=0;x<=W;x+=4){ const y=sea+1.6*Math.sin(x/11+t*1.6); x? ctx.lineTo(x,y):ctx.moveTo(x,y); }
+    ctx.stroke();
+    ctx.strokeStyle='rgba(255,255,255,.35)'; ctx.lineWidth=1;
+    for(let k=0;k<3;k++){ const yy=sea+12+k*16; ctx.beginPath();
+      for(let x=eL+10;x<=eR-10;x+=4){ const y=yy+1.2*Math.sin(x/9+t+k*2); x===eL+10? ctx.moveTo(x,y):ctx.lineTo(x,y); } ctx.stroke(); }
+    /* 해양 지각: 해령을 가운데로 양쪽이 대칭인 줄무늬 (새로 생긴 지각일수록 가운데) */
+    ctx.save(); ctx.beginPath(); ctx.rect(0,floor,W,crustB-floor); ctx.clip();
+    ctx.fillStyle='#55656c'; ctx.fillRect(0,floor,W,crustB-floor);
+    for(let k=0;k*9<W/2+10;k++){
+      if(k%2) continue;
+      ctx.fillStyle='#7d8d92';
+      ctx.fillRect(W/2+5+k*9,floor,9,crustB-floor); ctx.fillRect(W/2-14-k*9,floor,9,crustB-floor);
+    }
+    ctx.fillStyle='#b8574a'; ctx.fillRect(W/2-5,floor,10,crustB-floor);
+    ctx.strokeStyle='rgba(23,50,56,.35)'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(0,crustB); ctx.lineTo(W,crustB); ctx.stroke();
+    ctx.restore();
+    /* 해령 산맥 + 열곡 (두 대륙 사이에서만 보임) */
+    ctx.save(); ctx.beginPath(); ctx.rect(eL,0,eR-eL,H); ctx.clip();
+    const rg=ctx.createLinearGradient(0,floor-32,0,floor+2);
+    rg.addColorStop(0,'#6e7c80'); rg.addColorStop(1,'#46545a');
+    ctx.fillStyle=rg;
+    ctx.beginPath(); ctx.moveTo(W/2-74,floor+1);
+    ctx.quadraticCurveTo(W/2-34,floor-6,W/2-14,floor-30);
+    ctx.lineTo(W/2-6,floor-31); ctx.lineTo(W/2-3,floor-20); ctx.lineTo(W/2+3,floor-20); ctx.lineTo(W/2+6,floor-31);
+    ctx.lineTo(W/2+14,floor-30);
+    ctx.quadraticCurveTo(W/2+34,floor-6,W/2+74,floor+1); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,.25)'; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(W/2-60,floor-2); ctx.quadraticCurveTo(W/2-30,floor-8,W/2-14,floor-29); ctx.stroke();
+    ctx.restore();
+    /* 마그마가 올라오는 곳 */
+    const mg=ctx.createRadialGradient(W/2,crustB+10,2,W/2,crustB+10,46);
+    mg.addColorStop(0,'rgba(255,120,50,.95)'); mg.addColorStop(.5,'rgba(232,90,40,.45)'); mg.addColorStop(1,'rgba(232,90,40,0)');
+    ctx.fillStyle=mg; ctx.beginPath(); ctx.arc(W/2,crustB+10,46,0,7); ctx.fill();
+    ctx.strokeStyle='#e8562f'; ctx.lineWidth=4; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(W/2,crustB+16);
+    for(let y=crustB+16;y>=floor-20;y-=4) ctx.lineTo(W/2+1.6*Math.sin(y/4+t*3), y);
+    ctx.stroke();
+    ctx.strokeStyle='#ffd27a'; ctx.lineWidth=1.4; ctx.stroke(); ctx.lineCap='butt';
+    /* 두 대륙 (층층이 쌓인 대륙 지각) */
+    const land=sea-8, base=crustB+6;
+    [-1,1].forEach(side=>{
+      const xe= side<0? eL : eR, xs= xe+side*-38, xo= side<0? 0 : W;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(xo,land+2);
+      ctx.lineTo(xo+side*-30, land-2); ctx.lineTo(xo+side*-60, land+1);
+      ctx.lineTo(xs, land); ctx.bezierCurveTo(xs-side*16,land,xe+side*-12,floor,xe,floor);
+      ctx.lineTo(xe+side*-6,base); ctx.lineTo(xo,base+4); ctx.closePath();
+      ctx.shadowColor='rgba(23,50,56,.25)'; ctx.shadowBlur=6; ctx.shadowOffsetY=2;
+      ctx.fillStyle='#b9a07a'; ctx.fill(); ctx.shadowColor='transparent';
+      ctx.clip();
+      const x0=Math.min(xo,xe)-24, x1=Math.max(xo,xe)+24;
+      plateStrata(x0,x1,land+5,base+6,['#cdb48a','#bb9c72','#d7c29c','#a98c68','#c2a985','#9c8572','#b0a09a','#9b8e8c']);
+      plateGrains(x0,land,x1-x0,base-land,'rgba(70,50,30,.22)');
+      ctx.fillStyle='#8fae72'; ctx.fillRect(x0,land-6,x1-x0,9);
+      ctx.restore();
+      ctx.strokeStyle='#6b5a45'; ctx.lineWidth=1.6;
+      ctx.beginPath(); ctx.moveTo(xs,land); ctx.bezierCurveTo(xs-side*16,land,xe+side*-12,floor,xe,floor); ctx.stroke();
+      /* 나무 */
+      const tx = side<0? [22,48,74] : [W-22,W-48,W-74];
+      tx.forEach((x,i)=>{ if(side<0? x<xs-18 : x>xs+18) plateTree(x, land-1, 0.9, i%2===0); });
+      /* 이름표 */
+      const mid=(xo+xs)/2;
+      plateTag('대륙 지각', mid, land+40, '#3d3226', 'rgba(255,255,255,.55)');
     });
-    ctx.fillStyle='#4a636a'; ctx.font="600 15px 'Noto Sans KR',sans-serif"; ctx.textAlign='center';
-    ctx.fillText('해령에서 새 지각이 만들어지며 양쪽으로 벌어짐', W/2, cy+96);
+    /* 이름표 (벌어진 바다가 넓을 때만 — 대륙과 겹치지 않게) */
+    if(gap>40) plateTag('해령', W/2, floor-40, '#fff', 'rgba(23,50,56,.55)');
+    if(gap>88) plateTag('해양 지각', (eL+W/2-16)/2+4, crustB-7, '#fff', null);
+    if(gap>70) plateTag('바다', W/2+gap*0.45, sea+24, '#24566a', null);
+    /* 판이 움직이는 방향 */
+    [[-1,W/2-gap-26],[1,W/2+gap+26]].forEach(a=> plateBigArrow(a[1], cy+66, a[0]));
+    plateCaption('해령에서 새 지각이 만들어지며 양쪽으로 벌어짐', W, H-14);
   }else{
-    /* 히말라야: 두 판이 충돌해 솟아오름 */
-    const h=gap*0.5;   /* 산꼭대기가 위의 '침식 빼기 전 계산값' 글자를 가리지 않게 */
-    ctx.fillStyle='#cfe6ee'; ctx.fillRect(0,cy+10,W,70);
-    ctx.fillStyle='#8fae72'; ctx.strokeStyle='#5f7a4c'; ctx.lineWidth=2;
-    ctx.beginPath(); ctx.rect(6,cy+10,W/2-6,70); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.rect(W/2,cy+10,W/2-6,70); ctx.fill(); ctx.stroke();
-    ctx.fillStyle='#a89b86'; ctx.strokeStyle='#7d7365';
-    ctx.beginPath(); ctx.moveTo(W/2-92,cy+10); ctx.lineTo(W/2,cy+10-h-24); ctx.lineTo(W/2+92,cy+10); ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle='#fff';
-    ctx.beginPath(); ctx.moveTo(W/2-24,cy+10-h-24+34); ctx.lineTo(W/2,cy+10-h-24); ctx.lineTo(W/2+24,cy+10-h-24+34); ctx.closePath(); ctx.fill();
-    [[1,W/2-120],[-1,W/2+120]].forEach(a=>{
-      ctx.strokeStyle='#173238'; ctx.lineWidth=3;
-      ctx.beginPath(); ctx.moveTo(a[1],cy+96); ctx.lineTo(a[1]+a[0]*26,cy+96); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(a[1]+a[0]*26,cy+96); ctx.lineTo(a[1]+a[0]*17,cy+91); ctx.lineTo(a[1]+a[0]*17,cy+101); ctx.closePath();
-      ctx.fillStyle='#173238'; ctx.fill();
-    });
-    ctx.fillStyle='#4a636a'; ctx.font="600 15px 'Noto Sans KR',sans-serif"; ctx.textAlign='center';
-    ctx.fillText('인도판과 유라시아판이 충돌해 솟아오름', W/2, cy+114);
+    /* 히말라야: 두 판이 충돌해 솟아오름 — 침식을 넣으면 '올라온 양 − 깎인 양'만큼만 높아짐 */
+    ctx.drawImage(plateBackground('himalaya',W,H),0,0);
+    const gs=cy+10, crustB=cy+80;
+    const hKm = (isHim()&&ero>0)? Math.max(0, netKm()) : km;
+    const hgap = Math.min(gapMax, Math.log10(1+hKm)/Math.log10(1+120000)*gapMax) * (busy? anim : 1);
+    const h=hgap*0.5;   /* 산꼭대기가 위의 '침식 빼기 전 계산값' 글자를 가리지 않게 */
+    const ph=h+24, apexY=gs-ph;
+    /* 산 모양 (가운데 큰 봉우리 + 작은 봉우리들) */
+    function prof(x){
+      const u=Math.abs(x-W/2)/92; if(u>=1) return 0;
+      const tri=1-u;
+      return Math.max(0, tri - 0.07*tri*(1-tri)*4*Math.abs(Math.sin((x-W/2)/9)));
+    }
+    function surf(x){ return gs - ph*prof(x); }
+    /* 지각: 층이 산 밑에서 휘어 올라감 (습곡) */
+    ctx.save(); ctx.beginPath();
+    ctx.moveTo(0,gs); for(let x=0;x<=W;x+=4) ctx.lineTo(x,surf(x)); ctx.lineTo(W,crustB); ctx.lineTo(0,crustB); ctx.closePath();
+    ctx.clip();
+    const cols=['#d8c49c','#c2a57c','#d3bc92','#ab906c','#bfa688','#9d8673','#ae9d93','#8f8280'];
+    const top=apexY, depth=crustB-top, n=cols.length;
+    const curve=(k)=> (x)=> gs+(crustB-gs)*k/n - ph*prof(x)*Math.pow(1-k/n,0.6);
+    for(let i=0;i<n;i++){
+      const a= i===0? (()=>top-5) : curve(i), b=curve(i+1);
+      ctx.fillStyle=cols[i]; ctx.beginPath();
+      for(let x=0;x<=W;x+=4) x? ctx.lineTo(x,a(x)) : ctx.moveTo(x,a(x));
+      for(let x=W;x>=0;x-=4) ctx.lineTo(x,b(x)+1);
+      ctx.closePath(); ctx.fill();
+    }
+    plateGrains(0,top,W,depth,'rgba(70,50,30,.2)');
+    /* 빛과 그늘: 왼쪽 비탈은 밝게, 오른쪽은 어둡게 */
+    const sh=ctx.createLinearGradient(W/2-92,0,W/2+92,0);
+    sh.addColorStop(0,'rgba(255,255,255,.12)'); sh.addColorStop(.5,'rgba(255,255,255,0)'); sh.addColorStop(.52,'rgba(40,30,20,.14)'); sh.addColorStop(1,'rgba(40,30,20,.04)');
+    ctx.fillStyle=sh; ctx.fillRect(W/2-92,top,184,gs-top);
+    /* 만년설 */
+    const snowY=apexY+Math.min(34, ph*0.42);
+    ctx.fillStyle='#fbfdff';
+    ctx.beginPath(); ctx.moveTo(W/2-80,top-5);
+    ctx.lineTo(W/2+80,top-5);
+    for(let x=W/2+80;x>=W/2-80;x-=6) ctx.lineTo(x, snowY + 4*Math.sin(x/5) + 3*Math.abs(Math.sin(x/13)));
+    ctx.closePath(); ctx.fill();
+    ctx.clip();   /* 눈 덮인 곳 안에서만: 오른쪽 비탈 그늘 */
+    ctx.fillStyle='rgba(150,175,200,.5)'; ctx.fillRect(W/2,top-5,90,snowY+12-top);
+    ctx.restore();
+    /* 산 테두리 */
+    ctx.strokeStyle='#7d7365'; ctx.lineWidth=1.6;
+    ctx.beginPath(); for(let x=W/2-96;x<=W/2+96;x+=4) x===W/2-96? ctx.moveTo(x,surf(x)):ctx.lineTo(x,surf(x)); ctx.stroke();
+    /* 평지의 풀과 나무 */
+    ctx.fillStyle='#8fae72'; ctx.fillRect(0,gs-3,W/2-96,5);
+    ctx.fillStyle='#b9a27c'; ctx.fillRect(W/2+96,gs-3,W/2-96,5);
+    [24,50,80].forEach((x,i)=>plateTree(x,gs-1,0.85,i===1));
+    /* 판 경계: 인도판이 유라시아판 밑으로 파고듦 */
+    ctx.strokeStyle='rgba(120,40,30,.7)'; ctx.lineWidth=2; ctx.setLineDash([6,4]);
+    ctx.beginPath(); ctx.moveTo(W/2-8,gs+8); ctx.lineTo(W/2+28,crustB); ctx.stroke(); ctx.setLineDash([]);
+    /* 맨틀 속으로 내려가는 인도판 끝 */
+    const sl=ctx.createLinearGradient(0,crustB,0,crustB+50);
+    sl.addColorStop(0,'#8f8280'); sl.addColorStop(1,'#b0786a');
+    ctx.fillStyle=sl; ctx.strokeStyle='rgba(90,50,35,.55)'; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(W/2-40,crustB-1); ctx.lineTo(W/2+28,crustB-1); ctx.quadraticCurveTo(W/2+56,crustB+14,W/2+70,crustB+42);
+    ctx.lineTo(W/2+46,crustB+50); ctx.quadraticCurveTo(W/2+20,crustB+18,W/2-40,crustB-1); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle='rgba(23,50,56,.35)'; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(0,crustB); ctx.lineTo(W/2-40,crustB); ctx.moveTo(W/2+28,crustB); ctx.lineTo(W,crustB); ctx.stroke();
+    /* 침식으로 깎인 만큼 (점선 = 침식이 없었다면) */
+    const fullY=gs-gap*0.5-24;
+    if(ero>0 && apexY-fullY>3){
+      ctx.strokeStyle='rgba(193,68,60,.8)'; ctx.lineWidth=1.8; ctx.setLineDash([5,4]);
+      ctx.beginPath(); ctx.moveTo(W/2-92,gs); ctx.lineTo(W/2,fullY); ctx.lineTo(W/2+92,gs); ctx.stroke(); ctx.setLineDash([]);
+      if(apexY-fullY>22){ ctx.textAlign='left'; plateTagLeft('침식으로 깎인 높이', W/2+20, (fullY+apexY)/2+4); }
+    }
+    plateTag('인도판', 62, gs+36, '#3d3226', 'rgba(255,255,255,.6)');
+    plateTag('유라시아판', W-62, gs+36, '#3d3226', 'rgba(255,255,255,.6)');
+    [[1,W/2-120],[-1,W/2+120]].forEach(a=> plateBigArrow(a[1], cy+96, a[0]));
+    plateCaption('인도판과 유라시아판이 충돌해 솟아오름', W, H-14);
   }
 
   /* 상단 정보 */
@@ -634,7 +859,14 @@ function draw(){
   ctx.textAlign='left';
   requestAnimationFrame(draw);
 }
+function plateTagLeft(text,x,y){
+  ctx.font="700 11px 'Noto Sans KR',sans-serif"; ctx.textAlign='left';
+  const w=ctx.measureText(text).width+10;
+  ctx.fillStyle='rgba(255,255,255,.85)'; ctx.beginPath(); ctx.roundRect? ctx.roundRect(x-5,y-12,w,16,7):ctx.rect(x-5,y-12,w,16); ctx.fill();
+  ctx.fillStyle='#c1443c'; ctx.fillText(text,x,y);
+}
 requestAnimationFrame(draw);
+
 
 /* ---- 탐구 탭 그래프 ---- */
 const chart=document.getElementById('chartCanvas'), cg=chart.getContext('2d');

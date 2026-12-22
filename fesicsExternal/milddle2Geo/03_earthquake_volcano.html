@@ -527,52 +527,165 @@ const qc=document.getElementById('qCanvas'), qx=qc.getContext('2d');
 const sc=document.getElementById('sgCanvas'), sx=sc.getContext('2d');
 const GY=96, SCALE=0.60, EPX=44;      /* 지표선 y, km당 픽셀, 진앙 x */
 
-/* ---------- 관측소(지진계 건물) 벡터 ---------- */
+/* ---------- 그림 공통: 고정 난수 (매 프레임 같은 무늬) ---------- */
+function hrand(i){ return ((Math.sin(i*127.1+311.7)*43758.5453)%1+1)%1; }
+
+/* ---------- 지진 단면 배경 (하늘·언덕·지층·알갱이) — 한 번만 그려 두고 재사용 ---------- */
+let qBgC=null;
+function qBackground(){
+  if(qBgC) return qBgC;
+  const c=document.createElement('canvas'); c.width=440; c.height=300;
+  const g=c.getContext('2d');
+  /* 하늘 */
+  const sg=g.createLinearGradient(0,0,0,GY); sg.addColorStop(0,'#c9e3ee'); sg.addColorStop(1,'#f1f7f5');
+  g.fillStyle=sg; g.fillRect(0,0,440,GY);
+  /* 해 */
+  const su=g.createRadialGradient(132,24,1,132,24,26);
+  su.addColorStop(0,'rgba(255,246,206,1)'); su.addColorStop(.38,'rgba(255,230,160,.9)'); su.addColorStop(1,'rgba(255,230,160,0)');
+  g.fillStyle=su; g.beginPath(); g.arc(132,24,26,0,7); g.fill();
+  /* 구름 */
+  g.fillStyle='rgba(255,255,255,.85)';
+  [[226,26,1],[338,40,.8],[70,46,.7]].forEach(cl=>{ const [x,y,s]=cl;
+    g.beginPath(); g.ellipse(x,y,22*s,8*s,0,0,7); g.ellipse(x+14*s,y-6*s,14*s,9*s,0,0,7); g.ellipse(x-12*s,y-3*s,11*s,7*s,0,0,7); g.fill(); });
+  /* 먼 산과 가까운 언덕 */
+  g.fillStyle='#bcd3d0'; g.beginPath(); g.moveTo(0,GY);
+  for(let x=0;x<=440;x+=10) g.lineTo(x, GY-18-10*Math.sin(x/53)-7*Math.sin(x/23+1));
+  g.lineTo(440,GY); g.closePath(); g.fill();
+  g.fillStyle='#a5c39a'; g.beginPath(); g.moveTo(0,GY);
+  for(let x=0;x<=440;x+=10) g.lineTo(x, GY-8-5*Math.sin(x/41+2));
+  g.lineTo(440,GY); g.closePath(); g.fill();
+  /* 나무 몇 그루 */
+  [[118,.9],[136,.7],[262,.8],[282,1],[356,.75]].forEach(t=>{ const [x,s]=t;
+    g.fillStyle='#6b4f35'; g.fillRect(x-1.5*s,GY-10*s,3*s,10*s);
+    const tg=g.createRadialGradient(x-3*s,GY-17*s,1,x,GY-14*s,9*s); tg.addColorStop(0,'#8fbf6e'); tg.addColorStop(1,'#4f7f41');
+    g.fillStyle=tg; g.beginPath(); g.arc(x,GY-15*s,8*s,0,7); g.fill(); });
+
+  /* 지층 (위에서 아래로: 겉흙·사암·셰일·사암·이암·화강암 기반암) */
+  const LAY=[ {b:GY+12,c:'#6f5136',k:'soil'}, {b:138,c:'#b48d5d',k:'sand'}, {b:168,c:'#8f7b66',k:'shale'},
+              {b:204,c:'#a98a60',k:'sand'}, {b:240,c:'#7f6b58',k:'shale'}, {b:300,c:'#6b5d52',k:'granite'} ];
+  const bnd=(i,x)=> i<0? GY : (i===LAY.length-1? 300 : LAY[i].b + 4*Math.sin(x/68+i*1.7) + 3*Math.sin(x/29+i));
+  LAY.forEach((L,i)=>{
+    g.beginPath(); g.moveTo(0,bnd(i-1,0));
+    for(let x=0;x<=440;x+=8) g.lineTo(x,bnd(i-1,x));
+    for(let x=440;x>=0;x-=8) g.lineTo(x,bnd(i,x));
+    g.closePath(); g.fillStyle=L.c; g.fill();
+    g.save(); g.clip();
+    const top=Math.round(bnd(i-1,0))-6, bot=Math.round(bnd(i,0))+8;
+    if(L.k==='sand'||L.k==='soil'){
+      for(let n=0;n<260;n++){ const x=hrand(n*3+i*999)*440, y=top+hrand(n*7+i*313)*(bot-top);
+        g.fillStyle= hrand(n+i*71)>.5? 'rgba(255,240,210,.35)' : 'rgba(60,40,20,.28)';
+        g.fillRect(x,y,1.6,1.6); }
+      if(L.k==='soil') for(let n=0;n<26;n++){ const x=hrand(n*11)*440, y=GY+3+hrand(n*13)*8;
+        g.fillStyle='rgba(150,140,128,.8)'; g.beginPath(); g.ellipse(x,y,2.4,1.6,0,0,7); g.fill(); }
+    }else if(L.k==='shale'){
+      g.strokeStyle='rgba(40,30,22,.22)'; g.lineWidth=1;
+      for(let y=top+4;y<bot;y+=4){ g.beginPath();
+        for(let x=0;x<=440;x+=22){ const xx=x+hrand(y*5+x)*10; g.moveTo(xx,y+Math.sin(x/68+i*1.7)*3); g.lineTo(xx+12,y+Math.sin((x+12)/68+i*1.7)*3); }
+        g.stroke(); }
+    }else{
+      for(let n=0;n<520;n++){ const x=hrand(n*5+77)*440, y=top+hrand(n*9+55)*(bot-top), s=hrand(n*2+3);
+        g.fillStyle= s>.8? 'rgba(25,22,22,.55)' : (s>.5? 'rgba(232,206,190,.45)' : 'rgba(205,205,200,.35)');
+        g.fillRect(x,y,1.5+s*1.5,1.5+s); }
+    }
+    g.restore();
+    g.strokeStyle='rgba(40,28,18,.35)'; g.lineWidth=1.2;
+    g.beginPath(); for(let x=0;x<=440;x+=8) x===0?g.moveTo(x,bnd(i,x)):g.lineTo(x,bnd(i,x)); g.stroke();
+  });
+  /* 깊어질수록 살짝 어둡게 */
+  const dg=g.createLinearGradient(0,GY,0,300); dg.addColorStop(0,'rgba(0,0,0,0)'); dg.addColorStop(1,'rgba(10,6,4,.22)');
+  g.fillStyle=dg; g.fillRect(0,GY,440,300-GY);
+  /* 지표 풀 */
+  g.strokeStyle='#3f5a3b'; g.lineWidth=4; g.beginPath(); g.moveTo(0,GY); g.lineTo(440,GY); g.stroke();
+  g.strokeStyle='#5b8a4c'; g.lineWidth=1.4;
+  for(let x=2;x<440;x+=5){ const h=4+hrand(x)*5; g.beginPath(); g.moveTo(x,GY-1); g.lineTo(x+(hrand(x+9)-.5)*4,GY-1-h); g.stroke(); }
+  qBgC=c; return c;
+}
+
+/* ---------- 관측소: 작은 건물 + 창문 안의 드럼 지진계 ---------- */
 function drawStation(x,y,shake){
   qx.save(); qx.translate(x+ (shake? (Math.random()-.5)*3:0), y);
-  qx.fillStyle='#8fa3a8'; qx.fillRect(-26,-38,52,38);            /* 건물 */
-  qx.fillStyle='#6d8288'; qx.fillRect(-26,-44,52,8);             /* 지붕 */
-  qx.fillStyle='#e7f4f5'; qx.fillRect(-18,-32,13,12); qx.fillRect(5,-32,13,12);
-  qx.strokeStyle='#4a636a'; qx.lineWidth=2;                       /* 안테나 */
-  qx.beginPath(); qx.moveTo(0,-44); qx.lineTo(0,-62); qx.stroke();
-  qx.beginPath(); qx.arc(0,-64,3.5,0,7); qx.fillStyle='#c1443c'; qx.fill();
-  qx.strokeStyle='#4a636a'; qx.lineWidth=1.6;                     /* 전파 */
-  for(let i=1;i<=2;i++){ qx.beginPath(); qx.arc(0,-64,5+i*6,-2.4,-0.7); qx.stroke(); }
-  qx.fillStyle='#173238'; qx.fillRect(-10,-14,20,14);             /* 지진계 몸체 */
-  qx.fillStyle='#f6e2a0'; qx.fillRect(-7,-11,14,8);
+  /* 기반암에 박은 지진계 받침대 */
+  qx.fillStyle='#a7aaa6'; qx.fillRect(-9,1,18,15);
+  qx.strokeStyle='rgba(40,40,40,.35)'; qx.lineWidth=1; qx.strokeRect(-9,1,18,15);
+  qx.fillStyle='rgba(0,0,0,.2)'; qx.beginPath(); qx.ellipse(0,0,34,3.5,0,0,7); qx.fill();
+  /* 벽 */
+  const wg=qx.createLinearGradient(-27,0,27,0); wg.addColorStop(0,'#f1ebde'); wg.addColorStop(1,'#c9bfae');
+  qx.fillStyle=wg; qx.fillRect(-27,-40,54,40);
+  qx.strokeStyle='rgba(90,75,60,.18)'; qx.lineWidth=1;
+  for(let yy=-34;yy<0;yy+=6){ qx.beginPath(); qx.moveTo(-27,yy); qx.lineTo(27,yy); qx.stroke(); }
+  qx.strokeStyle='#7d7062'; qx.lineWidth=1.4; qx.strokeRect(-27,-40,54,40);
+  /* 지붕 */
+  const rg=qx.createLinearGradient(0,-55,0,-39); rg.addColorStop(0,'#c0604f'); rg.addColorStop(1,'#8c3b31');
+  qx.fillStyle=rg; qx.beginPath(); qx.moveTo(-32,-39); qx.lineTo(0,-55); qx.lineTo(32,-39); qx.closePath(); qx.fill();
+  qx.strokeStyle='#6e2c25'; qx.lineWidth=1.4; qx.stroke();
+  /* 안테나와 전파 */
+  qx.strokeStyle='#4a636a'; qx.lineWidth=2;
+  qx.beginPath(); qx.moveTo(15,-47); qx.lineTo(15,-68); qx.stroke();
+  qx.beginPath(); qx.moveTo(10,-60); qx.lineTo(20,-60); qx.stroke();
+  qx.beginPath(); qx.arc(15,-70,3.2,0,7); qx.fillStyle='#c1443c'; qx.fill();
+  qx.strokeStyle='rgba(74,99,106,.8)'; qx.lineWidth=1.5;
+  for(let i=1;i<=2;i++){ qx.beginPath(); qx.arc(15,-70,4+i*5,-2.4,-0.7); qx.stroke(); }
+  /* 큰 창문 — 안에 드럼 지진계 */
+  qx.fillStyle='#4a636a'; qx.fillRect(-23,-35,31,24);
+  const gl=qx.createLinearGradient(-21,-33,-21,-13); gl.addColorStop(0,'#eaf6f7'); gl.addColorStop(1,'#cfe5e8');
+  qx.fillStyle=gl; qx.fillRect(-21,-33,27,20);
+  qx.fillStyle='#173238'; qx.fillRect(-19,-17,23,3);                   /* 받침 */
+  const dg=qx.createLinearGradient(0,-29,0,-19); dg.addColorStop(0,'#d6cfbf'); dg.addColorStop(.5,'#fffdf6'); dg.addColorStop(1,'#cfc7b6');
+  qx.fillStyle=dg; qx.fillRect(-17,-29,18,10);                         /* 드럼 종이 */
+  qx.fillStyle='#8b9396'; qx.beginPath(); qx.ellipse(-17,-24,2,5,0,0,7); qx.ellipse(1,-24,2,5,0,0,7); qx.fill();
+  qx.strokeStyle='#1d2a44'; qx.lineWidth=.9; qx.beginPath();          /* 기록된 파형 */
+  for(let k=0;k<=16;k++){ const xx=-16+k, a=(shake? 3.2:1)*Math.sin(k*1.9)*(k>8?1:.35); k===0?qx.moveTo(xx,-24-a):qx.lineTo(xx,-24-a); }
+  qx.stroke();
+  qx.strokeStyle='#c1443c'; qx.lineWidth=1.2; qx.beginPath(); qx.moveTo(4,-31); qx.lineTo(0,-24); qx.stroke();   /* 펜 */
+  qx.fillStyle='rgba(255,255,255,.55)'; qx.beginPath(); qx.moveTo(-21,-33); qx.lineTo(-14,-33); qx.lineTo(-21,-24); qx.closePath(); qx.fill();
+  /* 문 */
+  qx.fillStyle='#6d4c3a'; qx.fillRect(12,-25,11,25);
+  qx.fillStyle='#e5c17a'; qx.beginPath(); qx.arc(20,-12,1.3,0,7); qx.fill();
   qx.restore();
 }
-/* ---------- 진원(별) ---------- */
+/* ---------- 진원(빛나는 별) ---------- */
 function drawFocus(x,y,glow){
   qx.save(); qx.translate(x,y);
-  if(glow>0){ qx.globalAlpha=glow*.5; qx.fillStyle='#ffd27a';
-    qx.beginPath(); qx.arc(0,0,22,0,7); qx.fill(); qx.globalAlpha=1; }
-  qx.fillStyle='#c1443c';
+  const R=22+glow*14;
+  const hg=qx.createRadialGradient(0,0,2,0,0,R);
+  hg.addColorStop(0,'rgba(255,236,170,'+(0.55+0.4*glow)+')'); hg.addColorStop(.45,'rgba(255,170,80,'+(0.28+0.35*glow)+')'); hg.addColorStop(1,'rgba(255,120,60,0)');
+  qx.fillStyle=hg; qx.beginPath(); qx.arc(0,0,R,0,7); qx.fill();
+  qx.fillStyle='#c1443c'; qx.strokeStyle='rgba(255,240,220,.9)'; qx.lineWidth=1;
+  qx.beginPath();
   for(let i=0;i<10;i++){ const a=i*Math.PI/5;
-    qx.beginPath(); qx.moveTo(0,0);
+    qx.moveTo(0,0);
     qx.lineTo(Math.cos(a-.16)*8,Math.sin(a-.16)*8);
     qx.lineTo(Math.cos(a)*15,Math.sin(a)*15);
-    qx.lineTo(Math.cos(a+.16)*8,Math.sin(a+.16)*8); qx.fill(); }
-  qx.fillStyle='#fff'; qx.beginPath(); qx.arc(0,0,4.5,0,7); qx.fill();
+    qx.lineTo(Math.cos(a+.16)*8,Math.sin(a+.16)*8); }
+  qx.fill();
+  const cg=qx.createRadialGradient(-1,-1,0,0,0,5.5); cg.addColorStop(0,'#fff'); cg.addColorStop(1,'#ffd27a');
+  qx.fillStyle=cg; qx.beginPath(); qx.arc(0,0,5,0,7); qx.fill();
   qx.restore();
 }
 function drawQuake(t, arrivedP, arrivedS){
   const fx=EPX, fy=GY+dep*SCALE, stx=EPX+dis*SCALE;
   qx.clearRect(0,0,440,330);
-  /* 하늘 */
-  const sg=qx.createLinearGradient(0,0,0,GY); sg.addColorStop(0,'#d7ecf2'); sg.addColorStop(1,'#eef6f7');
-  qx.fillStyle=sg; qx.fillRect(0,0,440,GY);
-  /* 지하 */
-  const gg=qx.createLinearGradient(0,GY,0,300); gg.addColorStop(0,'#a9865f'); gg.addColorStop(1,'#6d5133');
-  qx.fillStyle=gg; qx.fillRect(0,GY,440,300-GY);
-  /* 지층 무늬 */
-  qx.strokeStyle='rgba(255,255,255,.13)'; qx.lineWidth=2;
-  for(let y=GY+22;y<300;y+=26){ qx.beginPath();
-    for(let x=0;x<=440;x+=20) x===0?qx.moveTo(x,y+Math.sin(x/60)*3):qx.lineTo(x,y+Math.sin(x/60)*3);
-    qx.stroke(); }
+  qx.drawImage(qBackground(),0,0);
+
+  /* 단층: 진원을 지나는 비스듬한 끊김 (지층이 어긋남) */
+  qx.save(); qx.beginPath(); qx.rect(0,GY,440,300-GY); qx.clip();
+  const fxAt=y=>fx+(fy-y)*0.32;
+  qx.strokeStyle='rgba(35,24,16,.75)'; qx.lineWidth=2.6; qx.beginPath();
+  for(let y=GY;y<=300;y+=6){ const xx=fxAt(y)+(hrand(y)-.5)*2.4; y===GY?qx.moveTo(xx,y):qx.lineTo(xx,y); }
+  qx.stroke();
+  qx.strokeStyle='rgba(255,235,205,.25)'; qx.lineWidth=1; qx.beginPath();
+  for(let y=GY;y<=300;y+=6){ const xx=fxAt(y)+1.8; y===GY?qx.moveTo(xx,y):qx.lineTo(xx,y); }
+  qx.stroke();
+  if(fy-GY>46){                                                    /* 미끄러짐 방향 화살표 */
+    const my=fy-30, mx=fxAt(my);
+    qx.strokeStyle='rgba(255,245,225,.85)'; qx.fillStyle='rgba(255,245,225,.85)'; qx.lineWidth=1.6;
+    [[-7,1],[7,-1]].forEach(a=>{ const ox=mx+a[0], dy=9*a[1], dx=-dy*0.32;
+      qx.beginPath(); qx.moveTo(ox-dx,my-dy); qx.lineTo(ox+dx,my+dy); qx.stroke();
+      const ang=Math.atan2(dy*2,dx*2);
+      qx.beginPath(); qx.moveTo(ox+dx,my+dy); qx.lineTo(ox+dx-5*Math.cos(ang-.5),my+dy-5*Math.sin(ang-.5)); qx.lineTo(ox+dx-5*Math.cos(ang+.5),my+dy-5*Math.sin(ang+.5)); qx.fill(); });
+  }
 
   /* 파면 (여러 겹) */
-  qx.save(); qx.beginPath(); qx.rect(0,GY,440,300-GY); qx.clip();
   [['#7fe3ef',VS,'S'],['#ffe9a8',VP,'P']].forEach(w=>{
     for(let k=0;k<4;k++){
       const km=w[1]*t-k*(w[1]*0.9); if(km<=0) continue;
@@ -581,26 +694,36 @@ function drawQuake(t, arrivedP, arrivedS){
       qx.beginPath(); qx.arc(fx,fy,km*SCALE,0,7); qx.stroke();
     }
   });
-  qx.globalAlpha=1; qx.restore();
-
-  /* 지표선 */
-  qx.strokeStyle='#3f5a3b'; qx.lineWidth=5;
-  qx.beginPath(); qx.moveTo(0,GY); qx.lineTo(440,GY); qx.stroke();
-  qx.fillStyle='#4f7a49';
-  for(let x=6;x<440;x+=16){ qx.beginPath(); qx.moveTo(x-5,GY-2); qx.lineTo(x,GY-9); qx.lineTo(x+5,GY-2); qx.fill(); }
+  qx.globalAlpha=1;
+  /* 진원 → 관측소 실제 거리(빗변) */
+  qx.setLineDash([3,5]); qx.strokeStyle='rgba(255,255,255,.45)'; qx.lineWidth=1.5;
+  qx.beginPath(); qx.moveTo(fx,fy); qx.lineTo(stx,GY+2); qx.stroke(); qx.setLineDash([]);
+  qx.restore();
 
   /* 진앙 표시 */
   qx.setLineDash([5,5]); qx.strokeStyle='#fff'; qx.lineWidth=2;
   qx.beginPath(); qx.moveTo(fx,GY); qx.lineTo(fx,fy); qx.stroke(); qx.setLineDash([]);
-  qx.fillStyle='#c1443c'; qx.beginPath();
-  qx.moveTo(fx,GY-4); qx.lineTo(fx-9,GY-20); qx.lineTo(fx+9,GY-20); qx.closePath(); qx.fill();
-
-  drawFocus(fx,fy, Math.max(0,1-t*0.6));
+  if(arrivedP && t>0){                                            /* 진앙 지표가 흔들리는 물결 */
+    qx.strokeStyle='rgba(193,68,60,'+Math.max(0,.6-t*.04)+')'; qx.lineWidth=1.5;
+    for(let i=1;i<=2;i++){ qx.beginPath(); qx.ellipse(fx,GY-1,8+i*7,2+i,0,Math.PI,0); qx.stroke(); }
+  }
+  /* 관측소를 먼저 그리고, 진원·진앙은 그 위에 (가까울 때도 가려지지 않게) */
   drawStation(stx,GY, arrivedS&&t<arrivedS+1.2);
+  drawFocus(fx,fy, Math.max(0,1-t*0.6));
+  qx.fillStyle='#c1443c'; qx.strokeStyle='#fff'; qx.lineWidth=1.6; qx.beginPath();
+  qx.moveTo(fx,GY-4); qx.lineTo(fx-9,GY-20); qx.lineTo(fx+9,GY-20); qx.closePath(); qx.fill(); qx.stroke();
 
-  /* 거리 눈금 */
-  qx.strokeStyle='rgba(255,255,255,.6)'; qx.lineWidth=1.5;
-  qx.beginPath(); qx.moveTo(fx,GY+ dep*SCALE +26); qx.lineTo(stx,GY+dep*SCALE+26); qx.stroke();
+  /* 거리 눈금 (진앙거리) */
+  const ry=GY+dep*SCALE+26;
+  qx.strokeStyle='rgba(255,255,255,.7)'; qx.lineWidth=1.5;
+  qx.beginPath(); qx.moveTo(fx,ry); qx.lineTo(stx,ry); qx.stroke();
+  qx.beginPath(); qx.moveTo(fx,ry-4); qx.lineTo(fx,ry+4); qx.moveTo(stx,ry-4); qx.lineTo(stx,ry+4); qx.stroke();
+  if(stx-fx>=80 && ry+20<300){
+    qx.font="600 14px 'IBM Plex Mono', monospace"; qx.textAlign='center'; qx.textBaseline='alphabetic';
+    const tx=(fx+stx)/2+16, lab=dis+' km', w=qx.measureText(lab).width;
+    qx.fillStyle='rgba(23,50,56,.55)'; qx.fillRect(tx-w/2-4,ry+4,w+8,17);
+    qx.fillStyle='#fff'; qx.fillText(lab,tx,ry+17);
+  }
 
   /* 캡션 띠 */
   qx.fillStyle='rgba(255,255,255,.95)'; qx.fillRect(0,300,440,30);
@@ -616,27 +739,53 @@ function drawQuake(t, arrivedP, arrivedS){
   qx.fillText('P파 8 km/s · S파 4 km/s', (lEnd+rStart)/2, 321);
 }
 
-/* ---------- 지진계 기록지 ---------- */
+/* ---------- 지진계 기록지 (도는 종이 드럼) ---------- */
 function drawSeis(t, tp, ts, total){
   sx.clearRect(0,0,440,190);
-  sx.fillStyle='#fdfaf2'; sx.fillRect(0,0,440,190);
-  sx.strokeStyle='#e6ded0'; sx.lineWidth=1;
-  for(let x=40;x<440;x+=40){ sx.beginPath(); sx.moveTo(x,26); sx.lineTo(x,150); sx.stroke(); }
+  /* 기계 몸체 */
+  const bg=sx.createLinearGradient(0,0,0,190); bg.addColorStop(0,'#f4f6f4'); bg.addColorStop(1,'#e4eae8');
+  sx.fillStyle=bg; sx.fillRect(0,0,440,190);
+  /* 종이를 감은 드럼: 위아래가 둥글게 어두워진다 */
+  const dg=sx.createLinearGradient(0,26,0,154);
+  dg.addColorStop(0,'#ddd3bd'); dg.addColorStop(.18,'#f7f1e3'); dg.addColorStop(.5,'#fffdf6'); dg.addColorStop(.82,'#f5eedf'); dg.addColorStop(1,'#d6cbb3');
+  sx.fillStyle=dg; sx.fillRect(14,26,420,128);
+  /* 모눈: 가는 선 10px, 굵은 선 40px */
+  sx.lineWidth=1;
+  for(let x=20;x<434;x+=10){ sx.strokeStyle= (x-20)%40===0 ? 'rgba(196,150,110,.42)' : 'rgba(214,180,150,.25)';
+    sx.beginPath(); sx.moveTo(x,28); sx.lineTo(x,152); sx.stroke(); }
+  for(let y=32;y<152;y+=12){ sx.strokeStyle= (y-32)%36===0 ? 'rgba(196,150,110,.38)' : 'rgba(214,180,150,.2)';
+    sx.beginPath(); sx.moveTo(14,y); sx.lineTo(434,y); sx.stroke(); }
+  /* 드럼 양 끝 금속 마개와 축 */
+  [[4,10],[434,6]].forEach(e=>{
+    const mg=sx.createLinearGradient(e[0],0,e[0]+e[1],0); mg.addColorStop(0,'#9aa6aa'); mg.addColorStop(.5,'#e4eaeb'); mg.addColorStop(1,'#7d898d');
+    sx.fillStyle=mg; sx.fillRect(e[0],22,e[1],136);
+  });
+  sx.fillStyle='#5b6f74'; sx.fillRect(0,86,4,12);
+  sx.strokeStyle='rgba(23,50,56,.35)'; sx.lineWidth=1; sx.strokeRect(14,26,420,128);
   sx.strokeStyle='#173238'; sx.lineWidth=1.5;
   sx.beginPath(); sx.moveTo(20,150); sx.lineTo(430,150); sx.stroke();
   sx.fillStyle='#173238'; sx.font="600 20px 'Noto Sans KR', sans-serif"; sx.textAlign='left';
   sx.fillText('지진계 기록지', 14, 20);
+  sx.fillStyle='#4a636a'; sx.font="600 14px 'Noto Sans KR', sans-serif"; sx.textAlign='right';
+  sx.fillText('시간 →', 432, 176);
 
   const X=s=>20+410*Math.min(s,total)/total, base=92;
-  sx.strokeStyle='#173238'; sx.lineWidth=1.8; sx.beginPath();
-  for(let s=0;s<=t;s+=total/400){
-    let a=0.8*Math.sin(s*40);
+  const amp=s=>{ let a=0.8*Math.sin(s*40);
     if(s>=tp) a += 7*Math.exp(-(s-tp)/2.2)*Math.sin(s*33);
     if(s>=ts) a += 22*Math.exp(-(s-ts)/3.2)*Math.sin(s*17);
-    const x=X(s), y=base-a;
-    s===0?sx.moveTo(x,y):sx.lineTo(x,y);
+    return a; };
+  sx.strokeStyle='#1d2a44'; sx.lineWidth=1.8; sx.lineJoin='round'; sx.beginPath();
+  let lx=X(0), ly=base;
+  for(let s=0;s<=t;s+=total/400){
+    const x=X(s), y=base-amp(s);
+    s===0?sx.moveTo(x,y):sx.lineTo(x,y); lx=x; ly=y;
   }
   sx.stroke();
+  /* 펜: 기록 끝에 붙어 있는 빨간 바늘 */
+  sx.strokeStyle='#4a636a'; sx.lineWidth=2.2; sx.lineCap='round';
+  sx.beginPath(); sx.moveTo(lx-16,ly-30); sx.lineTo(lx,ly); sx.stroke(); sx.lineCap='butt';
+  sx.fillStyle='#c1443c'; sx.beginPath(); sx.arc(lx,ly,3,0,7); sx.fill();
+  sx.fillStyle='#4a636a'; sx.beginPath(); sx.arc(lx-16,ly-30,3.5,0,7); sx.fill();
   /* 도착 표시 */
   if(t>=tp){ sx.strokeStyle='#d98e3b'; sx.lineWidth=2.5; sx.setLineDash([4,4]);
     sx.beginPath(); sx.moveTo(X(tp),30); sx.lineTo(X(tp),150); sx.stroke(); sx.setLineDash([]);
@@ -644,7 +793,7 @@ function drawSeis(t, tp, ts, total){
     sx.fillText('P '+tp.toFixed(1)+'s', X(tp), 172); }
   if(t>=ts){ sx.strokeStyle='#2f8f9d'; sx.lineWidth=2.5; sx.setLineDash([4,4]);
     sx.beginPath(); sx.moveTo(X(ts),30); sx.lineTo(X(ts),150); sx.stroke(); sx.setLineDash([]);
-    sx.fillStyle='#1f6f7a'; sx.textAlign='center';
+    sx.fillStyle='#1f6f7a'; sx.textAlign='center'; sx.font="600 20px 'IBM Plex Mono', monospace";
     sx.fillText('S '+ts.toFixed(1)+'s', X(ts), 172);
     sx.strokeStyle='#c1443c'; sx.lineWidth=3;
     sx.beginPath(); sx.moveTo(X(tp),40); sx.lineTo(X(ts),40); sx.stroke();
@@ -692,36 +841,110 @@ function magmaInfo(s){
   if(s<63) return {logv:logv, rock:'안산암질', erupt:'용암+화산재', shape:'성층화산', slope:25, ex:'일본 후지산', slopeDeg:25};
   return       {logv:logv, rock:'유문암질', erupt:'폭발적 분출', shape:'종상화산', slope:35, ex:'제주 산방산', slopeDeg:35};
 }
+/* 화산 배경 (하늘·먼 산·땅속 지층) — 한 번만 그려 두고 재사용 */
+let vBgC=null;
+function vBackground(){
+  if(vBgC) return vBgC;
+  const c=document.createElement('canvas'); c.width=440; c.height=420;
+  const g=c.getContext('2d'), GY2=250;
+  const sky=g.createLinearGradient(0,0,0,GY2); sky.addColorStop(0,'#a3c8d8'); sky.addColorStop(1,'#e8f1f0');
+  g.fillStyle=sky; g.fillRect(0,0,440,GY2);
+  g.fillStyle='rgba(255,255,255,.8)';
+  [[60,52,1],[372,34,.85],[300,88,.6]].forEach(cl=>{ const [x,y,s]=cl;
+    g.beginPath(); g.ellipse(x,y,26*s,9*s,0,0,7); g.ellipse(x+16*s,y-7*s,16*s,10*s,0,0,7); g.ellipse(x-14*s,y-4*s,13*s,8*s,0,0,7); g.fill(); });
+  g.fillStyle='#c3d6d6'; g.beginPath(); g.moveTo(0,GY2);
+  for(let x=0;x<=440;x+=10) g.lineTo(x, GY2-26-14*Math.sin(x/61+.5)-8*Math.sin(x/27));
+  g.lineTo(440,GY2); g.closePath(); g.fill();
+  g.fillStyle='#a8c39b'; g.beginPath(); g.moveTo(0,GY2);
+  for(let x=0;x<=440;x+=10) g.lineTo(x, GY2-7-4*Math.sin(x/37+1));
+  g.lineTo(440,GY2); g.closePath(); g.fill();
+  /* 땅속 지층 */
+  const cols=['#7a5c40','#8e6d4c','#72604f','#5e4d40'], bds=[268,300,336,420];
+  let prev=x=>GY2;
+  cols.forEach((col,i)=>{
+    const b=bds[i], f=x=> i===cols.length-1? 420 : b+4*Math.sin(x/57+i*2)+2*Math.sin(x/23+i), p=prev;
+    g.beginPath(); g.moveTo(0,p(0)); for(let x=0;x<=440;x+=8) g.lineTo(x,p(x));
+    for(let x=440;x>=0;x-=8) g.lineTo(x,f(x)); g.closePath(); g.fillStyle=col; g.fill();
+    g.save(); g.clip();
+    for(let n=0;n<300;n++){ const x=hrand(n*3+i*500)*440, y=p(0)-6+hrand(n*7+i*90)*(f(0)-p(0)+12), s=hrand(n+i*31);
+      g.fillStyle= s>.6? 'rgba(255,236,205,.28)' : 'rgba(30,20,12,.3)'; g.fillRect(x,y,1.5+s,1.5); }
+    g.restore();
+    g.strokeStyle='rgba(30,20,12,.35)'; g.lineWidth=1.2;
+    g.beginPath(); for(let x=0;x<=440;x+=8) x===0?g.moveTo(x,f(x)):g.lineTo(x,f(x)); g.stroke();
+    prev=f;
+  });
+  const dk=g.createLinearGradient(0,GY2,0,420); dk.addColorStop(0,'rgba(0,0,0,0)'); dk.addColorStop(1,'rgba(10,5,2,.25)');
+  g.fillStyle=dk; g.fillRect(0,GY2,440,170);
+  g.strokeStyle='#4f6e3e'; g.lineWidth=3; g.beginPath(); g.moveTo(0,GY2); g.lineTo(440,GY2); g.stroke();
+  vBgC=c; return c;
+}
 function drawVolcano(p, info){
   vx.clearRect(0,0,440,420);
-  const sky=vx.createLinearGradient(0,0,0,250); sky.addColorStop(0,'#9dc3d4'); sky.addColorStop(1,'#e3eef0');
-  vx.fillStyle=sky; vx.fillRect(0,0,440,250);
+  vx.drawImage(vBackground(),0,0);
   const GY2=250;
-  vx.fillStyle='#6d5133'; vx.fillRect(0,GY2,440,170);
 
-  /* 화산체 (실제 경사각으로 그린다) */
+  /* 화산체 (실제 경사각으로 그린다) — 단면으로 보여 속 층이 보인다 */
   const tanS=Math.tan(info.slopeDeg*Math.PI/180);
   const cx=220, halfPx=Math.min(200, 110/tanS);
   const H=Math.max(14, Math.round((halfPx-13)*tanS));   /* 폭이 모자라면 높이를 낮춰 적힌 경사 그대로 보이게 */
-  vx.fillStyle='#5a4a3a'; vx.beginPath();
-  vx.moveTo(cx-halfPx,GY2); vx.lineTo(cx-13,GY2-H); vx.lineTo(cx+13,GY2-H); vx.lineTo(cx+halfPx,GY2); vx.closePath(); vx.fill();
-  /* 성층화산은 층 무늬 */
+  const cone=(f)=>{ vx.beginPath();
+    vx.moveTo(cx-halfPx*f,GY2); vx.lineTo(cx-13*f,GY2-H*f);
+    vx.quadraticCurveTo(cx,GY2-H*f+7*f,cx+13*f,GY2-H*f);
+    vx.lineTo(cx+halfPx*f,GY2); vx.closePath(); };
+  vx.fillStyle='rgba(0,0,0,.18)'; vx.beginPath(); vx.ellipse(cx+8,GY2+2,halfPx+6,5,0,0,7); vx.fill();
+  const base= info.shape==='순상화산'? ['#5b5048','#3f3631'] : (info.shape==='성층화산'? ['#7a6655','#4e4036'] : ['#a19a90','#6f675e']);
+  const cg=vx.createLinearGradient(cx-halfPx,0,cx+halfPx,0); cg.addColorStop(0,base[0]); cg.addColorStop(1,base[1]);
+  cone(1); vx.fillStyle=cg; vx.fill();
+  vx.save(); cone(1); vx.clip();
   if(info.shape==='성층화산'){
-    vx.save(); vx.beginPath();
-    vx.moveTo(cx-halfPx,GY2); vx.lineTo(cx-13,GY2-H); vx.lineTo(cx+13,GY2-H); vx.lineTo(cx+halfPx,GY2); vx.closePath(); vx.clip();
-    vx.strokeStyle='rgba(255,235,200,.25)'; vx.lineWidth=4;
-    for(let i=1;i<6;i++){ const y=GY2-H*i/6; vx.beginPath(); vx.moveTo(cx-halfPx,y); vx.lineTo(cx+halfPx,y); vx.stroke(); }
-    vx.restore();
+    /* 용암층과 화산재층이 번갈아 (경사면과 나란히) */
+    for(let k=1;k<8;k++){ const f=1-k/8;
+      cone(f); vx.fillStyle= k%2? 'rgba(222,200,164,.55)' : 'rgba(70,56,46,.55)'; vx.fill(); }
+    for(let n=0;n<160;n++){ const x=cx-halfPx+hrand(n*3+5)*halfPx*2, y=GY2-hrand(n*7+1)*H;
+      vx.fillStyle='rgba(30,20,15,.35)'; vx.fillRect(x,y,1.6,1.6); }
+  }else if(info.shape==='순상화산'){
+    /* 얇은 현무암 용암층이 겹겹이 */
+    vx.strokeStyle='rgba(20,15,12,.35)'; vx.lineWidth=1.2;
+    for(let k=1;k<7;k++){ cone(1-k/7); vx.stroke(); }
+    vx.strokeStyle='rgba(150,110,90,.35)'; vx.lineWidth=1;
+    for(let k=1;k<7;k++){ vx.save(); vx.translate(0,1.5); cone(1-k/7); vx.stroke(); vx.restore(); }
+  }else{
+    /* 끈적한 유문암: 둥글게 휘는 흐름 줄무늬 */
+    vx.strokeStyle='rgba(255,250,240,.28)'; vx.lineWidth=2;
+    for(let k=1;k<7;k++){ vx.beginPath(); vx.ellipse(cx,GY2+H*0.15,halfPx*k/7,H*k/6,0,Math.PI,0); vx.stroke(); }
+    for(let n=0;n<120;n++){ const x=cx-halfPx+hrand(n*3+9)*halfPx*2, y=GY2-hrand(n*5+3)*H;
+      vx.fillStyle= hrand(n)>.5?'rgba(40,36,34,.35)':'rgba(255,255,255,.35)'; vx.fillRect(x,y,1.6,1.6); }
   }
-  /* 화도 + 마그마방 */
-  vx.strokeStyle='#c0442e'; vx.lineWidth=11; vx.lineCap='round';
+  /* 왼쪽은 밝게, 오른쪽은 그늘 */
+  const sh=vx.createLinearGradient(cx-halfPx,0,cx+halfPx,0);
+  sh.addColorStop(0,'rgba(255,255,255,.14)'); sh.addColorStop(.5,'rgba(255,255,255,0)'); sh.addColorStop(1,'rgba(0,0,0,.22)');
+  vx.fillStyle=sh; vx.fillRect(cx-halfPx,GY2-H-10,halfPx*2,H+10);
+  vx.restore();
+  cone(1); vx.strokeStyle='rgba(40,28,20,.6)'; vx.lineWidth=1.6; vx.stroke();
+
+  /* 화도 (마그마가 올라오는 통로) */
+  vx.lineCap='round';
+  vx.strokeStyle='#6e2014'; vx.lineWidth=14;
   vx.beginPath(); vx.moveTo(cx,GY2+118); vx.lineTo(cx,GY2-H+6); vx.stroke();
-  const mg=vx.createRadialGradient(cx,GY2+120,4,cx,GY2+120,58);
-  mg.addColorStop(0,'#ffd07a'); mg.addColorStop(1,'#b3341f');
-  vx.fillStyle=mg; vx.beginPath(); vx.ellipse(cx,GY2+120,62,34,0,0,7); vx.fill();
+  const pg=vx.createLinearGradient(0,GY2-H,0,GY2+118); pg.addColorStop(0,'#ffb04a'); pg.addColorStop(1,'#d2431f');
+  vx.strokeStyle=pg; vx.lineWidth=9;
+  vx.beginPath(); vx.moveTo(cx,GY2+118); vx.lineTo(cx,GY2-H+6); vx.stroke();
+  vx.lineCap='butt';
+  /* 마그마방: 뜨거운 빛이 번지는 울퉁불퉁한 덩어리 */
+  const MY=GY2+120;
+  const halo=vx.createRadialGradient(cx,MY,30,cx,MY,96);
+  halo.addColorStop(0,'rgba(255,130,50,.45)'); halo.addColorStop(1,'rgba(255,110,40,0)');
+  vx.fillStyle=halo; vx.beginPath(); vx.ellipse(cx,MY,96,58,0,0,7); vx.fill();
+  vx.beginPath();
+  for(let k=0;k<=36;k++){ const a=k/36*Math.PI*2, r=1+0.07*Math.sin(a*3+1)+0.05*Math.sin(a*5);
+    const x=cx+Math.cos(a)*62*r, y=MY+Math.sin(a)*34*r; k===0?vx.moveTo(x,y):vx.lineTo(x,y); }
+  vx.closePath();
+  const mg=vx.createRadialGradient(cx-8,MY-8,4,cx,MY,64);
+  mg.addColorStop(0,'#fff0b0'); mg.addColorStop(.35,'#ffb347'); mg.addColorStop(.75,'#e0571f'); mg.addColorStop(1,'#9a2a17');
+  vx.fillStyle=mg; vx.fill();
+  vx.strokeStyle='#5a1a10'; vx.lineWidth=2.2; vx.stroke();
   /* 기포: 점성 낮으면 빠르게 상승, 높으면 갇혀서 커진다 */
   const rise = 1/Math.pow(10, (info.logv-2)/4);
-  vx.fillStyle='rgba(255,255,255,.75)';
   for(let i=0;i<14;i++){
     const seed=(i*7919%100)/100;
     const y=GY2+140 - ((p*rise*260 + seed*60)%150);
@@ -729,43 +952,91 @@ function drawVolcano(p, info){
     const sx=(i*104729%100)/100;
     /* 기포는 마그마방 안에서는 넓게, 그 위로는 화도 안에서만 오른다 (굳은 암석 속에 뜨지 않게) */
     const bxp = y>GY2+92 ? cx-44+sx*88 : cx+(sx-0.5)*6;
-    vx.beginPath(); vx.arc(bxp, y, y>GY2+92 ? r : Math.min(r,5), 0, 7); vx.fill();
+    const rr = y>GY2+92 ? r : Math.min(r,5);
+    vx.fillStyle='rgba(255,250,235,.55)'; vx.strokeStyle='rgba(255,255,255,.95)'; vx.lineWidth=1.2;
+    vx.beginPath(); vx.arc(bxp, y, rr, 0, 7); vx.fill(); vx.stroke();
+    vx.fillStyle='#fff'; vx.beginPath(); vx.arc(bxp-rr*.35, y-rr*.35, Math.max(.8,rr*.25), 0, 7); vx.fill();
   }
 
   /* 분출 */
+  const lavaFlow=(side,reach)=>{          /* side -1: 왼쪽, +1: 오른쪽 — 경사면을 따라 흐르는 용암 */
+    const x0=cx+side*13, y0=GY2-H, xe=x0+side*reach, ye=y0+reach*tanS;
+    const lg=vx.createLinearGradient(x0,y0,xe,ye);
+    lg.addColorStop(0,'#ffe58a'); lg.addColorStop(.5,'#ff8a3c'); lg.addColorStop(1,'#c23a1c');
+    vx.fillStyle=lg; vx.beginPath(); vx.moveTo(x0,y0);
+    vx.lineTo(xe,ye); vx.quadraticCurveTo(xe+side*4,ye+5,xe-side*3,ye+8);
+    for(let k=1;k<=6;k++){ const u=reach*(1-k/6), th=8+3*Math.sin(k*1.7);   /* 아래쪽 가장자리는 울퉁불퉁 */
+      vx.lineTo(x0+side*u, y0+u*tanS+th); }
+    vx.lineTo(x0,y0+11); vx.closePath(); vx.fill();
+    vx.fillStyle='rgba(60,25,15,.45)';                /* 식어서 굳은 겉껍질 조각 */
+    for(let k=0;k<Math.floor(reach/14);k++){ const u=(k+0.5)*14, xx=x0+side*u, yy=y0+u*tanS+4+hrand(k*9+side)*3;
+      vx.beginPath(); vx.ellipse(xx,yy,3,1.4,Math.atan(tanS)*side,0,7); vx.fill(); }
+  };
   if(p>0.28){
     const q=(p-0.28)/0.72;
     if(info.shape==='순상화산'){
-      vx.fillStyle='#ff7a3c';
       const reach=halfPx*q;
-      vx.beginPath(); vx.moveTo(cx-13,GY2-H);
-      vx.lineTo(cx-13-reach, GY2-H+ (reach*Math.tan(info.slopeDeg*Math.PI/180)));
-      vx.lineTo(cx-13-reach, GY2-H+ (reach*Math.tan(info.slopeDeg*Math.PI/180))+9);
-      vx.lineTo(cx-13, GY2-H+11); vx.fill();
-      vx.beginPath(); vx.moveTo(cx+13,GY2-H);
-      vx.lineTo(cx+13+reach, GY2-H+ (reach*Math.tan(info.slopeDeg*Math.PI/180)));
-      vx.lineTo(cx+13+reach, GY2-H+ (reach*Math.tan(info.slopeDeg*Math.PI/180))+9);
-      vx.lineTo(cx+13, GY2-H+11); vx.fill();
+      lavaFlow(-1,reach); lavaFlow(1,reach);
+      /* 분화구 위 용암 분수 */
+      const fg=vx.createRadialGradient(cx,GY2-H,1,cx,GY2-H,22);
+      fg.addColorStop(0,'rgba(255,240,170,1)'); fg.addColorStop(1,'rgba(255,140,60,0)');
+      vx.fillStyle=fg; vx.beginPath(); vx.arc(cx,GY2-H,22,0,7); vx.fill();
       vx.fillStyle='#ffd07a';
       vx.beginPath(); vx.ellipse(cx,GY2-H,15,7,0,0,7); vx.fill();
+      vx.fillStyle='rgba(255,255,255,.35)';                 /* 조용히 피어오르는 수증기·가스 */
+      for(let i=0;i<4;i++){ const ph=(q*1.6+i/4)%1;
+        vx.beginPath(); vx.ellipse(cx+Math.sin(ph*5+i)*10, GY2-H-30-ph*110, 12+ph*22, 7+ph*10, 0, 0, 7); vx.fill(); }
+      for(let i=0;i<10;i++){ const s=hrand(i*13), ph=(q*3+s)%1;
+        const X=cx+(hrand(i*7+3)-0.5)*30*ph, Y=GY2-H-26*Math.sin(ph*Math.PI)*(0.6+s*0.6);
+        vx.fillStyle= ph<.6? '#ffe08a':'#ff7a3c'; vx.beginPath(); vx.arc(X,Y,1.8+s,0,7); vx.fill(); }
     }else{
       const n = info.shape==='종상화산'?46:26;
       const power = info.shape==='종상화산'?1:0.6;
+      if(info.shape==='성층화산') lavaFlow(1, halfPx*q*0.45);
+      /* 화산재 기둥: 뭉게뭉게 한 덩어리로 칠하고 볼록한 곳에 밝은 빛 */
+      const puffs=[];
+      for(let i=0;i<7;i++){
+        const s=(i*37%10)/10;
+        puffs.push([cx+(s-0.5)*70*q, GY2-H-60*q*(i+1)*0.5, 22+i*7*q]);
+      }
+      const topY=puffs[6][1]-puffs[6][2], botY=GY2-H+22;
+      const a=0.5+0.4*power;
+      const ag=vx.createLinearGradient(0,topY,0,botY);
+      ag.addColorStop(0,'rgba(178,172,166,'+a+')'); ag.addColorStop(1,'rgba(96,88,82,'+a+')');
+      vx.fillStyle=ag; vx.beginPath();
+      puffs.forEach(u=>{ vx.moveTo(u[0]+u[2],u[1]); vx.arc(u[0],u[1],u[2],0,7); });
+      vx.fill();
+      vx.fillStyle='rgba(255,255,255,'+(0.10+0.08*power)+')'; vx.beginPath();
+      puffs.forEach(u=>{ const r=u[2]*0.55; vx.moveTo(u[0]-u[2]*.3+r,u[1]-u[2]*.3); vx.arc(u[0]-u[2]*.3,u[1]-u[2]*.3,r,0,7); });
+      vx.fill();
+      if(info.shape==='종상화산' && q>0.35 && Math.floor(q*12)%3!==1){      /* 화산재 속 번개 */
+        const bx=cx+(hrand(Math.floor(q*12))-0.5)*40, by=GY2-H-60*q*2;
+        vx.strokeStyle='#fff6b0'; vx.lineWidth=2; vx.beginPath(); vx.moveTo(bx,by-22);
+        vx.lineTo(bx+7,by-8); vx.lineTo(bx-3,by-6); vx.lineTo(bx+6,by+12); vx.stroke();
+      }
+      /* 화산탄(검은 돌)과 붉은 용암 덩이 */
       for(let i=0;i<n;i++){
         const s1=(i*7919%100)/100, s2=(i*104729%100)/100;
         const ang=-Math.PI/2 + (s1-0.5)*(0.7+power*0.7);
         const sp=(70+s2*120)*power+40;
         const tt=q*1.5;
         const X=cx+Math.cos(ang)*sp*tt, Y=GY2-H+Math.sin(ang)*sp*tt+120*tt*tt*0.55;
-        vx.fillStyle= s2>0.6? 'rgba(90,80,75,.8)' : '#ff8a3c';
-        vx.beginPath(); vx.arc(X,Y,3+s1*4,0,7); vx.fill();
+        const r=3+s1*4;
+        if(s2>0.6){
+          vx.fillStyle='#3e3733'; vx.beginPath();
+          for(let k=0;k<6;k++){ const a=k*Math.PI/3+s1*3, rr=r*(0.8+hrand(i*6+k)*0.4); k===0?vx.moveTo(X+Math.cos(a)*rr,Y+Math.sin(a)*rr):vx.lineTo(X+Math.cos(a)*rr,Y+Math.sin(a)*rr); }
+          vx.closePath(); vx.fill();
+          vx.fillStyle='rgba(255,120,50,.85)'; vx.beginPath(); vx.arc(X+r*.2,Y+r*.2,r*.3,0,7); vx.fill();
+        }else{
+          vx.fillStyle='rgba(255,140,60,.35)'; vx.beginPath(); vx.arc(X,Y,r+3,0,7); vx.fill();
+          vx.fillStyle='#ff8a3c'; vx.beginPath(); vx.arc(X,Y,r,0,7); vx.fill();
+          vx.fillStyle='#ffe08a'; vx.beginPath(); vx.arc(X-r*.3,Y-r*.3,r*.35,0,7); vx.fill();
+        }
       }
-      /* 화산재 기둥 */
-      vx.fillStyle='rgba(120,112,108,'+(0.16+0.3*power)+')';
-      for(let i=0;i<7;i++){
-        const s=(i*37%10)/10;
-        vx.beginPath(); vx.arc(cx+(s-0.5)*70*q, GY2-H-60*q*(i+1)*0.5, 22+i*7*q, 0, 7); vx.fill();
-      }
+      /* 분화구의 붉은 빛 */
+      const fg=vx.createRadialGradient(cx,GY2-H,1,cx,GY2-H,18);
+      fg.addColorStop(0,'rgba(255,220,140,.95)'); fg.addColorStop(1,'rgba(255,120,50,0)');
+      vx.fillStyle=fg; vx.beginPath(); vx.arc(cx,GY2-H,18,0,7); vx.fill();
     }
   }
   /* 캡션 */
