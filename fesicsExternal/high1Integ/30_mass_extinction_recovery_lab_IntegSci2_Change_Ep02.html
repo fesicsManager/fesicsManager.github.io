@@ -367,6 +367,7 @@ function tableHTML(head, rows, cls){
     '</tr></thead><tbody>' + rows.map(function(r){ return '<tr>' + r.map(function(x){ return '<td>' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
 }
 /* 산점도: series [{color, pts:[{x,y}], hollow}], lines [{k,b,from,to,color,dash} | {h,color,dash}] */
+function MY(v){ return Math.round(v * 100).toLocaleString() + '만 년'; }   // 백만 년 단위 값 → 읽기 쉬운 말
 function drawScatter(cv, opt){
   var o = fitCanvas(cv), c = o.c, W = o.W, H = o.H;
   if (!W) return;
@@ -448,6 +449,58 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 ================= */
+var ART = (function(){
+var P2 = Math.PI * 2, A = {};
+function hx(h){ h = h.replace('#', ''); return [parseInt(h.substr(0, 2), 16), parseInt(h.substr(2, 2), 16), parseInt(h.substr(4, 2), 16)]; }
+/* 두 색 섞기 */
+A.mix = function(a, b, t){ var p = hx(a), q = hx(b), s = '#'; for (var i = 0; i < 3; i++) s += ('0' + Math.round(p[i] + (q[i] - p[i]) * t).toString(16)).slice(-2); return s; };
+A.lite = function(h, t){ return A.mix(h, '#ffffff', t); };
+A.dark = function(h, t){ return A.mix(h, '#1a222b', t); };
+/* 폭이 좁으면 장면 전체를 줄여 그린다 */
+A.base = function(c, W, H, min, fn){ if (W >= min) return fn(W, H); var s = W / min; c.save(); c.scale(s, s); fn(min, H / s); c.restore(); };
+A.lin = function(c, x0, y0, x1, y1, cs){ var g = c.createLinearGradient(x0, y0, x1, y1); cs.forEach(function(k, i){ if (typeof k === 'string') g.addColorStop(i / (cs.length - 1), k); else g.addColorStop(k[0], k[1]); }); return g; };
+A.rad = function(c, x, y, r, cs, dx, dy){ var g = c.createRadialGradient(x + (dx || 0) * r, y + (dy || 0) * r, 0, x, y, r); cs.forEach(function(k, i){ if (typeof k === 'string') g.addColorStop(i / (cs.length - 1), k); else g.addColorStop(k[0], k[1]); }); return g; };
+A.rr = function(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); };
+A.box = function(c, x, y, w, h, r, fill, st, lw){ A.rr(c, x, y, w, h, r); if (fill){ c.fillStyle = fill; c.fill(); } if (st){ c.strokeStyle = st; c.lineWidth = lw || 1.5; c.stroke(); } };
+A.el = function(c, x, y, rx, ry, fill, st, lw, rot){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), rot || 0, 0, P2); if (fill){ c.fillStyle = fill; c.fill(); } if (st){ c.strokeStyle = st; c.lineWidth = lw || 1.5; c.stroke(); } };
+A.poly = function(c, pts, fill, st, lw){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (st){ c.strokeStyle = st; c.lineWidth = lw || 1.5; c.lineJoin = 'round'; c.stroke(); } };
+A.line = function(c, pts, st, lw, dash){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.strokeStyle = st; c.lineWidth = lw || 1.5; c.lineCap = c.lineJoin = 'round'; c.setLineDash(dash || []); c.stroke(); c.setLineDash([]); c.lineCap = 'butt'; c.lineJoin = 'miter'; };
+A.sh = function(c, x, y, rx, ry, a){ c.save(); c.translate(x, y); c.scale(1, ry / rx); c.fillStyle = A.rad(c, 0, 0, rx, ['rgba(30,42,56,' + (a || 0.28) + ')', 'rgba(30,42,56,0)']); c.beginPath(); c.arc(0, 0, rx, 0, P2); c.fill(); c.restore(); };
+A.ball = function(c, x, y, r, col, st){ c.fillStyle = A.rad(c, x, y, r, [A.lite(col, 0.72), [0.55, col], A.dark(col, 0.28)], -0.35, -0.38); c.beginPath(); c.arc(x, y, r, 0, P2); c.fill(); if (st){ c.strokeStyle = st; c.lineWidth = 1; c.stroke(); } };
+function font(c, o){ c.font = (o.bold ? '700 ' : '') + (o.size || 14) + 'px ' + FONT; }
+A.w = function(c, s, o){ font(c, o || {}); return c.measureText(s).width; };
+A.t = function(c, s, x, y, o){ o = o || {}; font(c, o); c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+  if (o.halo){ c.strokeStyle = o.halo === true ? 'rgba(255,255,255,.9)' : o.halo; c.lineWidth = 3.5; c.lineJoin = 'round'; c.strokeText(s, x, y); c.lineJoin = 'miter'; }
+  c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); };
+/* 흰 바탕 이름표: (x, y) 는 글 가운데 높이 */
+A.tag = function(c, s, x, y, o){ o = o || {}; var sz = o.size || 14, w = A.w(c, s, o) + 12, h = sz + 9, al = o.align || 'left', L = al === 'left' ? x : al === 'right' ? x - w : x - w / 2;
+  A.box(c, L, y - h / 2, w, h, 6, o.bg || 'rgba(255,255,255,.88)', o.line || 'rgba(120,136,152,.45)', 1); A.t(c, s, L + 6, y + 0.5, {size:sz, bold:o.bold, color:o.color, base:'middle'}); return w; };
+/* 띄어쓰기에서 줄을 나눠 쓰는 글 묶음: items = [[글, {color, bold, size, gap}]], 돌려주는 값 = 다음 줄 y */
+A.para = function(c, items, x, y, w){ items.forEach(function(it){ if (!it) return; var o = it[1] || {}, sz = o.size || 14.5, lh = sz + 6, ln = '', oo = {size:sz, bold:o.bold, color:o.color};
+  font(c, oo); String(it[0]).replace(/(\d|=) (?=(%|°C|ppm|kg|g|mm|W|\/m|km\/h|GtC|Ω|A|J|Hz|N|Pa|mL|K)(?![A-Za-z]))/g, '$1\u00a0').split(' ').forEach(function(q){ var t2 = ln ? ln + ' ' + q : q; font(c, oo); if (ln && c.measureText(t2).width > w){ A.t(c, ln, x, y, oo); y += lh; ln = q; } else ln = t2; });
+  A.t(c, ln, x, y, oo); y += lh + (o.gap == null ? 4 : o.gap); }); return y; };
+A.arr = function(c, x1, y1, x2, y2, col, lw, hd){ var a = Math.atan2(y2 - y1, x2 - x1), h = hd || (lw || 2) * 2 + 5; if (Math.hypot(x2 - x1, y2 - y1) < 2) return;
+  c.strokeStyle = c.fillStyle = col; c.lineWidth = lw || 2; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a)); c.stroke();
+  c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - 0.45), y2 - h * Math.sin(a - 0.45)); c.lineTo(x2 - h * Math.cos(a + 0.45), y2 - h * Math.sin(a + 0.45)); c.closePath(); c.fill(); };
+/* 숫자 표시창 */
+A.lcd = function(c, x, y, w, s, o){ o = o || {}; var h = o.h || 28; A.box(c, x, y, w, h, 6, A.lin(c, 0, y, 0, y + h, ['#1B242E', '#33414F']), '#0F161D', 1.5); c.fillStyle = 'rgba(255,255,255,.07)'; c.fillRect(x + 3, y + 3, w - 6, h * 0.36);
+  A.t(c, s, x + w - 8, y + h / 2 + 1, {size:o.size || 15, bold:true, color:o.color || '#7CF0B0', align:'right', base:'middle'}); };
+/* 실험실: 벽 + 책상 */
+A.room = function(c, W, y, h, wall){ c.fillStyle = A.lin(c, 0, 0, 0, y, wall || ['#EDF3F9', '#DFE9F2']); c.fillRect(0, 0, W, y);
+  c.strokeStyle = 'rgba(150,170,190,.22)'; c.lineWidth = 1; for (var i = 1; i * 44 < y; i++){ c.beginPath(); c.moveTo(0, i * 44); c.lineTo(W, i * 44); c.stroke(); }
+  c.fillStyle = A.lin(c, 0, y, 0, y + h, ['#E3CDAE', '#CDAF86']); c.fillRect(0, y, W, h); c.fillStyle = 'rgba(255,255,255,.4)'; c.fillRect(0, y, W, 2.5);
+  c.strokeStyle = 'rgba(130,95,50,.18)'; for (i = 0; i < 4; i++){ c.beginPath(); c.moveTo(0, y + h * (0.25 + i * 0.22)); c.bezierCurveTo(W * 0.3, y + h * (0.18 + i * 0.22), W * 0.6, y + h * (0.34 + i * 0.22), W, y + h * (0.24 + i * 0.22)); c.stroke(); } };
+/* 온도계 */
+A.thermo = function(c, x, y, h, t, col){ A.box(c, x - 5, y, 10, h, 5, 'rgba(255,255,255,.92)', '#8C99A8', 1.3); A.ball(c, x, y + h + 3, 8, col || '#C8463D'); t = Math.max(0.03, Math.min(1, t)); c.fillStyle = col || '#C8463D'; c.fillRect(x - 2, y + 5 + (h - 8) * (1 - t), 4, (h - 8) * t + 4);
+  c.strokeStyle = '#8C99A8'; c.lineWidth = 1; for (var i = 1; i < 6; i++){ c.beginPath(); c.moveTo(x + 1.5, y + 4 + i * (h - 8) / 6); c.lineTo(x + 5, y + 4 + i * (h - 8) / 6); c.stroke(); } };
+A.cloud = function(c, x, y, s, col, a){ c.save(); c.globalAlpha = a == null ? 1 : a; c.fillStyle = A.lin(c, 0, y - 18 * s, 0, y + 10 * s, [A.lite(col, 0.75), col]); c.beginPath(); [[-20, 2, 11], [-8, -7, 14], [8, -5, 13], [21, 2, 10], [0, 4, 13]].forEach(function(q){ c.moveTo(x + (q[0] + q[2]) * s, y + q[1] * s); c.arc(x + q[0] * s, y + q[1] * s, q[2] * s, 0, P2); }); c.fill(); c.restore(); };
+/* 늘 같은 자리에 놓이는 흩어짐 값 0~1 */
+A.rnd = function(i){ var s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); };
+A.high = function(base, min){ return function(w){ var h = typeof base === 'function' ? base(Math.max(w, min)) : base; return w < min ? Math.round(h * w / min) : h; }; };
+return A;
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 
@@ -461,23 +514,23 @@ var EVT = [
 var RATE = [{n:'느린 회복', r:0.10}, {n:'보통', r:0.20}, {n:'빠른 회복', r:0.35}];
 var K = 1000;
 return {
-  sceneHeight: function(w){ return w < 520 ? 545 : 470; },
+  sceneHeight: ART.high(function(w){ return w < 560 ? 548 : 500; }, 340),
   minRec: 4,
   get idle(){
     var E = (typeof p.e === 'number') ? EVT[p.e] : null, R = (typeof p.r === 'number') ? RATE[p.r] : null;
     return '대멸종 사건과 회복 조건, 기다릴 시간을 정하고 <b>멸종 뒤 기다리기</b>를 누르세요.<br><br>' +
       '🔎 <b>먼저 짐작하기</b> — ' + (E ? E.n + '처럼 과(科)가 <b>' + E.fam + ' %</b> 사라지고' : '') +
-      (R ? ' 회복 조건이 <b>' + R.n + '</b>(r = ' + f(R.r, 2) + ')' : '') + '일 때, 90 % 수준(과 900개)까지 몇 백만 년이 걸릴까요?<br>' +
+      (R ? ' 회복 조건이 <b>' + R.n + '</b>(r = ' + f(R.r, 2) + ')' : '') + '일 때, 90 % 수준(과 900개)까지 얼마나 걸릴까요?<br>' +
       '조작 칸의 <b>내 짐작</b>을 먼저 맞춰 둔 뒤 기다려 보세요. 답은 기다린 뒤에 보여 주고, 짐작과 함께 채점해요.';
   },
   shortHint: '자유 탐구 탭에서 사건과 기다리는 시간을 바꿔 가며 기록하세요.',
   params: [
     {key:'e', type:'seg', label:'대멸종 사건 (5대 대멸종)', cols:2, value:2, options:EVT.map(function(x){ return x.n + '<small>' + x.t + ' Ma · 종 ' + x.sp + ' % 멸종</small>'; })},
     {key:'r', type:'seg', label:'회복 조건(환경 안정도)', cols:3, value:1, options:RATE.map(function(x){ return x.n + '<small>r = ' + f(x.r, 2) + '</small>'; })},
-    {key:'t', type:'range', label:'기다릴 시간', min:1, max:40, step:1, value:10, fmt:function(v){ return v + ' 백만 년'; },
+    {key:'t', type:'range', label:'기다릴 시간', min:1, max:40, step:1, value:10, fmt:function(v){ return MY(v) + ''; },
       note:'멸종 전 과의 수 1 000과 회복률 r은 사건끼리 견주기 위한 <b>가상값(교육용 모형값)</b>입니다. 멸종률은 화석 기록에서 추정한 값이고, 과 수준 멸종률이 종 수준보다 작게 나타납니다.'},
-    {key:'q', type:'range', label:'내 짐작 — 90 % 회복까지', min:1, max:30, step:1, value:10, fmt:function(v){ return v + ' 백만 년'; },
-      note:'기다리기를 누르기 <b>전에</b> 맞춰 두세요. 실제 값의 20 % 안(또는 2 백만 년 안)에 들면 맞음으로 봅니다. 사건과 회복 조건을 바꾸면 정답이 크게 달라져요.'}
+    {key:'q', type:'range', label:'내 짐작 — 90 % 회복까지', min:1, max:30, step:1, value:10, fmt:function(v){ return MY(v) + ''; },
+      note:'기다리기를 누르기 <b>전에</b> 맞춰 두세요. 실제 값의 20 % 안(또는 200만 년 안)에 들면 맞음으로 봅니다. 사건과 회복 조건을 바꾸면 정답이 크게 달라져요.'}
   ],
   compute: function(p){
     var E = EVT[p.e], R = RATE[p.r], t = p.t;
@@ -489,62 +542,57 @@ return {
       done:t >= t90, back:(N - N0) / Math.max(K - N0, 1),
       q:p.q, tol:tol, qOk:Math.abs(p.q - t90) <= tol, qSide:(p.q < t90 ? -1 : 1)};
   },
-  draw: function(c, W, H, p, r, tau){
-    var E = EVT[p.e], padL = 90, padR = 40, top = 80, hgt = 230, nar = W < 520;
-    if (nar){ top = 136; hgt = 200; padR = 20; }   // 좁은 화면: 위 글줄과 축 제목이 겹치지 않게 그래프를 내림
-    var tmax = 40, X = function(v){ return padL + (v + 8) / (tmax + 8) * (W - padL - padR); };
-    var Y = function(v){ return top + hgt - v / K * hgt; };
-    for (var v = 0; v <= K; v += 250){ seg(c, padL, Y(v), W - padR, Y(v), '#E3E8EE', 1); txt(c, String(v), padL - 8, Y(v) + 6, {align:'right', color:'#8C99A8'}); }
-    seg(c, padL, top, padL, top + hgt, '#8C99A8', 1.5);
-    seg(c, padL, top + hgt, W - padR, top + hgt, '#8C99A8', 1.5);
-    if (nar) txt(c, '생물 과(科)의 수', 12, top - 36, {size:15, color:'#4A5868'});
-    else txt(c, '생물 과(科)의 수', padL - 8, top - 14, {align:'right', color:'#4A5868'});
-    txt(c, '멸종 뒤 흐른 시간 (백만 년)', (padL + W - padR) / 2, top + hgt + 34, {align:'center', color:'#4A5868'});
-    // 멸종 전 수평선
-    seg(c, padL, Y(K), W - padR, Y(K), '#8C99A8', 1.5, [6, 4]);
-    txt(c, '멸종 전 1 000', W - padR, Y(K) - 12, {align:'right', color:'#4A5868'});
-    if (!r){ txt(c, E.n + ' — 과 ' + E.fam + ' % 멸종 (종 ' + E.sp + ' %)', 20, 44, {bold:true}); txt(c, '사건을 고르고 기다려 보세요.', 20, H - 18, {color:'#4A5868'}); return; }
-    // 멸종 순간
-    c.strokeStyle = '#C8463D'; c.lineWidth = 2.5;
-    c.beginPath(); c.moveTo(X(-8), Y(K)); c.lineTo(X(-2), Y(K)); c.lineTo(X(0), Y(r.N0)); c.stroke();
-    /* 좁은 화면에서는 '멸종 전 1 000' 과 같은 줄에 놓여 겹치므로 점선 아래에 쓴다 */
-    txt(c, '멸종', X(-5), Y(K) + (nar ? 24 : -12), {align:'center', color:'#C8463D', bold:true});
-    // 회복 곡선
-    var tt = r.t * tau;
-    c.strokeStyle = '#2E9E78'; c.lineWidth = 2.5; c.beginPath();
-    for (var i = 0; i <= 120; i++){
-      var x = tt * i / 120, y = K / (1 + (K / r.N0 - 1) * Math.exp(-r.R.r * x));
-      if (i) c.lineTo(X(x), Y(y)); else c.moveTo(X(x), Y(y));
-    }
-    c.stroke();
-    var Nn = K / (1 + (K / r.N0 - 1) * Math.exp(-r.R.r * tt));
-    c.fillStyle = '#2E9E78'; c.beginPath(); c.arc(X(tt), Y(Nn), 6, 0, Math.PI * 2); c.fill();
-    txt(c, E.n + ' (' + E.t + ' Ma)', 20, 44, {bold:true});
-    txt(c, f(tt, 1) + ' 백만 년 뒤 과 ' + Math.round(Nn) + '개 (' + f(Nn / K * 100, 0) + ' %)', 20, 68, {color:'#2E9E78', bold:true});
-    if (tau < 1) return;
-    var yy = top + hgt + 64;
-    if (nar){ // 좁은 화면: 긴 결과 글을 두 줄씩 나눔
-      txt(c, '멸종 직후 ' + Math.round(r.N0) + '개 (' + r.E.fam + ' % 사라짐)', 20, yy, {size:15});
-      txt(c, '→ ' + r.t + ' 백만 년 뒤 ' + Math.round(r.N) + '개', 20, yy + 20, {size:15});
-      txt(c, '90 % 수준(900개)까지 ' + f(r.t90, 1) + ' 백만 년', 20, yy + 48, {size:15, bold:true, color:r.done ? '#2E9E78' : '#C8463D'});
-      txt(c, '→ ' + (r.done ? '이미 지났어요' : '아직 ' + f(r.t90 - r.t, 1) + ' 백만 년 더 필요해요'), 20, yy + 68, {size:15, bold:true, color:r.done ? '#2E9E78' : '#C8463D'});
-      txt(c, '원인: ' + r.E.cause, 20, H - 14, {color:'#4A5868'});
-      return;
-    }
-    txt(c, '멸종 직후 ' + Math.round(r.N0) + '개 (' + r.E.fam + ' % 사라짐) → ' + r.t + ' 백만 년 뒤 ' + Math.round(r.N) + '개', 20, yy, {});
-    txt(c, '90 % 수준(900개)까지 걸리는 시간 ' + f(r.t90, 1) + ' 백만 년 → ' + (r.done ? '이미 지났어요' : '아직 ' + f(r.t90 - r.t, 1) + ' 백만 년 더 필요해요'),
-      20, yy + 30, {bold:true, color:r.done ? '#2E9E78' : '#C8463D'});
-    txt(c, '원인: ' + r.E.cause, 20, H - 14, {color:'#4A5868'});
-  },
+  draw: function(c, W0, H0, p, r, tau){ ART.base(c, W0, H0, 340, function(W, H){
+    var E = EVT[p.e], R = RATE[p.r], PH = 392, i, a, N0 = K * (1 - E.fam / 100), tt = r ? r.t * tau : 0, Nn = r ? K / (1 + (K / N0 - 1) * Math.exp(-R.r * tt)) : K;
+    c.save(); c.beginPath(); c.rect(0, 0, W, 128); c.clip();
+    // 그때의 모습
+    function sea(y, cs){ c.fillStyle = ART.lin(c, 0, y, 0, 128, cs); c.beginPath(); c.moveTo(0, y); for (i = 0; i <= 30; i++) c.lineTo(i * W / 30, y + 2 * Math.sin(i * 1.1 + tau * 10)); c.lineTo(W, 128); c.lineTo(0, 128); c.closePath(); c.fill(); }
+    function sky(cs){ c.fillStyle = ART.lin(c, 0, 0, 0, 100, cs); c.fillRect(0, 0, W, 128); }
+    function volc(x, y, h, w){ ART.poly(c, [[x - w, y], [x - w * 0.22, y - h], [x - w * 0.08, y - h + 5], [x + w * 0.1, y - h + 4], [x + w * 0.22, y - h], [x + w, y]], ART.lin(c, x - w, 0, x + w, 0, ['#7A5A4C', '#5A4038', '#33241F']), '#2A1C18', 1); ART.line(c, [[x, y - h + 5], [x - 4, y - h * 0.6], [x + 5, y - h * 0.35], [x - 3, y - 2]], '#FF7A2A', 5); ART.line(c, [[x, y - h + 5], [x - 4, y - h * 0.6], [x + 5, y - h * 0.35], [x - 3, y - 2]], '#FFD36B', 2); for (a = 0; a < 5; a++) ART.cloud(c, x + (a - 1) * 9 + a * 5, y - h - 8 - a * 8, 0.6 + a * 0.13, '#6B5F63', 0.85); }
+    function trilo(x, y, s){ ART.el(c, x, y, 11 * s, 6 * s, '#B98B4E', '#5E3F18', 1); for (a = -2; a < 4; a++) seg(c, x + a * 3 * s, y - 5 * s, x + a * 3 * s, y + 5 * s, '#5E3F18', 0.8); ART.el(c, x - 8 * s, y, 4.5 * s, 6 * s, '#D3A562', '#5E3F18', 1); }
+    function fish(x, y, s, col, dead){ c.save(); c.translate(x, y); if (dead) c.scale(1, -1); ART.poly(c, [[12 * s, 0], [21 * s, -7 * s], [21 * s, 7 * s]], col, ART.dark(col, 0.4), 1); ART.el(c, 0, 0, 14 * s, 6.5 * s, ART.lin(c, 0, -6 * s, 0, 6 * s, [ART.lite(col, 0.45), col]), ART.dark(col, 0.4), 1); ART.poly(c, [[-14 * s, 0], [-9 * s, -5.6 * s], [-3 * s, -6.4 * s], [-3 * s, 6.4 * s], [-9 * s, 5.6 * s]], ART.dark(col, 0.18)); ART.el(c, -9 * s, -1.5 * s, 1.6 * s, 1.6 * s, '#fff', '#1E2833', 1); c.restore(); }
+    if (p.e === 0){ sky(['#B9D3E8', '#EAF3FA']); ART.poly(c, [[0, 92], [0, 40], [40, 34], [84, 46], [130, 42], [168, 62], [196, 92]], ART.lin(c, 0, 36, 0, 92, ['#FFFFFF', '#CFE4F2', '#94BEDC']), '#8FB4CF', 1.2); for (i = 0; i < 7; i++) ART.line(c, [[14 + i * 24, 44 + i % 3 * 4], [18 + i * 24, 64], [12 + i * 24, 88]], 'rgba(90,140,180,.5)', 1); sea(88, ['#7FB6D6', '#2F6E9E']); [[210, 84], [262, 88]].forEach(function(q){ ART.poly(c, [[q[0], q[1] + 8], [q[0] + 6, q[1] - 8], [q[0] + 18, q[1] - 13], [q[0] + 30, q[1] + 8]], '#F3FAFE', '#9CC1DA', 1); }); trilo(64, 117, 0.9); trilo(250, 118, 0.8); ART.poly(c, [[130, 112], [172, 105], [172, 118]], '#D9C08E', '#7A5A2A', 1); for (i = 0; i < 4; i++) ART.line(c, [[172, 108 + i * 3], [181, 106 + i * 4]], '#B5654A', 1.5); }
+    else if (p.e === 1){ sky(['#C5D6CE', '#E6EDE4']); sea(44, ['#6E9A8C', '#3A5A50', '#1E302C']); for (i = 0; i < 40; i++) ART.el(c, ART.rnd(i) * W, 50 + ART.rnd(i + 50) * 24, 2 + ART.rnd(i + 9) * 2, 1.6, 'rgba(120,170,80,.75)'); fish(W * 0.36, 84, 1.7, '#8A7A5A'); fish(W * 0.7, 74, 0.9, '#9FA8A0', true); fish(W * 0.86, 100, 0.8, '#9FA8A0', true); ART.t(c, '산소 부족', W * 0.62, 116, {size:12.5, bold:true, color:'#E9F2DC', align:'center'}); }
+    else if (p.e === 2){ sky(['#5E4A55', '#C9785A', '#F0B27A']); volc(W * 0.24, 104, 58, 56); volc(W * 0.66, 104, 46, 44); c.fillStyle = ART.lin(c, 0, 100, 0, 128, ['#5A4238', '#33241F']); c.fillRect(0, 102, W, 26); [0.24, 0.66].forEach(function(q){ [['#E8541A', 9], ['#FFC55A', 4]].forEach(function(z){ c.strokeStyle = z[0]; c.lineWidth = z[1]; c.lineCap = 'round'; c.beginPath(); c.moveTo(W * q - 3, 103); c.bezierCurveTo(W * q + 6, 110, W * q + 14, 112, W * q + 24, 116); c.bezierCurveTo(W * q + 36, 120, W * q + 40, 124, W * q + 58, 130); c.stroke(); c.lineCap = 'butt'; }); }); [[W * 0.46, 104], [W * 0.88, 104]].forEach(function(q){ ART.line(c, [[q[0], q[1]], [q[0], q[1] - 24]], '#2A1C18', 3); ART.line(c, [[q[0], q[1] - 14], [q[0] + 9, q[1] - 24]], '#2A1C18', 2); ART.line(c, [[q[0], q[1] - 18], [q[0] - 8, q[1] - 26]], '#2A1C18', 2); }); }
+    else if (p.e === 3){ sky(['#8E7E92', '#E3B08A']); ART.poly(c, [[0, 78], [W * 0.36, 82], [W * 0.43, 128], [0, 128]], ART.lin(c, 0, 78, 0, 128, ['#7DA05A', '#7A5A3A', '#4E3826']), '#3E2C1E', 1); ART.poly(c, [[W, 78], [W * 0.64, 82], [W * 0.57, 128], [W, 128]], ART.lin(c, 0, 78, 0, 128, ['#7DA05A', '#7A5A3A', '#4E3826']), '#3E2C1E', 1); ART.poly(c, [[W * 0.36, 98], [W * 0.64, 98], [W * 0.57, 128], [W * 0.43, 128]], ART.lin(c, 0, 98, 0, 128, ['#FFD36B', '#F06A2A', '#B8301A'])); for (i = 0; i < 26; i++){ var fx = (ART.rnd(i) - 0.5), fh = 58 * (1 - Math.abs(fx) * 1.3) * ART.rnd(i + 8); ART.ball(c, W / 2 + fx * 70, 98 - fh, 2 + 2 * ART.rnd(i + 3), '#FF7A2A'); } ART.arr(c, W * 0.3, 104, W * 0.14, 104, '#FFFFFF', 3, 10); ART.arr(c, W * 0.7, 104, W * 0.86, 104, '#FFFFFF', 3, 10); }
+    else { sky(['#3A4A6E', '#C77F62', '#F6C48A']); var mx = W * 0.7, my = 56; ART.poly(c, [[mx + 8, my - 9], [W + 20, -30], [W + 50, 0], [mx + 8, my + 9]], ART.lin(c, mx, my, W, 0, ['rgba(255,170,60,.95)', 'rgba(255,220,140,.15)'])); glow(c, mx, my, 34, 'rgba(255,190,80,.95)', 0.9); ART.ball(c, mx, my, 12, '#7A5A48', '#FFB347'); ART.el(c, mx - 4, my + 3, 3, 2, '#4A342A'); c.fillStyle = ART.lin(c, 0, 100, 0, 128, ['#7C8A4A', '#4E5A2E']); c.fillRect(0, 102, W, 26);
+      c.save(); c.translate(W * 0.25, 104); var dc = '#4E6B4A'; c.beginPath(); c.moveTo(-52, -20); c.bezierCurveTo(-30, -16, -24, -34, 0, -34); c.bezierCurveTo(16, -34, 20, -44, 24, -56); c.bezierCurveTo(27, -66, 42, -64, 46, -57); c.lineTo(45, -52); c.lineTo(32, -50); c.bezierCurveTo(30, -36, 28, -22, 16, -14); c.lineTo(17, 2); c.lineTo(9, 2); c.lineTo(7, -10); c.lineTo(-12, -10); c.lineTo(-13, 2); c.lineTo(-21, 2); c.lineTo(-22, -14); c.bezierCurveTo(-32, -13, -42, -15, -52, -20); c.closePath(); c.fillStyle = ART.lin(c, 0, -60, 0, 0, ['#7F9E72', dc]); c.fill(); c.strokeStyle = '#2C3E2A'; c.lineWidth = 1.2; c.stroke(); ART.el(c, 37, -59, 1.6, 1.6, '#1E2833'); c.restore(); }
+    c.restore();
+    ART.tag(c, E.n + ' (' + E.t + ' Ma)', 8, 17, {bold:true, size:13.5});
+    // 과 1000개를 20마리로: 한 마리 = 과 50개
+    c.fillStyle = '#FFFFFF'; c.fillRect(0, 128, W, PH - 128); var al = Math.round(Nn / 50), iw = (W - 20) / 20;
+    for (i = 0; i < 20; i++){ var id = (i * 7) % 20, x = 10 + (i + 0.5) * iw, y = 145, on = id < al, col = ['#2E9E78', '#2B5FA3', '#C98A3A', '#7657B3'][i % 4]; c.globalAlpha = on ? 1 : 0.35; var cc = on ? col : '#A8B3BF', dd = ART.dark(cc, 0.35);
+      if (i % 4 === 0){ ART.el(c, x - 1, y, 5, 3.4, cc, dd, 0.9); ART.poly(c, [[x + 3, y], [x + 7, y - 4], [x + 7, y + 4]], cc, dd, 0.9); } else if (i % 4 === 1){ ART.el(c, x, y, 5.6, 5.6, cc, dd, 0.9); ART.el(c, x + 1, y, 3, 3, null, '#fff', 1); } else if (i % 4 === 2){ ART.poly(c, [[x, y - 6], [x + 6, y + 4], [x, y + 6], [x - 6, y + 4]], cc, dd, 0.9); seg(c, x, y - 5, x, y + 5, '#fff', 1); } else { ART.el(c, x, y - 1, 4, 5.6, cc, dd, 0.9, 0.5); seg(c, x - 3, y + 5, x + 2, y - 4, '#fff', 1); }
+      if (!on){ c.globalAlpha = 0.8; seg(c, x - 5, y - 5, x + 5, y + 5, '#C8463D', 1.3); seg(c, x + 5, y - 5, x - 5, y + 5, '#C8463D', 1.3); } c.globalAlpha = 1; }
+    ART.t(c, '한 마리 = 과(科) 50개' + (r ? '' : ' · 멸종 전'), W / 2, 170, {align:'center', size:12.5, color:'#4A5868'});
+    // 그래프
+    var pl = 48, pr = W - 16, top = 200, hg = 146, X = function(v){ return pl + (v + 8) / 48 * (pr - pl); }, Y = function(v){ return top + hg - v / K * hg; };
+    c.fillStyle = '#F7F9FC'; c.fillRect(pl, top, pr - pl, hg);
+    for (i = 0; i <= K; i += 250){ seg(c, pl, Y(i), pr, Y(i), '#E3E8EE', 1); ART.t(c, String(i), pl - 6, Y(i), {align:'right', base:'middle', size:12.5, color:'#5B6776'}); }
+    for (i = 0; i <= 40; i += 10){ seg(c, X(i), top, X(i), top + hg + 4, '#E3E8EE', 1); ART.t(c, String(i), X(i), top + hg + 17, {align:'center', size:12.5, color:'#5B6776'}); }
+    seg(c, pl, top, pl, top + hg, '#8C99A8', 1.5); seg(c, pl, top + hg, pr, top + hg, '#8C99A8', 1.5); seg(c, pl, Y(K), pr, Y(K), '#8C99A8', 1.5, [6, 4]);
+    ART.t(c, '과의 수', 10, top - 12, {size:12.5, color:'#4A5868', bold:true}); ART.t(c, '멸종 전 1000', pr, top - 7, {size:12.5, color:'#5B6776', align:'right'}); ART.t(c, '멸종 뒤 흐른 시간 (백만 년)', (pl + pr) / 2, top + hg + 34, {align:'center', size:12.5, color:'#4A5868'});
+    // 내 짐작 깃발
+    seg(c, X(p.q), top + hg, X(p.q), top + hg - 34, '#7657B3', 2); ART.poly(c, [[X(p.q), top + hg - 36], [X(p.q) + 13, top + hg - 30], [X(p.q), top + hg - 24]], '#7657B3'); ART.t(c, '내 짐작 ' + MY(p.q), X(p.q) + (p.q > 24 ? -5 : 4), top + hg - 8, {size:12.5, bold:true, color:'#5E419A', halo:true, align:p.q > 24 ? 'right' : 'left'});
+    var tx = 14, w = W - 28, sub = {color:'#4A5868', size:13.5};
+    if (!r){ ART.line(c, [[X(-8), Y(K)], [X(-2), Y(K)]], '#C8463D', 2.5); ART.para(c, [['과 ' + E.fam + ' % 멸종 (종 ' + E.sp + ' %)', {bold:true}], ['내 짐작을 보라색 깃발로 정한 뒤 기다려 보세요.', sub]], tx, PH + 24, w); return; }
+    seg(c, pl, Y(900), pr, Y(900), '#2E9E78', 1.2, [3, 4]); ART.t(c, '90 %', pr - 2, Y(900) + 14, {align:'right', size:12.5, bold:true, color:'#23805F', halo:true});
+    ART.line(c, [[X(-8), Y(K)], [X(-2), Y(K)], [X(0), Y(r.N0)]], '#C8463D', 2.6); ART.t(c, '멸종', X(-7.4), Y(K) + 18, {size:13, bold:true, color:'#C8463D'});
+    var pts = []; for (i = 0; i <= 100; i++){ var v = tt * i / 100; pts.push([X(v), Y(K / (1 + (K / r.N0 - 1) * Math.exp(-r.R.r * v)))]); } ART.line(c, pts, '#2E9E78', 3); ART.ball(c, X(tt), Y(Nn), 6, '#2E9E78', '#fff');
+    if (tau >= 1){ ART.poly(c, [[X(r.t90), Y(900) - 2], [X(r.t90) - 6, Y(900) - 12], [X(r.t90) + 6, Y(900) - 12]], '#C8463D'); }
+    var its = [[MY(tt) + ' 뒤 과 ' + Math.round(Nn) + '개 (' + f(Nn / K * 100, 0) + ' %)', {bold:true, color:'#23805F'}]];
+    if (tau >= 1) its.push(['멸종 직후 ' + Math.round(r.N0) + '개 (' + r.E.fam + ' % 사라짐) → ' + MY(r.t) + ' 뒤 ' + Math.round(r.N) + '개'], ['90 % 수준(900개, 빨간 세모)까지 ' + MY(r.t90) + ' → ' + (r.done ? '이미 지났어요' : '아직 ' + MY(r.t90 - r.t) + ' 더 필요해요'), {bold:true, color:r.done ? '#23805F' : '#C8463D'}], ['원인: ' + r.E.cause, sub]);
+    ART.para(c, its, tx, PH + 24, w);
+  }); },
   stats: function(p, r){
     return [['사건', r.E.n + ' (' + r.E.t + ' Ma)'], ['종 수준 멸종률', r.E.sp + ' %'], ['과 수준 멸종률', r.E.fam + ' %', PAL[4]],
       ['멸종 직후 과의 수', Math.round(r.N0) + '개'], ['사라진 과의 수', Math.round(r.lost) + '개'],
-      ['회복 조건', r.R.n + ' (r = ' + f(r.R.r, 2) + ')'], ['기다린 시간', r.t + ' 백만 년'],
+      ['회복 조건', r.R.n + ' (r = ' + f(r.R.r, 2) + ')'], ['기다린 시간', MY(r.t) + ''],
       ['그때 과의 수', Math.round(r.N) + '개 (' + f(r.frac * 100, 1) + ' %)', PAL[1]],
       ['잃은 몫 중 되찾은 비율', f(r.back * 100, 1) + ' %'],
-      ['90 % 회복까지', f(r.t90, 1) + ' 백만 년', PAL[0]],
-      ['내 짐작', r.q + ' 백만 년', PAL[3]],
-      ['채점', r.qOk ? '맞음 ✔ (차이 ' + f(Math.abs(r.q - r.t90), 1) + ' 백만 년)' : (r.qSide < 0 ? '너무 짧게 봤어요 ✘' : '너무 길게 봤어요 ✘') + ' (차이 ' + f(Math.abs(r.q - r.t90), 1) + ' 백만 년)',
+      ['90 % 회복까지', MY(r.t90) + '', PAL[0]],
+      ['내 짐작', MY(r.q) + '', PAL[3]],
+      ['채점', r.qOk ? '맞음 ✔ (차이 ' + MY(Math.abs(r.q - r.t90)) + ')' : (r.qSide < 0 ? '너무 짧게 봤어요 ✘' : '너무 길게 봤어요 ✘') + ' (차이 ' + MY(Math.abs(r.q - r.t90)) + ')',
         r.qOk ? PAL[1] : PAL[4]],
       ['원인(추정)', r.E.cause]];
   },
@@ -579,7 +627,7 @@ return {
     drawScatter($('ch2'), {xLabel:'과 수준 멸종률 (%)', yLabel:'90 % 회복까지 걸리는 시간 (백만 년)', tightX:true, tightY:true,
       series:[{color:PAL[4], pts:pts2}]});
     var srt2 = pts2.slice().sort(function(a, b){ return a.x - b.x; });
-    $('ro2').innerHTML = srt2.map(function(q){ return '<li>' + q.ev + ' (' + q.rn + '): 멸종률 ' + q.x + ' % → 회복 <b>' + f(q.y, 1) + ' 백만 년</b></li>'; }).join('') +
+    $('ro2').innerHTML = srt2.map(function(q){ return '<li>' + q.ev + ' (' + q.rn + '): 멸종률 ' + q.x + ' % → 회복 <b>' + MY(q.y) + '</b></li>'; }).join('') +
       '<li>많이 사라질수록 다시 시작할 <b>밑천</b>이 적어 회복이 오래 걸려요.</li>' +
       '<li>회복에 걸리는 수백만 년은 사람의 시간으로는 사실상 <b>되돌릴 수 없는</b> 길이예요.</li>';
     var rows = EVT.map(function(E){
@@ -601,8 +649,8 @@ return {
         qr.map(function(d){ return [d.ev, d.rn, String(d.q), f(d.t90, 1), d.qOk ? '맞음 ✔' : (d.qSide < 0 ? '짧게 봄 ✘' : '길게 봄 ✘')]; }), 'wrap') +
         '<p class="note"><b>' + hit + ' / ' + qr.length + '</b> 번 맞혔어요' +
         (shortN || longN ? ' (짧게 본 것 ' + shortN + '번, 길게 본 것 ' + longN + '번).' : '.') + '</p>' +
-        '<p class="note">내 기록에서 가장 빨리 회복한 경우는 ' + lo.ev + ' · ' + lo.rn + '의 <b>' + f(lo.t90, 1) + ' 백만 년</b>, 가장 느린 경우는 ' +
-        hi.ev + ' · ' + hi.rn + '의 <b>' + f(hi.t90, 1) + ' 백만 년</b>이었어요' +
+        '<p class="note">내 기록에서 가장 빨리 회복한 경우는 ' + lo.ev + ' · ' + lo.rn + '의 <b>' + MY(lo.t90) + '</b>, 가장 느린 경우는 ' +
+        hi.ev + ' · ' + hi.rn + '의 <b>' + MY(hi.t90) + '</b>이었어요' +
         (hi.t90 / Math.max(lo.t90, 0.01) >= 1.5 ? ' — <b>' + f(hi.t90 / lo.t90, 1) + '배</b> 차이예요. 그러니 "오래 걸린다"로 끝낼 수 없고, 얼마나 사라졌는지와 환경이 얼마나 빨리 안정되는지에 따라 크게 갈려요.' : '. 사건과 회복 조건을 더 바꿔 보면 차이가 훨씬 크게 벌어져요.') + '</p>';
     }
   }
