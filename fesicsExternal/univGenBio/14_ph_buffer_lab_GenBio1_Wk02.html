@@ -312,7 +312,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.fs || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -432,6 +432,15 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ---- 그림 도구 ---- */
+function linG(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); st.forEach(function(s, i){ g.addColorStop(i / (st.length - 1), s); }); return g; }
+function box(c, x, y, w, h, r, fill, line, lw){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (line){ c.strokeStyle = line; c.lineWidth = lw || 1.5; c.stroke(); } }
+function oval(c, x, y, rx, ry, a, fill, line, lw){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), a || 0, 0, Math.PI * 2); if (fill){ c.fillStyle = fill; c.fill(); } if (line){ c.strokeStyle = line; c.lineWidth = lw || 1.5; c.stroke(); } }
+function shade(c, x, y, rx, ry){ oval(c, x, y, rx, ry, 0, 'rgba(38,49,61,.13)'); }
+function path(c, pts, fill, line, lw, open){ c.beginPath(); pts.forEach(function(q, i){ if (!i) c.moveTo(q[0], q[1]); else if (q.length === 2) c.lineTo(q[0], q[1]); else if (q.length === 4) c.quadraticCurveTo(q[0], q[1], q[2], q[3]); else c.bezierCurveTo(q[0], q[1], q[2], q[3], q[4], q[5]); }); if (!open) c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (line){ c.strokeStyle = line; c.lineWidth = lw || 1.5; c.lineJoin = c.lineCap = 'round'; c.stroke(); c.lineCap = 'butt'; c.lineJoin = 'miter'; } }
+function fitTxt(c, s, x, y, mw, o){ o = o || {}; var fs = o.fs || 16; do { c.font = (o.bold ? '700 ' : '') + fs + 'px ' + FONT; } while (c.measureText(s).width > mw && --fs > 11); o.fs = fs; o.mw = mw; txt(c, s, x, y, o); }
+function smallScale(c, W, H, fn){ var s = W < 330 ? W / 330 : 1; c.save(); c.scale(s, s); fn(W / s, H / s); c.restore(); } // 아주 좁은 화면에서는 그림 전체를 줄여 겹치지 않게 한다
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var BF = [{name:'완충제 없음 (순수한 물)', s:'물', pKa:null}, {name:'아세트산 완충 (pKa 4.76)', s:'아세트산', pKa:4.76}, {name:'인산 완충 (pKa 7.21)', s:'인산', pKa:7.21}], CS = [10, 50];
@@ -445,9 +454,9 @@ var LAB = (function(){
         }
         return -(lo + hi) / 2;
       }
-      function col(pH){ var h = pH < 7 ? pH / 7 * 120 : 120 + (pH - 7) / 7 * 160; return 'hsl(' + h.toFixed(0) + ',70%,55%)'; }
+      function col(pH){ var h = pH <= 2 ? 0 : pH < 7 ? (pH - 2) / 5 * 120 : 120 + (pH - 7) / 7 * 160; return 'hsl(' + h.toFixed(0) + ',70%,55%)'; }
       return {
-        sceneHeight:470,
+        sceneHeight:function(w){ return 490 * Math.min(1, w / 330); },
         idle:'용액·농도·넣을 양을 고른 뒤 <b>넣고 pH 재기</b>를 누르세요.',
         shortHint:'세 용액 모두에 −20, −10, 0, +10, +20 mM을 넣어 곡선을 채워 보세요. 어느 구간에서 pH가 거의 안 변하나요?',
         params:[
@@ -461,22 +470,50 @@ var LAB = (function(){
           if (b.pKa != null && Math.abs(a) < half) hh = b.pKa + Math.log10((half - a) / (half + a));
           return {b:b, C:C, a:a, pH0:pH0, pH:pH, d:pH - pH0, hh:hh, over:b.pKa != null && Math.abs(a) >= half};
         },
-        draw:function(c, W, H, p, r, tau){
-          var b = BF[p.b], C = CS[p.c], k = r ? Math.min(tau / 0.8, 1) : 0;
-          var aNow = r ? r.a * k : 0, pHn = solve(b, C, aNow);
-          c.strokeStyle = '#5C6B7A'; c.lineWidth = 3;
-          c.beginPath(); c.moveTo(30, 30); c.lineTo(36, 160); c.lineTo(126, 160); c.lineTo(132, 30); c.stroke();
-          c.fillStyle = col(pHn); c.globalAlpha = 0.75; c.fillRect(37, 70, 88, 88); c.globalAlpha = 1;
-          if (r && k < 1){ for (var i = 0; i < 4; i++){ c.fillStyle = r.a > 0 ? PAL[4] : PAL[0]; c.beginPath(); c.arc(81, 36 + ((tau * 400 + i * 30) % 34), 4, 0, Math.PI * 2); c.fill(); } }
-          meter(c, 150, 60, Math.min(170, W - 164), 'pH ' + f(pHn, 2));
-          txt(c, b.s + (b.pKa != null ? ' ' + C + ' mM' : ''), 150, 124, {bold:true});
-          var pw = W - 110, P = plotBox(c, 76, 200, pw, 190, [-20, 20, 10], [0, 14, 2], '넣은 양 (+산 / −염기, mM)', 'pH');
+        draw:function(c, W0, H0, p, r, tau){ smallScale(c, W0, H0, function(W, H){
+          var b = BF[p.b], C = CS[p.c], k = r ? Math.min(tau / 0.8, 1) : 0, i;
+          var aNow = r ? r.a * k : 0, pHn = solve(b, C, aNow), a = p.a, acid = a > 0, inkA = PAL[4], inkB = PAL[0];
+          box(c, 0, 0, W, 188, 12, linG(c, 0, 0, 0, 188, ['#EDF4FA', '#F8FBFD']));
+          c.save(); c.beginPath(); c.rect(0, 168, W, 24); c.clip(); c.fillStyle = linG(c, 0, 168, 0, 192, ['#DCE4EC', '#BFCBD7']); c.fillRect(0, 168, W, 24); c.restore();
+          shade(c, 84, 172, 60, 6);
+          // 스포이트: 들어 있는 양 = 넣을 양
+          var left = r ? 1 - k : 1, lq = 30 * Math.abs(a) / 20 * left;
+          box(c, 58, 2, 16, 13, 6, linG(c, 58, 0, 74, 0, ['#6E7C8B', '#3E4B58']));
+          path(c, [[60, 15], [72, 15], [72, 46], [68, 54], [64, 54], [60, 46]], 'rgba(255,255,255,.75)', '#7E8FA0', 1.3);
+          if (lq > 0) c.fillStyle = acid ? 'rgba(200,70,61,.55)' : 'rgba(43,95,163,.5)', c.fillRect(61, 46 - lq, 10, lq);
+          if (r && k < 1 && a) for (i = 0; i < 3; i++) oval(c, 66, 58 + (tau * 420 + i * 16) % 36, 2.6, 3.6, 0, acid ? inkA : inkB);
+          // 비커와 용액
+          var top = 88, xl = function(y){ return 34 + (y - 40) / 124 * 5; };
+          path(c, [[xl(top), top], [168 - xl(top), top], [168 - xl(160), 158, 168 - xl(160) - 6, 164], [xl(160) + 6, 164], [xl(160), 164, xl(158), 156]], col(pHn)); c.globalAlpha = 0.45;
+          path(c, [[xl(top), top], [168 - xl(top), top], [168 - xl(160), 164], [xl(160), 164]], linG(c, 34, 0, 134, 0, ['rgba(255,255,255,.7)', 'rgba(255,255,255,0)', 'rgba(255,255,255,.5)'])); c.globalAlpha = 1;
+          oval(c, 84, top, 84 - xl(top), 4, 0, 'rgba(255,255,255,.45)', 'rgba(60,80,100,.35)', 1);
+          path(c, [[28, 38], [34, 42], [xl(158), 156], [40, 165, 47, 165], [121, 165], [129, 165, 129.5, 156], [134, 42], [140, 38]], null, '#7E8FA0', 2.2, true);
+          for (i = 0; i < 4; i++) seg(c, 118, 148 - i * 17, 127, 148 - i * 17, 'rgba(70,90,110,.55)', 1.2);
+          // 완충제 입자: 한 알 = 2.5 mM
+          if (b.pKa != null){
+            var Kf = 1 / (1 + Math.pow(10, b.pKa - pHn)), tot = C / 2.5, base = Math.round(tot * Kf), cols = C > 10 ? 5 : 2;
+            for (i = 0; i < tot; i++){
+              var px = C > 10 ? 47 + (i % 5) * 12.5 + (Math.floor(i / 5) % 2) * 5 : 56 + (i % 2) * 32 + Math.floor(i / 2) * 6, py = C > 10 ? 104 + Math.floor(i / 5) * 15 + 2 * Math.sin(i * 2.1) : 110 + Math.floor(i / 2) * 30 + (i % 2) * 8, isB = (i * 7) % tot < base;
+              oval(c, px, py, 5, 5, 0, isB ? '#FFFFFF' : '#6A4B2A', isB ? '#1F4B85' : '#3F2B16', 1.6);
+            }
+          }
+          // 전극과 pH 계
+          path(c, [[113, 30], [113, 10, 150, 6, 172, 34]], null, '#3E4B58', 2.2, true);
+          box(c, 109, 28, 9, 100, 4, linG(c, 109, 0, 118, 0, ['#FFFFFF', '#C7D3DE']), '#7E8FA0', 1.2); oval(c, 113.5, 131, 5, 5.5, 0, '#B9D8EA', '#6B8196', 1.2);
+          var mx = 156, mw = Math.min(190, W - mx - 12);
+          box(c, mx, 34, mw, 50, 9, linG(c, 0, 34, 0, 84, ['#5E6C7B', '#3A4653'])); box(c, mx + 8, 41, mw - 16, 36, 5, '#1F2A35');
+          txt(c, 'pH ' + f(pHn, 2), mx + mw - 18, 60, {bold:true, color:'#7CF0B0', align:'right', base:'middle', fs:21});
+          txt(c, b.s + (b.pKa != null ? ' 완충 ' + C + ' mM' : ' (완충제 없음)'), mx, 106, {bold:true, fs:15});
+          fitTxt(c, a === 0 ? '넣는 것 없음' : (acid ? '+ HCl ' : '+ NaOH ') + Math.abs(a) + ' mM', mx, 126, W - mx - 8, {fs:14, bold:true, color:a === 0 ? '#4A5868' : acid ? inkA : inkB});
+          if (b.pKa != null){ oval(c, mx + 6, 146, 5, 5, 0, '#6A4B2A', '#3F2B16', 1.6); txt(c, '약산', mx + 16, 150.5, {fs:13, color:'#4A5868'}); oval(c, mx + 62, 146, 5, 5, 0, '#FFFFFF', '#1F4B85', 1.6); txt(c, '짝염기', mx + 72, 150.5, {fs:13, color:'#4A5868'}); }
+          var pw = W - 100, P = plotBox(c, 76, 208, pw, 200, [-20, 20, 10], [0, 14, 2], '넣은 양 (+산 / −염기, mM)', 'pH');
+          if (b.pKa != null){ c.fillStyle = 'rgba(217,142,4,.10)'; c.fillRect(76, P.Y(b.pKa + 1), pw, P.Y(b.pKa - 1) - P.Y(b.pKa + 1)); seg(c, 76, P.Y(b.pKa), 76 + pw, P.Y(b.pKa), PAL[6], 1.5, [6, 5]); txt(c, 'pKa ' + f(b.pKa, 2), 72 + pw, P.Y(b.pKa) - 5, {fs:13, align:'right', bold:true, color:'#8A5A00'}); }
           c.strokeStyle = PAL[0]; c.lineWidth = 2.5; c.beginPath();
-          for (var x = -20; x <= 20; x += 0.5){ var y = solve(b, C, x); if (x === -20) c.moveTo(P.X(x), P.Y(y)); else c.lineTo(P.X(x), P.Y(y)); }
+          for (var x = -20; x <= 20; x += 0.25){ var y = solve(b, C, x); if (x === -20) c.moveTo(P.X(x), P.Y(y)); else c.lineTo(P.X(x), P.Y(y)); }
           c.stroke();
-          if (b.pKa != null) seg(c, 76, P.Y(b.pKa), 76 + pw, P.Y(b.pKa), PAL[6], 1.5, [6, 5]);
-          c.fillStyle = PAL[4]; c.beginPath(); c.arc(P.X(aNow), P.Y(pHn), 7, 0, Math.PI * 2); c.fill();
-        },
+          if (!r && a) seg(c, P.X(a), 208, P.X(a), 408, acid ? inkA : inkB, 1.4, [3, 4]);
+          oval(c, P.X(aNow), P.Y(pHn), 7, 7, 0, PAL[4], '#fff', 2);
+        }); },
         stats:function(p, r){
           return [['용액', r.b.name + (r.b.pKa != null ? ' · ' + r.C + ' mM' : '')],
             ['처음 pH', f(r.pH0, 2)], ['넣은 뒤 pH', f(r.pH, 2), PAL[0]], ['pH 변화', sgn(r.d, 2), Math.abs(r.d) > 1 ? PAL[4] : PAL[1]],

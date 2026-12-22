@@ -312,7 +312,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.fs || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -432,6 +432,18 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ---- 그림 도구 ---- */
+function linG(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); st.forEach(function(s, i){ g.addColorStop(i / (st.length - 1), s); }); return g; }
+function radG(c, x, y, r, st){ var g = c.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.05, x, y, r); st.forEach(function(s, i){ g.addColorStop(i / (st.length - 1), s); }); return g; }
+function box(c, x, y, w, h, r, fill, line, lw){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (line){ c.strokeStyle = line; c.lineWidth = lw || 1.5; c.stroke(); } }
+function oval(c, x, y, rx, ry, a, fill, line, lw){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), a || 0, 0, Math.PI * 2); if (fill){ c.fillStyle = fill; c.fill(); } if (line){ c.strokeStyle = line; c.lineWidth = lw || 1.5; c.stroke(); } }
+function shade(c, x, y, rx, ry){ oval(c, x, y, rx, ry, 0, 'rgba(38,49,61,.13)'); }
+function path(c, pts, fill, line, lw, open){ c.beginPath(); pts.forEach(function(q, i){ if (!i) c.moveTo(q[0], q[1]); else if (q.length === 2) c.lineTo(q[0], q[1]); else if (q.length === 4) c.quadraticCurveTo(q[0], q[1], q[2], q[3]); else c.bezierCurveTo(q[0], q[1], q[2], q[3], q[4], q[5]); }); if (!open) c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (line){ c.strokeStyle = line; c.lineWidth = lw || 1.5; c.lineJoin = c.lineCap = 'round'; c.stroke(); c.lineCap = 'butt'; c.lineJoin = 'miter'; } }
+function rnd(i){ var v = Math.sin(i * 127.1 + 11.7) * 43758.5453; return v - Math.floor(v); }
+function tag(c, s, x, y, o){ o = o || {}; var fs = o.fs || 13, w, l; c.font = (o.bold ? '700 ' : '') + fs + 'px ' + FONT; w = c.measureText(s).width + 12; l = o.align === 'center' ? x - w / 2 : o.align === 'right' ? x - w : x; box(c, l, y - fs * 0.5 - 4, w, fs + 8, 6, o.bg || 'rgba(255,255,255,.88)', o.line, 1); txt(c, s, l + 6, y + 0.5, {fs:fs, bold:o.bold, color:o.color, base:'middle'}); return w; }
+function fitTxt(c, s, x, y, mw, o){ o = o || {}; var fs = o.fs || 16; do { c.font = (o.bold ? '700 ' : '') + fs + 'px ' + FONT; } while (c.measureText(s).width > mw && --fs > 11); o.fs = fs; o.mw = mw; txt(c, s, x, y, o); }
+function smallScale(c, W, H, fn){ var s = W < 330 ? W / 330 : 1; c.save(); c.scale(s, s); fn(W / s, H / s); c.restore(); } // 아주 좁은 화면에서는 그림 전체를 줄여 겹치지 않게 한다
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var SY = ['없음', '방사 대칭', '좌우 대칭'], GE = ['2배엽', '3배엽'], CO = ['무체강', '의체강', '진체강'], DV = ['선구동물', '후구동물'];
@@ -449,8 +461,24 @@ var LAB = (function(){
       function match(p){ return PH.filter(function(x){ return x.sym.indexOf(p.s) >= 0 && (x.germ == null || x.germ.indexOf(p.g) >= 0) && (x.coel == null || x.coel === p.c) && (x.dev == null || x.dev === p.d); }); }
       function ring(c, cx, cy, r1, r2, color){ c.fillStyle = color; c.beginPath(); c.arc(cx, cy, r1, 0, Math.PI * 2); c.arc(cx, cy, r2, 0, Math.PI * 2, true); c.fill(); }
       function big(x){ return x >= 10000 ? '약 ' + f(x / 10000, x >= 100000 ? 0 : 1) + '만' : '약 ' + f(x / 1000, 0) + '천'; }
+      /* 세포가 한 겹으로 늘어선 고리 */
+      function tissue(c, cx, cy, r1, r2, col, line, n){ ring(c, cx, cy, r1, r2, col); for (var i = 0; i < n; i++){ var a = i / n * Math.PI * 2, b = a + Math.PI / n, m = (r1 + r2) / 2; seg(c, cx + r2 * Math.cos(a), cy + r2 * Math.sin(a), cx + r1 * Math.cos(a), cy + r1 * Math.sin(a), line, 0.9); oval(c, cx + m * Math.cos(b), cy + m * Math.sin(b), 1.7, 1.7, 0, line); } oval(c, cx, cy, r1, r1, 0, null, line, 1.3); oval(c, cx, cy, r2, r2, 0, null, line, 1.1); }
+      function muscle(c, cx, cy, r1, r2){ ring(c, cx, cy, r1, r2, '#D9695F'); var n = Math.round(r1 * 0.5); for (var i = 0; i < n; i++){ var a = i / n * Math.PI * 2; path(c, [[cx + r2 * Math.cos(a), cy + r2 * Math.sin(a)], [cx + (r1 + r2) / 2 * Math.cos(a + 0.09), cy + (r1 + r2) / 2 * Math.sin(a + 0.09), cx + r1 * Math.cos(a), cy + r1 * Math.sin(a)]], null, 'rgba(142,47,39,.45)', 1.1, true); } oval(c, cx, cy, r1, r1, 0, null, '#8E2F27', 1); oval(c, cx, cy, r2, r2, 0, null, '#8E2F27', 1); }
+      function animal(c, i, x, y){ // 문마다 대표 동물 하나, 너비 약 66
+        c.save(); c.translate(x, y); var j, a; if (i !== 1 && i !== 8) shade(c, 0, 20, 26, 3);
+        if (i === 0){ [[-14, 26, 11], [2, 38, 13], [18, 22, 10]].forEach(function(q){ box(c, q[0] - q[2] / 2 - 2, 20 - q[1], q[2] + 4, q[1], 6, linG(c, q[0] - 9, 0, q[0] + 9, 0, ['#F6DFB4', '#E0B474', '#B98245']), '#8A5A24', 1); oval(c, q[0], 21 - q[1], q[2] / 2, 2.6, 0, '#6E4517'); for (j = 0; j < 5; j++) oval(c, q[0] + (j % 2 ? 3 : -3), 28 - q[1] + j * 5 < 18 ? 28 - q[1] + j * 5 : 16, 1.2, 1.2, 0, '#8A5A24'); }); }
+        else if (i === 1){ for (j = -3; j <= 3; j++) path(c, [[j * 5, -2], [j * 5 + 5, 6, j * 5, 12], [j * 5 - 4, 17, j * 5 + 1, 22]], null, '#C77FB0', 1.8, true); path(c, [[-23, 0], [-22, -24, 0, -24], [22, -24, 23, 0], [18, 5, 12, 0], [6, 5, 0, 0], [-6, 5, -12, 0], [-18, 5, -23, 0]], radG(c, 0, -8, 24, ['#FFF0FA', '#F0BBDD', '#D087B9']), '#9C4F86', 1.1); }
+        else if (i === 2){ path(c, [[-30, 4], [-26, -4, -22, -8], [-19, -3, -14, -3], [8, -8, 30, 6], [8, 16, -14, 11], [-19, 12, -22, 15], [-27, 11, -30, 4]], linG(c, 0, -8, 0, 16, ['#B99670', '#8A6440']), '#5A3E22', 1.2); oval(c, -20, 1, 2.6, 2, 0, '#fff', '#5A3E22', 0.7); oval(c, -20, 7, 2.6, 2, 0, '#fff', '#5A3E22', 0.7); oval(c, -19.4, 1.4, 1, 1, 0, '#1E2833'); oval(c, -19.4, 6.6, 1, 1, 0, '#1E2833'); path(c, [[-10, 4], [8, 2, 24, 6]], null, 'rgba(70,45,20,.4)', 2, true); }
+        else if (i === 3){ var w = [[-30, 6], [-18, -14, -6, 2], [6, 18, 16, 2], [22, -8, 30, 0]]; path(c, w, null, '#8E9B6A', 8, true); path(c, w, null, '#E3E9C4', 5.4, true); path(c, w, null, 'rgba(130,140,80,.6)', 1.4, true); }
+        else if (i === 4){ path(c, [[-30, 20], [-32, 10, -24, 8], [-14, 8, -8, 14], [28, 16], [33, 20]], linG(c, 0, 8, 0, 20, ['#E9CFA4', '#C09A62']), '#7A5A2C', 1.1); seg(c, -27, 9, -31, -2, '#7A5A2C', 1.8); seg(c, -23, 8, -22, -4, '#7A5A2C', 1.8); oval(c, -31, -3, 1.9, 1.9, 0, '#1E2833'); oval(c, -22, -5, 1.9, 1.9, 0, '#1E2833'); oval(c, 6, 0, 18, 17, 0, radG(c, 6, 0, 18, ['#F3D9A8', '#C98A45', '#8A5224']), '#5E3614', 1.2); var sp = []; for (j = 0; j < 44; j++){ a = j * 0.34; sp.push([6 + (15 - j * 0.33) * Math.cos(a), (15 - j * 0.33) * Math.sin(a)]); } path(c, sp, null, 'rgba(94,54,20,.75)', 1.4, true); }
+        else if (i === 5){ var e = [[-30, 10], [-20, -12, -4, 2], [10, 18, 20, 2], [25, -8, 30, -4]]; path(c, e, null, '#8E4A44', 11, true); path(c, e, null, '#D98A80', 8.4, true); c.setLineDash([1.2, 3.6]); path(c, e, null, 'rgba(142,74,68,.8)', 8.4, true); c.setLineDash([]); path(c, [[-19, -3], [-14, -7, -9, -3]], null, '#EFB2A6', 9.5, true); }
+        else if (i === 6){ [-1, 1].forEach(function(d){ [-12, 2, 14].forEach(function(q, z){ path(c, [[q, d * 8], [q + (z - 1) * 5, d * 17], [q + (z - 1) * 9, d * 21]], null, '#2B2F36', 2, true); }); path(c, [[-24, d * 3], [-31, d * 8, -33, d * 14]], null, '#2B2F36', 1.5, true); }); oval(c, -22, 0, 7, 6.5, 0, '#33383F'); oval(c, 5, 0, 23, 13.5, 0, radG(c, 5, 0, 23, ['#F59A8E', '#C8463D', '#8E2F27']), '#5B1A15', 1.2); box(c, -17, -10, 7, 20, 3, '#33383F'); seg(c, -10, 0, 28, 0, '#5B1A15', 1.4); [[0, -6], [13, -6], [0, 6], [13, 6]].forEach(function(q){ oval(c, q[0], q[1], 2.6, 2.6, 0, '#33262A'); }); }
+        else if (i === 7){ var st = []; for (j = 0; j < 10; j++){ a = -Math.PI / 2 + j * Math.PI / 5; st.push([(j % 2 ? 10 : 25) * Math.cos(a), 0 + (j % 2 ? 10 : 25) * Math.sin(a)]); } path(c, st, radG(c, 0, 0, 25, ['#FFD3A0', '#F0934A', '#C9622A']), '#8E3F14', 3); path(c, st, radG(c, 0, 0, 25, ['#FFD3A0', '#F0934A', '#D9723A'])); for (j = 0; j < 5; j++) for (var q = 1; q < 5; q++){ a = -Math.PI / 2 + j * Math.PI * 0.4; oval(c, q * 4.7 * Math.cos(a), q * 4.7 * Math.sin(a), 1.1, 1.1, 0, '#FFF0DA'); } }
+        else { path(c, [[14, 0], [24, -12, 31, -12], [26, 0, 31, 12], [22, 10, 14, 0]], '#E0A94A', '#8A5A00', 1.1); path(c, [[-8, -11], [2, -23, 14, -9]], '#E0A94A', '#8A5A00', 1.1); path(c, [[-29, 1], [-14, -18, 6, -11], [14, -7, 18, 0], [12, 10, -2, 12], [-18, 14, -29, 1]], linG(c, 0, -14, 0, 13, ['#6FA3D8', '#A9CDED', '#F4F8FC']), '#2B5FA3', 1.2); oval(c, -19, -2, 2.8, 2.8, 0, '#fff', '#2B5FA3', 0.8); oval(c, -19.4, -2, 1.4, 1.4, 0, '#1E2833'); path(c, [[-11, -9], [-7, 0, -11, 9]], null, '#2B5FA3', 1.2, true); for (j = 0; j < 6; j++) path(c, [[-3 + (j % 3) * 6, -5 + Math.floor(j / 3) * 7], [0 + (j % 3) * 6, -2 + Math.floor(j / 3) * 7, -3 + (j % 3) * 6, 1 + Math.floor(j / 3) * 7]], null, 'rgba(43,95,163,.5)', 1, true); }
+        c.restore();
+      }
       return {
-        sceneHeight:400,
+        sceneHeight:function(w){ return 470 * Math.min(1, w / 330); },
         idle:'네 가지 기준을 고른 뒤 <b>몸 설계 조립하기</b>를 누르세요.',
         shortHint:'좌우 대칭·3배엽에서 체강 세 가지 × 발생 두 가지를 모두 시도해 보세요. 문이 없는 조합은 무엇인가요?',
         params:[
@@ -469,37 +497,44 @@ var LAB = (function(){
           var hit = p.gp === PH.length ? m.length === 0 : m.some(function(x){ return x.n === PH[p.gp].n; });
           return {m:m, warn:warn, key:[p.s, p.g, p.c, p.d].join(''), gp:p.gp, hit:hit};
         },
-        draw:function(c, W, H, p, r, tau){
-          var cx = Math.min(W * 0.32, 160), cy = 200, R = Math.min(120, cx - 20), k = r ? Math.min(tau / 0.6, 1) : 1;
-          c.globalAlpha = r ? k : 0.5;
+        draw:function(c, W0, H0, p, r, tau){ smallScale(c, W0, H0, function(W, H){
+          var R = 88, cx = 102 + Math.max(0, (W - 340) * 0.2), cy = 128, k = r ? Math.min(tau / 0.6, 1) : 1, q, a, lx = cx + R + 28;
+          box(c, 0, 0, W, 330, 12, linG(c, 0, 0, 0, 330, ['#EEF5FA', '#F9FBFD']));
+          txt(c, '몸통 단면', 12, 22, {fs:14, bold:true, color:'#4A5868'});
+          shade(c, cx, cy + R + 8, 70, 5); c.globalAlpha = r ? k : 0.85; var lead = [];
           if (p.s === 0){
-            c.fillStyle = '#E8C9A0'; c.beginPath();
-            for (var a = 0; a <= 24; a++){ var ang = a / 24 * Math.PI * 2, rr = R * (0.85 + 0.12 * Math.sin(a * 2.3)); if (a) c.lineTo(cx + rr * Math.cos(ang), cy + rr * Math.sin(ang)); else c.moveTo(cx + rr * Math.cos(ang), cy + rr * Math.sin(ang)); }
-            c.fill(); c.fillStyle = '#fff';
-            for (var q = 0; q < 10; q++){ c.beginPath(); c.arc(cx + R * 0.6 * Math.cos(q * 0.63), cy + R * 0.6 * Math.sin(q * 0.63), 6, 0, Math.PI * 2); c.fill(); }
-            c.beginPath(); c.arc(cx, cy, R * 0.3, 0, Math.PI * 2); c.fill();
+            var pts = []; for (a = 0; a < 48; a++){ var an = a / 48 * Math.PI * 2, rr = R * (0.9 + 0.05 * Math.sin(an * 5) + 0.03 * Math.sin(an * 11)); pts.push([cx + rr * Math.cos(an), cy + rr * Math.sin(an)]); }
+            path(c, pts, radG(c, cx, cy, R, ['#F8E6C4', '#E8C08A', '#CF9A5A']), '#9A6A30', 1.6);
+            for (q = 0; q < 12; q++){ an = q / 12 * Math.PI * 2 + 0.2; path(c, [[cx + R * 0.36 * Math.cos(an), cy + R * 0.36 * Math.sin(an)], [cx + R * 0.93 * Math.cos(an + 0.05), cy + R * 0.93 * Math.sin(an + 0.05)]], null, '#EAF4FA', 7, true); for (var z = 0; z < 3; z++) oval(c, cx + R * (0.5 + z * 0.14) * Math.cos(an + 0.17), cy + R * (0.5 + z * 0.14) * Math.sin(an + 0.17), 2.6, 2.6, 0, '#B4783A'); }
+            oval(c, cx, cy, R * 0.37, R * 0.37, 0, '#EAF4FA', '#9A6A30', 1.2); lead = [['물 구멍', 0.93, -0.32], ['느슨한 세포들', 0.68, 0.02], ['빈 속 (물이 지나감)', 0.2, 0.5]];
           } else if (p.g === 0){
-            ring(c, cx, cy, R, R * 0.8, '#6FA3D8'); ring(c, cx, cy, R * 0.8, R * 0.62, '#E6E2D8'); ring(c, cx, cy, R * 0.62, R * 0.45, '#E8C44A');
-            c.fillStyle = '#fff'; c.beginPath(); c.arc(cx, cy, R * 0.45, 0, Math.PI * 2); c.fill();
+            tissue(c, cx, cy, R, R * 0.8, '#8DBAE6', '#2B5FA3', 34); ring(c, cx, cy, R * 0.8, R * 0.62, '#EDE8DC'); for (q = 0; q < 26; q++) oval(c, cx + R * (0.66 + 0.1 * rnd(q)) * Math.cos(q * 2.4), cy + R * (0.66 + 0.1 * rnd(q)) * Math.sin(q * 2.4), 1.2, 1.2, 0, '#C9BFA6');
+            tissue(c, cx, cy, R * 0.62, R * 0.45, '#F2D264', '#A67C10', 22); oval(c, cx, cy, R * 0.45, R * 0.45, 0, '#fff', '#A67C10', 1.1); lead = [['외배엽', 0.9, -0.55], ['중교 (세포 아님)', 0.71, -0.12], ['내배엽', 0.53, 0.3], ['소화 공간', 0.25, 0.8]];
           } else {
-            ring(c, cx, cy, R, R * 0.86, '#6FA3D8');
-            if (p.c === 0){ ring(c, cx, cy, R * 0.86, R * 0.36, '#D9695F'); }
-            else if (p.c === 1){ ring(c, cx, cy, R * 0.86, R * 0.72, '#D9695F'); ring(c, cx, cy, R * 0.72, R * 0.36, '#EAF1F8'); }
-            else { ring(c, cx, cy, R * 0.86, R * 0.74, '#D9695F'); ring(c, cx, cy, R * 0.74, R * 0.48, '#EAF1F8'); ring(c, cx, cy, R * 0.48, R * 0.36, '#D9695F'); }
-            ring(c, cx, cy, R * 0.36, R * 0.24, '#E8C44A'); c.fillStyle = '#fff'; c.beginPath(); c.arc(cx, cy, R * 0.24, 0, Math.PI * 2); c.fill();
+            if (p.c === 0) muscle(c, cx, cy, R * 0.86, R * 0.36);
+            else { ring(c, cx, cy, R * 0.86, R * 0.36, radG(c, cx, cy, R * 0.86, ['#FFFFFF', '#EAF1F8', '#D3E3F1'])); muscle(c, cx, cy, R * 0.86, p.c === 1 ? R * 0.72 : R * 0.74); if (p.c === 2){ c.fillStyle = '#D9695F'; c.fillRect(cx - 2, cy - R * 0.75, 4, R * 0.28); c.fillRect(cx - 2, cy + R * 0.47, 4, R * 0.28); muscle(c, cx, cy, R * 0.48, R * 0.36); } }
+            tissue(c, cx, cy, R, R * 0.86, '#8DBAE6', '#2B5FA3', 40); tissue(c, cx, cy, R * 0.36, R * 0.24, '#F2D264', '#A67C10', 16); oval(c, cx, cy, R * 0.24, R * 0.24, 0, '#fff', '#A67C10', 1.1);
+            lead = [['외배엽', 0.93, -0.62], ['중배엽', p.c === 0 ? 0.6 : 0.8, -0.28], [p.c === 0 ? null : p.c === 1 ? '의체강' : '진체강', p.c === 1 ? 0.54 : 0.61, 0.06], ['내배엽', 0.3, 0.38], ['소화관', 0.1, 0.8]];
           }
           c.globalAlpha = 1;
-          var ix = Math.min(W - 60, cx + R + 70);
-          if (p.s === 1){ c.strokeStyle = '#5C6B7A'; c.lineWidth = 2; c.beginPath(); c.arc(ix, 50, 22, 0, Math.PI * 2); c.stroke(); for (var i = 0; i < 4; i++) seg(c, ix, 50, ix + 22 * Math.cos(i * Math.PI / 4), 50 + 22 * Math.sin(i * Math.PI / 4), '#5C6B7A', 1.5, [3, 3]); }
-          else if (p.s === 2){ c.strokeStyle = '#5C6B7A'; c.lineWidth = 2; c.beginPath(); c.ellipse(ix, 50, 16, 26, 0, 0, Math.PI * 2); c.stroke(); seg(c, ix, 18, ix, 82, PAL[4], 2, [4, 3]); }
-          txt(c, SY[p.s], ix, 104, {align:'center', color:'#4A5868'});
-          if (r && k >= 1 && W > 420){
-            var ty = 150;
-            if (!r.m.length) txt(c, '해당하는 문 없음', cx + R + 24, ty, {bold:true, color:PAL[4]});
-            r.m.slice(0, 5).forEach(function(x, j){ txt(c, x.n + ' (' + x.ex + ')', cx + R + 24, ty + j * 30, {bold:j === 0, color:PAL[1]}); });
-          }
-          if (r && k >= 1 && W <= 420) txt(c, r.m.length ? r.m.map(function(x){ return x.n; }).join(', ').slice(0, 20) : '해당 문 없음', 14, H - 14, {bold:true, color:r.m.length ? PAL[1] : PAL[4]});
-        },
+          lead = lead.filter(function(q){ return q[0]; }); lead.forEach(function(q, j){ var ly = 86 + j * 28, ex = cx + R * q[1] * Math.cos(q[2]), ey = cy + R * q[1] * Math.sin(q[2]); seg(c, ex, ey, lx - 4, ly, '#26313D', 1); oval(c, ex, ey, 2, 2, 0, '#26313D'); fitTxt(c, q[0], lx, ly + 5, W - lx - 6, {fs:14, bold:true, color:'#26313D'}); });
+          // 대칭
+          var ix = lx + 14, iy = 36;
+          if (p.s === 1){ oval(c, ix, iy, 20, 20, 0, '#FBE3F0', '#9C4F86', 1.8); for (q = 0; q < 4; q++){ a = q * Math.PI / 4; seg(c, ix - 23 * Math.cos(a), iy - 23 * Math.sin(a), ix + 23 * Math.cos(a), iy + 23 * Math.sin(a), PAL[4], 1.4, [3, 3]); } }
+          else if (p.s === 2){ path(c, [[ix, iy - 22], [ix + 20, iy - 12, ix + 10, iy + 8], [ix + 6, iy + 20, ix, iy + 22], [ix - 6, iy + 20, ix - 10, iy + 8], [ix - 20, iy - 12, ix, iy - 22]], '#DCEBF8', '#2B5FA3', 1.8); oval(c, ix - 5, iy - 11, 1.8, 1.8, 0, '#1E2833'); oval(c, ix + 5, iy - 11, 1.8, 1.8, 0, '#1E2833'); seg(c, ix, iy - 28, ix, iy + 28, PAL[4], 1.8, [4, 3]); }
+          else path(c, [[ix - 18, iy + 4], [ix - 20, iy - 16, ix - 2, iy - 16], [ix + 10, iy - 24, ix + 17, iy - 6], [ix + 24, iy + 8, ix + 8, iy + 14], [ix - 8, iy + 22, ix - 18, iy + 4]], '#F1D3A2', '#9A6A30', 1.8);
+          txt(c, p.s ? SY[p.s] : '대칭 없음', ix + 28, iy + 5, {fs:14, bold:true, color:'#4A5868'});
+          // 발생: 원구의 운명
+          var dy = 280, use = p.s > 0 && p.g === 1; box(c, 10, 236, W - 20, 86, 10, '#FFFFFF', '#D4DCE5', 1.2); c.globalAlpha = use ? 1 : 0.3;
+          var ex2 = 58; oval(c, ex2, dy, 32, 32, 0, '#8DBAE6', '#2B5FA3', 1.6); oval(c, ex2, dy, 24, 24, 0, '#EAF1F8', '#2B5FA3', 1); path(c, [[ex2 + 30, dy - 9], [ex2 - 4, dy - 17, ex2 - 10, dy], [ex2 - 4, dy + 17, ex2 + 30, dy + 9]], '#F2D264', '#A67C10', 1.4, true); path(c, [[ex2 + 33, dy - 5], [ex2, dy - 11, ex2 - 4, dy], [ex2, dy + 11, ex2 + 33, dy + 5]], '#fff', '#A67C10', 1, true);
+          arrow(c, 124, dy, 100, dy, PAL[4], 2); txt(c, '원구', 128, dy + 5, {fs:14, bold:true, color:PAL[4]}); arrow(c, 162, dy, 186, dy, '#5C6B7A', 2); txt(c, p.d ? '항문이 된다' : '입이 된다', 194, dy - 3, {fs:16, bold:true, color:p.d ? '#5B4192' : '#8A5A00'}); if (use) txt(c, DV[p.d], 194, dy + 17, {fs:13, color:'#4A5868'}); c.globalAlpha = 1;
+          if (!use) tag(c, '이 동물에는 쓰지 않는 기준', W / 2, dy + 28, {fs:13, bold:true, align:'center', color:'#8A4B12'});
+          // 결과 칸
+          box(c, 0, 338, W, H - 338, 12, linG(c, 0, 338, 0, H, ['#F1F8F1', '#E3EFE2']));
+          if (!r || k < 1){ txt(c, r ? '맞는 문을 찾는 중…' : '짐작: ' + (p.gp === PH.length ? '해당하는 문 없음' : PH[p.gp].n), W / 2, 364, {fs:15, bold:true, align:'center', color:'#4A5868'}); [-1, 0, 1].forEach(function(j){ oval(c, W / 2 + j * 84, 412, 27, 27, 0, 'rgba(255,255,255,.75)', '#A9C3AB', 1.4); txt(c, '?', W / 2 + j * 84, 413, {fs:22, bold:true, align:'center', base:'middle', color:'#7F9C82'}); }); }
+          else if (!r.m.length){ txt(c, '해당하는 문 없음', W / 2, 400, {fs:18, bold:true, align:'center', color:PAL[4]}); txt(c, '이런 몸 설계를 가진 동물 무리가 없어요', W / 2, 426, {fs:13, align:'center', color:'#4A5868'}); }
+          else { txt(c, '이 설계에 맞는 문', W / 2, 362, {fs:14, bold:true, align:'center', color:'#2F6B38'}); var sp2 = Math.min(104, (W - 10) / r.m.length); r.m.forEach(function(x, j){ var ax = W / 2 + (j - (r.m.length - 1) / 2) * sp2; animal(c, PH.indexOf(x), ax, 402); txt(c, x.n, ax, 444, {fs:15, bold:true, align:'center', color:'#1F7F60'}); txt(c, '(' + x.ex.split('·')[0] + ')', ax, 461, {fs:12, align:'center', color:'#4A5868'}); }); }
+        }); },
         stats:function(p, r){
           var s = [['몸 설계', [SY[p.s], GE[p.g], CO[p.c], DV[p.d]].join(' · ')],
             ['맞는 문', r.m.length ? r.m.map(function(x){ return x.n; }).join(', ') : '해당하는 문 없음', r.m.length ? PAL[1] : PAL[4]],
