@@ -310,7 +310,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -430,13 +430,94 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 입체감 있게 그리는 공통 붓) ================= */
+var ART = (function(){
+  var store = {}, order = [];
+  function put(g, cols){ cols.forEach(function(s, i){ if (typeof s === 'string') g.addColorStop(cols.length < 2 ? 0 : i / (cols.length - 1), s); else g.addColorStop(s[0], s[1]); }); return g; }
+  var A = {
+    rnd: function(i, s){ var x = Math.sin(i * 127.1 + (s || 1) * 311.7) * 43758.5453; return x - Math.floor(x); },
+    lg: function(c, x0, y0, x1, y1, cols){ return put(c.createLinearGradient(x0, y0, x1, y1), cols); },
+    rg: function(c, x, y, r, cols, ox, oy){ return put(c.createRadialGradient(x + (ox || 0), y + (oy || 0), 0, x, y, r), cols); },
+    rr: function(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); },
+    box: function(c, x, y, w, h, r, fill, stroke, lw){ A.rr(c, x, y, w, h, r); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    ell: function(c, x, y, rx, ry, fill, stroke, lw){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), 0, 0, Math.PI * 2); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    sh: function(c, x, y, rx, ry, a){ A.ell(c, x, y, rx, ry, 'rgba(30,40,51,' + (a || 0.16) + ')'); },
+    poly: function(c, pts, fill, stroke, lw){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    ball: function(c, x, y, r, hi, mid, lo){ A.ell(c, x, y, r, r, A.rg(c, x, y, r, [hi, [0.55, mid], lo], -r * 0.35, -r * 0.4)); },
+    /* 흰 테두리를 두른 화살표 — 배경 위에서도 또렷하게 */
+    vec: function(c, x1, y1, x2, y2, col, w){
+      var L = Math.hypot(x2 - x1, y2 - y1); if (L < 2) return; w = w || 3.5;
+      var a = Math.atan2(y2 - y1, x2 - x1), h = Math.min(L * 0.7, 6 + w * 1.7), b = h * 0.62;
+      c.save(); c.translate(x1, y1); c.rotate(a); c.beginPath();
+      c.moveTo(0, -w / 2); c.lineTo(L - h, -w / 2); c.lineTo(L - h, -b); c.lineTo(L, 0); c.lineTo(L - h, b); c.lineTo(L - h, w / 2); c.lineTo(0, w / 2); c.closePath();
+      c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = 2.5; c.stroke(); c.fillStyle = col; c.fill(); c.restore();
+    },
+    /* 흰 후광 글자. o.W 를 주면 그림 폭 안으로 밀어 넣는다 */
+    lb: function(c, s, x, y, o){
+      o = o || {}; var sz = o.size || 14, al = o.align || 'center'; c.font = (o.bold === false ? '' : '700 ') + sz + 'px ' + FONT;
+      var w = c.measureText(s).width, l = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
+      if (o.W) l = Math.max(o.L || 5, Math.min(o.W - 5 - w, l));
+      c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+      if (o.halo !== null){ c.strokeStyle = o.halo || 'rgba(255,255,255,.92)'; c.lineWidth = o.hw || 4; c.strokeText(s, l, y); }
+      c.fillStyle = o.color || '#1E2833'; c.fillText(s, l, y); c.textBaseline = 'alphabetic';
+      return {x:l, y:y - sz * 0.62, w:w, h:sz * 1.24};
+    },
+    /* 후보 자리 가운데 이미 놓인 글자·화살표와 겹치지 않는 첫 자리에 쓴다 */
+    fit: function(c, s, cand, occ, segs, o){
+      o = o || {}; var sz = o.size || 14; c.font = '700 ' + sz + 'px ' + FONT; var w = c.measureText(s).width + 4, h = sz * 1.2, best = cand[0], bs = 1e9;
+      cand.forEach(function(q, qi){
+        var x = q[0] - w / 2, y = q[1] - h / 2, bad = qi * 0.01;
+        if (o.area){ var z = o.area; if (x < z[0] || y < z[1] || x + w > z[2] || y + h > z[3]) bad += 30; }
+        occ.forEach(function(b){ if (x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y) bad += 10; });
+        segs.forEach(function(g){ for (var i = 0; i <= 24; i++){ var u = i / 24, gx = g[0] + (g[2] - g[0]) * u, gy = g[1] + (g[3] - g[1]) * u; if (gx > x - 3 && gx < x + w + 3 && gy > y - 2 && gy < y + h + 2){ bad += 1; } } });
+        if (bad < bs){ bs = bad; best = q; }
+      });
+      var r = A.lb(c, s, best[0], best[1], o); occ.push(r); return r;
+    },
+    wrap: function(c, s, x, y, mw, o, lh){
+      o = o || {}; var sz = o.size || 14, ln = ''; lh = lh || Math.round(sz * 1.35);
+      c.font = (o.bold ? '700 ' : '') + sz + 'px ' + FONT; c.fillStyle = o.color || '#4A5868'; c.textAlign = o.align || 'left'; c.textBaseline = 'alphabetic';
+      String(s).split(' ').forEach(function(w){ var t = ln ? ln + ' ' + w : w; if (ln && c.measureText(t).width > mw){ c.fillText(ln, x, y); y += lh; ln = w; } else ln = t; });
+      c.fillText(ln, x, y); return y + lh;
+    },
+    /* 바뀌지 않는 배경은 한 번만 그려 두고 다시 쓴다 */
+    bg: function(c, key, x, y, w, h, fn){
+      var s = c.getTransform().a || 1; key = key + '|' + [x, y, w, h, s].map(function(v){ return Math.round(v * 100); }).join();
+      var cv = store[key];
+      if (!cv){ cv = document.createElement('canvas'); cv.width = Math.max(1, Math.ceil(w * s)); cv.height = Math.max(1, Math.ceil(h * s)); var k = cv.getContext('2d'); k.setTransform(s, 0, 0, s, -x * s, -y * s); fn(k, x, y, w, h); store[key] = cv; order.push(key); if (order.length > 10) delete store[order.shift()]; }
+      c.drawImage(cv, x, y, cv.width / s, cv.height / s);
+    },
+    meter: function(c, x, y, w, s, name){
+      A.sh(c, x + w / 2, y + 37, w / 2 - 4, 3, 0.14); A.box(c, x, y, w, 36, 8, A.lg(c, x, y, x, y + 36, ['#4A5868', '#2B3542', '#1D2530']), '#1D2530', 1); A.box(c, x + 7, y + 5, w - 14, 26, 5, A.lg(c, x, y + 5, x, y + 31, ['#0F1A18', '#17302A']), '#0A1210', 1);
+      if (name) txt(c, name, x + 15, y + 18.5, {size:13, color:'#A9D9C4', base:'middle'}); txt(c, s, x + w - 16, y + 18.5, {bold:true, color:'#7CF0B0', align:'right', base:'middle'});
+    },
+    bar: function(c, x, y, w, h, col){ if (w < 0){ x += w; w = -w; } if (w < 0.5) return; A.box(c, x, y, w, h, 4, col); A.box(c, x + 1, y + 2, Math.max(0, w - 2), h * 0.36, 3, 'rgba(255,255,255,.25)'); }
+  };
+  /* 실험실 벽과 바닥(받침대) */
+  A.room = function(c, W, H, fy, key, wall, floor){ A.bg(c, 'room' + (key || ''), 0, 0, W, H, function(k){
+    k.fillStyle = A.lg(k, 0, 0, 0, fy, wall || ['#F6F9FC', '#E7EEF6']); k.fillRect(0, 0, W, fy); k.strokeStyle = 'rgba(140,153,168,.14)'; k.lineWidth = 1;
+    for (var x = 22; x < W; x += 44){ k.beginPath(); k.moveTo(x, 0); k.lineTo(x, fy); k.stroke(); } for (var y = fy - 40; y > 0; y -= 40){ k.beginPath(); k.moveTo(0, y); k.lineTo(W, y); k.stroke(); }
+    if (fy < H){ k.fillStyle = A.lg(k, 0, fy, 0, H, floor || ['#E8D8BE', '#F3EADB']); k.fillRect(0, fy, W, H - fy); k.fillStyle = 'rgba(122,78,28,.35)'; k.fillRect(0, fy, W, 1.5); } }); };
+  /* 아래 첨자가 붙은 기호 */
+  A.sub = function(c, b, s, x, y, o){ o = o || {}; var z = o.size || 16; txt(c, b, x, y, {bold:true, size:z, color:o.color}); var w = c.measureText(b).width; txt(c, s, x + w + 1, y + z * 0.28, {bold:true, size:Math.max(12, Math.round(z * 0.72)), color:o.color}); return w + 1 + c.measureText(s).width; };
+  /* 부호가 적힌 전하 알갱이 */
+  A.ion = function(c, x, y, r, col, s, sz){ var m = {'#2B5FA3':['#D6E6FB', '#17386A'], '#C8463D':['#FFD9D3', '#7E221B'], '#7657B3':['#E6DBFA', '#432B73'], '#2E9E78':['#D2F3E6', '#14573F']}[col] || ['#F2F5F8', '#37424F']; A.ball(c, x, y, r, m[0], col, m[1]); if (s) txt(c, s, x, y + 0.5, {bold:true, size:sz || Math.round(r * 1.4), color:'#fff', align:'center', base:'middle'}); };
+  /* 피복 전선: 꺾인 점들을 잇는다 */
+  A.wire = function(c, pts, col, w, dash){ c.save(); c.lineJoin = 'round'; c.lineCap = 'butt'; w = w || 3.2; [['rgba(30,40,51,.55)', w + 1.2], [col || '#5C6B7A', w], ['rgba(255,255,255,.45)', w * 0.3]].forEach(function(q){ c.strokeStyle = q[0]; c.lineWidth = q[1]; c.setLineDash(dash || []); c.beginPath(); pts.forEach(function(p, i){ if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }); c.stroke(); }); c.restore(); };
+  /* 양 끝에 화살촉이 있는 치수선 */
+  A.dim = function(c, x1, y1, x2, y2, col){ var L = Math.hypot(x2 - x1, y2 - y1), a = Math.atan2(y2 - y1, x2 - x1), h = Math.min(7, L * 0.35); c.save(); c.translate(x1, y1); c.rotate(a); c.strokeStyle = c.fillStyle = col; c.lineWidth = 1.5; c.beginPath(); c.moveTo(0, 0); c.lineTo(L, 0); c.moveTo(0, -5); c.lineTo(0, 5); c.moveTo(L, -5); c.lineTo(L, 5); c.stroke(); A.poly(c, [[0, 0], [h, -h * 0.45], [h, h * 0.45]], col); A.poly(c, [[L, 0], [L - h, -h * 0.45], [L - h, h * 0.45]], col); c.restore(); };
+  /* 흰 바탕 정보 칸 */
+  A.pane = function(c, x, y, w, h){ A.box(c, x, y + 1.5, w, h, 9, 'rgba(30,40,51,.09)'); A.box(c, x, y, w, h, 9, 'rgba(255,255,255,.94)', '#D5DEE7', 1); };
+  return A;
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var LEN = [0.05, 0.1, 0.2], RAD = [0.005, 0.01, 0.02], MU = 4 * Math.PI * 1e-7, DT = 0.01;
       function mH(x){ return x >= 1e-3 ? f(x * 1e3, 3) + ' mH' : f(x * 1e6, 2) + ' µH'; }
       function en(x){ return x >= 1e-3 ? f(x * 1e3, 3) + ' mJ' : f(x * 1e6, 2) + ' µJ'; }
       return {
-        sceneHeight: 420,
+        sceneHeight: function(w){ return 480 * Math.min(1, w / 340); },
         idle: '감은 수·길이·반지름·최종 전류를 정한 뒤 <b>전류 올리기</b>를 누르세요.',
         shortHint: '같은 코일로 전류만 바꿔 두 번, 감은 수·길이·반지름을 바꿔 서너 번 기록하세요.',
         params: [
@@ -449,21 +530,41 @@ var LAB = (function(){
           var l = LEN[p.l], R = RAD[p.rd], A = Math.PI * R * R, n = p.N / l, B = MU * n * p.I, flux = p.N * B * A, emf = flux / DT, L = emf / (p.I / DT);
           return {l:l, R:R, A:A, B:B, emf:emf, L:L, Lth:MU * p.N * p.N * A / l, W1:0.5 * L * p.I * p.I, W2:B * B / (2 * MU) * A * l, corr:l / Math.sqrt(l * l + 4 * R * R), geo:p.N * p.N * A / l};
         },
-        draw: function(c, W, H, p, r, tau){
-          var l = LEN[p.l], R = RAD[p.rd], cw = Math.min(W - 80, 60 + l / 0.2 * (W - 140)), ch = 20 + R / 0.02 * 80, cx = W / 2, cy = 90, k = r ? Math.min(1, tau / 0.6) : 0;
-          if (r) glow(c, cx, cy, Math.max(cw, ch) * 0.6, 'rgba(118,87,179,.6)', k);
-          var turns = Math.round(p.N / 25);
-          c.strokeStyle = PAL[2]; c.lineWidth = 1.5;
-          for (var i = 0; i < turns; i++){ var x = cx - cw / 2 + cw * (i + 0.5) / turns; c.beginPath(); c.ellipse(x, cy, 3, ch / 2, 0, 0, Math.PI * 2); c.stroke(); }
-          if (r && k > 0) for (var j = -1; j <= 1; j++) arrow(c, cx - cw / 2 + 10, cy + j * ch / 5, cx - cw / 2 + 10 + (cw - 20) * k, cy + j * ch / 5, PAL[3], 2);
-          txt(c, 'N = ' + p.N + ', ℓ = ' + l * 100 + ' cm, r = ' + R * 100 + ' cm', 16, 24, {bold:true});
-          var gx = 70, gy = 190, gw = W - 90, gh = H - gy - (W < 480 ? 76 : 56);
-          var ax = plotBox(c, gx, gy, gw, gh, [0, 20, 5], [0, 1, 0.5], 't (ms)', '비율');
-          if (r){ var tm = 20 * Math.min(1, tau);
-            c.strokeStyle = PAL[0]; c.lineWidth = 2.5; c.beginPath(); c.moveTo(ax.X(0), ax.Y(0)); c.lineTo(ax.X(Math.min(tm, 10)), ax.Y(Math.min(tm, 10) / 10)); if (tm > 10) c.lineTo(ax.X(tm), ax.Y(1)); c.stroke();
-            c.strokeStyle = PAL[4]; c.beginPath(); c.moveTo(ax.X(0), ax.Y(0)); c.lineTo(ax.X(0), ax.Y(0.8)); c.lineTo(ax.X(Math.min(tm, 10)), ax.Y(0.8)); if (tm > 10){ c.lineTo(ax.X(10), ax.Y(0)); c.lineTo(ax.X(tm), ax.Y(0)); } c.stroke();
-            txt(c, '파랑 I/I최종 · 빨강 ε (크기)', gx + 8, gy + 20, {color:'#4A5868'});
-            if (tau >= 1) txt(c, 'ε = ' + f(r.emf, 3) + ' V → L = ' + mH(r.L), 16, H - 12, {bold:true, color:PAL[4]}); }
+        draw: function(c, W, H, p, r, tau){ /* 좁은 화면에서는 그림째 줄여 글자가 겹치지 않게 한다 */
+          var z = Math.min(1, W / 340); c.save(); c.scale(z, z); this.paint(c, W / z, H / z, p, r, tau); c.restore();
+        },
+        paint: function(c, W, H, p, r, tau){
+          var l = LEN[p.l], R = RAD[p.rd], cw = Math.min(W - 80, 60 + l / 0.2 * (W - 140)), ch = 20 + R / 0.02 * 80, cx = W / 2, cy = 112, k = r ? Math.min(1, tau / 0.6) : 0, x0 = cx - cw / 2, x1 = cx + cw / 2;
+          var tm = r ? 20 * Math.min(1, tau) : 0, cur = r ? Math.min(1, tm / 10) : 0, rx = Math.max(5, ch * 0.13), turns = Math.round(p.N / 25), sp = cw / turns, i, j;
+          ART.bg(c, 'b14', 0, 0, W, 214, function(g){ ART.box(g, 0, 0, W, 214, 12, ART.lg(g, 0, 0, 0, 214, ['#F9FBFE', '#EEF3F9', '#E3EAF2'])); ART.box(g, 0, 186, W, 28, 10, ART.lg(g, 0, 186, 0, 214, ['#E9DAC1', '#D9C4A0'])); g.fillStyle = 'rgba(122,78,28,.35)'; g.fillRect(0, 186, W, 1.4); });
+          if (r) glow(c, cx, cy, Math.max(cw, ch) * 0.6, 'rgba(118,87,179,.55)', cur);
+          /* 바깥으로 되돌아가는 자기력선 */
+          if (cur > 0){ c.save(); c.globalAlpha = 0.5 * cur; c.strokeStyle = PAL[3]; c.lineWidth = 1.5; [-1, 1].forEach(function(s){ [0.24, 0.42].forEach(function(q, qi){ var by = cy + s * (ch / 2 + 10 + qi * 11), e = 22 + qi * 14; c.beginPath(); c.moveTo(x1, cy + s * ch * q * 0.8); c.bezierCurveTo(x1 + e * 1.5, cy + s * ch * q, x1 + e, by, x1 - 12, by); c.lineTo(x0 + 12, by); c.bezierCurveTo(x0 - e, by, x0 - e * 1.5, cy + s * ch * q, x0, cy + s * ch * q * 0.8); c.stroke(); var mx = cx; ART.poly(c, [[mx - 6, by], [mx + 5, by - 4.5], [mx + 5, by + 4.5]], PAL[3]); }); }); c.restore(); }
+          /* 전원 장치와 리드선 */
+          var by0 = 178, bw = 96; ART.wire(c, [[x0 + 2, cy + ch / 2 - 1], [x0 + 2, by0 + 10], [cx - bw / 2, by0 + 10]], PAL[4], 3); ART.wire(c, [[x1 - 2, cy + ch / 2 - 1], [x1 - 2, by0 + 10], [cx + bw / 2, by0 + 10]], '#37424F', 3);
+          ART.sh(c, cx, 207, bw * 0.52, 3.5, 0.22); ART.box(c, cx - bw / 2, by0 - 3, bw, 31, 6, ART.lg(c, 0, by0, 0, by0 + 28, ['#5B6877', '#37424F', '#242D37']), '#1D2530', 1); ART.box(c, cx - bw / 2 + 18, by0 + 1, bw - 36, 23, 4, '#10201B');
+          txt(c, f(r ? cur * p.I : 0, 1) + ' A', cx, by0 + 13.5, {bold:true, size:16, align:'center', base:'middle', color:'#7CF0B0'}); ART.ell(c, cx - bw / 2 + 9, by0 + 12, 3.4, 3.4, PAL[4]); ART.ell(c, cx + bw / 2 - 9, by0 + 12, 3.4, 3.4, '#C5CDD6');
+          /* 코일 틀(투명 관) + 구리선 */
+          c.fillStyle = ART.lg(c, 0, cy - ch / 2, 0, cy + ch / 2, ['rgba(214,226,238,.95)', 'rgba(247,250,253,.95)', 'rgba(196,210,224,.95)']); c.fillRect(x0, cy - ch / 2, cw, ch); ART.ell(c, x0, cy, rx, ch / 2, '#D5DFEA', '#8C99A8', 1); 
+          var lw = Math.max(1.3, Math.min(5, sp * 0.72));
+          for (i = 0; i < turns; i++){ var x = x0 + sp * (i + 0.5); [['#7A4413', lw], [i % 2 ? '#D08E4C' : '#C98544', lw * 0.72], ['rgba(255,232,205,.85)', lw * 0.2]].forEach(function(st){ c.strokeStyle = st[0]; c.lineWidth = st[1]; c.beginPath(); c.ellipse(x, cy, rx, ch / 2 + 1, 0, Math.PI / 2, Math.PI * 1.5); c.stroke(); }); }
+          ART.ell(c, x1, cy, rx, ch / 2, ART.lg(c, 0, cy - ch / 2, 0, cy + ch / 2, ['#AEBCCB', '#E6EDF4', '#C2CEDB']), '#6E7C8B', 1.2);
+          /* 내부 자기장 */
+          if (cur > 0){ var bw2 = Math.max(3, Math.min(7, 4.6 + 1.4 * Math.log10(r.B * 1e3 / 6))), len = (cw + 26) * Math.min(1, k * 1.2); for (j = -1; j <= 1; j++) ART.vec(c, x0 - 6, cy + j * ch / 3.6, x0 - 6 + len, cy + j * ch / 3.6, PAL[3], bw2); ART.lb(c, 'B', Math.min(W - 14, x1 + 36), cy, {size:18, color:PAL[3]}); }
+          txt(c, 'N = ' + p.N + '회 · ℓ = ' + l * 100 + ' cm · r = ' + R * 100 + ' cm', W / 2, 21, {bold:true, size:16, align:'center'});
+          var dy = cy - ch / 2 - (r ? 27 : 13); ART.dim(c, x0, dy, x1, dy, '#37424F');
+          /* 그래프: 1 위쪽을 비워 범례 자리로 쓴다 */
+          var gx = 70, gy = 230, gw = W - 88, gh = H - gy - 88;
+          var ax = plotBox(c, gx, gy, gw, gh, [0, 20, 5], [0, 1.5, 0.5], 't (ms)', '비율');
+          c.fillStyle = 'rgba(217,142,4,.10)'; c.fillRect(ax.X(0), gy, ax.X(10) - ax.X(0), gh);
+          if (!r) ART.lb(c, '전류를 올리는 동안', (ax.X(0) + ax.X(10)) / 2, gy + gh - 12, {size:12, color:'#8A5A05', halo:null, bold:false});
+          if (r){
+            c.fillStyle = 'rgba(200,70,61,.14)'; c.fillRect(ax.X(0), ax.Y(0.8), ax.X(Math.min(tm, 10)) - ax.X(0), ax.Y(0) - ax.Y(0.8));
+            c.strokeStyle = PAL[4]; c.lineWidth = 3; c.lineJoin = 'round'; c.beginPath(); c.moveTo(ax.X(0), ax.Y(0)); c.lineTo(ax.X(0), ax.Y(0.8)); c.lineTo(ax.X(Math.min(tm, 10)), ax.Y(0.8)); if (tm > 10){ c.lineTo(ax.X(10), ax.Y(0)); c.lineTo(ax.X(tm), ax.Y(0)); } c.stroke();
+            c.strokeStyle = PAL[0]; c.beginPath(); c.moveTo(ax.X(0), ax.Y(0)); c.lineTo(ax.X(Math.min(tm, 10)), ax.Y(Math.min(tm, 10) / 10)); if (tm > 10) c.lineTo(ax.X(tm), ax.Y(1)); c.stroke();
+            ART.ell(c, ax.X(tm), ax.Y(cur), 5.5, 5.5, PAL[0], '#fff', 1.6);
+            txt(c, '● 전류 I/I최종', gx + 8, gy + 18, {size:14, bold:true, color:PAL[0]}); txt(c, '● ε (크기)', gx + gw - 6, gy + 18, {size:14, bold:true, color:PAL[4], align:'right'});
+            if (tau >= 1) txt(c, 'ε = ' + f(r.emf, 3) + ' V → L = ' + mH(r.L), W / 2, H - 12, {bold:true, size:17, color:PAL[4], align:'center'}); }
         },
         stats: function(p, r){
           return [['내부 자기장 B = μ₀nI', f(r.B * 1e3, 3) + ' mT'], ['측정 역기전력 (dI/dt = ' + f(p.I / DT, 0) + ' A/s)', f(r.emf, 3) + ' V', PAL[4]],

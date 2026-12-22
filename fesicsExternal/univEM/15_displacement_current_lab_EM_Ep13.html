@@ -308,7 +308,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.fs || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || o.fs || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; if (o.mw > 0) c.fillText(s, x, y, o.mw); else c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -432,6 +432,87 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 입체감 있게 그리는 공통 붓) ================= */
+var ART = (function(){
+  var store = {}, order = [];
+  function put(g, cols){ cols.forEach(function(s, i){ if (typeof s === 'string') g.addColorStop(cols.length < 2 ? 0 : i / (cols.length - 1), s); else g.addColorStop(s[0], s[1]); }); return g; }
+  var A = {
+    rnd: function(i, s){ var x = Math.sin(i * 127.1 + (s || 1) * 311.7) * 43758.5453; return x - Math.floor(x); },
+    lg: function(c, x0, y0, x1, y1, cols){ return put(c.createLinearGradient(x0, y0, x1, y1), cols); },
+    rg: function(c, x, y, r, cols, ox, oy){ return put(c.createRadialGradient(x + (ox || 0), y + (oy || 0), 0, x, y, r), cols); },
+    rr: function(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); },
+    box: function(c, x, y, w, h, r, fill, stroke, lw){ A.rr(c, x, y, w, h, r); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    ell: function(c, x, y, rx, ry, fill, stroke, lw){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), 0, 0, Math.PI * 2); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    sh: function(c, x, y, rx, ry, a){ A.ell(c, x, y, rx, ry, 'rgba(30,40,51,' + (a || 0.16) + ')'); },
+    poly: function(c, pts, fill, stroke, lw){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    ball: function(c, x, y, r, hi, mid, lo){ A.ell(c, x, y, r, r, A.rg(c, x, y, r, [hi, [0.55, mid], lo], -r * 0.35, -r * 0.4)); },
+    /* 흰 테두리를 두른 화살표 — 배경 위에서도 또렷하게 */
+    vec: function(c, x1, y1, x2, y2, col, w){
+      var L = Math.hypot(x2 - x1, y2 - y1); if (L < 2) return; w = w || 3.5;
+      var a = Math.atan2(y2 - y1, x2 - x1), h = Math.min(L * 0.7, 6 + w * 1.7), b = h * 0.62;
+      c.save(); c.translate(x1, y1); c.rotate(a); c.beginPath();
+      c.moveTo(0, -w / 2); c.lineTo(L - h, -w / 2); c.lineTo(L - h, -b); c.lineTo(L, 0); c.lineTo(L - h, b); c.lineTo(L - h, w / 2); c.lineTo(0, w / 2); c.closePath();
+      c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = 2.5; c.stroke(); c.fillStyle = col; c.fill(); c.restore();
+    },
+    /* 흰 후광 글자. o.W 를 주면 그림 폭 안으로 밀어 넣는다 */
+    lb: function(c, s, x, y, o){
+      o = o || {}; var sz = o.size || 14, al = o.align || 'center'; c.font = (o.bold === false ? '' : '700 ') + sz + 'px ' + FONT;
+      var w = c.measureText(s).width, l = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
+      if (o.W) l = Math.max(o.L || 5, Math.min(o.W - 5 - w, l));
+      c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+      if (o.halo !== null){ c.strokeStyle = o.halo || 'rgba(255,255,255,.92)'; c.lineWidth = o.hw || 4; c.strokeText(s, l, y); }
+      c.fillStyle = o.color || '#1E2833'; c.fillText(s, l, y); c.textBaseline = 'alphabetic';
+      return {x:l, y:y - sz * 0.62, w:w, h:sz * 1.24};
+    },
+    /* 후보 자리 가운데 이미 놓인 글자·화살표와 겹치지 않는 첫 자리에 쓴다 */
+    fit: function(c, s, cand, occ, segs, o){
+      o = o || {}; var sz = o.size || 14; c.font = '700 ' + sz + 'px ' + FONT; var w = c.measureText(s).width + 4, h = sz * 1.2, best = cand[0], bs = 1e9;
+      cand.forEach(function(q, qi){
+        var x = q[0] - w / 2, y = q[1] - h / 2, bad = qi * 0.01;
+        if (o.area){ var z = o.area; if (x < z[0] || y < z[1] || x + w > z[2] || y + h > z[3]) bad += 30; }
+        occ.forEach(function(b){ if (x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y) bad += 10; });
+        segs.forEach(function(g){ for (var i = 0; i <= 24; i++){ var u = i / 24, gx = g[0] + (g[2] - g[0]) * u, gy = g[1] + (g[3] - g[1]) * u; if (gx > x - 3 && gx < x + w + 3 && gy > y - 2 && gy < y + h + 2){ bad += 1; } } });
+        if (bad < bs){ bs = bad; best = q; }
+      });
+      var r = A.lb(c, s, best[0], best[1], o); occ.push(r); return r;
+    },
+    wrap: function(c, s, x, y, mw, o, lh){
+      o = o || {}; var sz = o.size || 14, ln = ''; lh = lh || Math.round(sz * 1.35);
+      c.font = (o.bold ? '700 ' : '') + sz + 'px ' + FONT; c.fillStyle = o.color || '#4A5868'; c.textAlign = o.align || 'left'; c.textBaseline = 'alphabetic';
+      String(s).split(' ').forEach(function(w){ var t = ln ? ln + ' ' + w : w; if (ln && c.measureText(t).width > mw){ c.fillText(ln, x, y); y += lh; ln = w; } else ln = t; });
+      c.fillText(ln, x, y); return y + lh;
+    },
+    /* 바뀌지 않는 배경은 한 번만 그려 두고 다시 쓴다 */
+    bg: function(c, key, x, y, w, h, fn){
+      var s = c.getTransform().a || 1; key = key + '|' + [x, y, w, h, s].map(function(v){ return Math.round(v * 100); }).join();
+      var cv = store[key];
+      if (!cv){ cv = document.createElement('canvas'); cv.width = Math.max(1, Math.ceil(w * s)); cv.height = Math.max(1, Math.ceil(h * s)); var k = cv.getContext('2d'); k.setTransform(s, 0, 0, s, -x * s, -y * s); fn(k, x, y, w, h); store[key] = cv; order.push(key); if (order.length > 10) delete store[order.shift()]; }
+      c.drawImage(cv, x, y, cv.width / s, cv.height / s);
+    },
+    meter: function(c, x, y, w, s, name){
+      A.sh(c, x + w / 2, y + 37, w / 2 - 4, 3, 0.14); A.box(c, x, y, w, 36, 8, A.lg(c, x, y, x, y + 36, ['#4A5868', '#2B3542', '#1D2530']), '#1D2530', 1); A.box(c, x + 7, y + 5, w - 14, 26, 5, A.lg(c, x, y + 5, x, y + 31, ['#0F1A18', '#17302A']), '#0A1210', 1);
+      if (name) txt(c, name, x + 15, y + 18.5, {size:13, color:'#A9D9C4', base:'middle'}); txt(c, s, x + w - 16, y + 18.5, {bold:true, color:'#7CF0B0', align:'right', base:'middle'});
+    },
+    bar: function(c, x, y, w, h, col){ if (w < 0){ x += w; w = -w; } if (w < 0.5) return; A.box(c, x, y, w, h, 4, col); A.box(c, x + 1, y + 2, Math.max(0, w - 2), h * 0.36, 3, 'rgba(255,255,255,.25)'); }
+  };
+  /* 실험실 벽과 바닥(받침대) */
+  A.room = function(c, W, H, fy, key, wall, floor){ A.bg(c, 'room' + (key || ''), 0, 0, W, H, function(k){
+    k.fillStyle = A.lg(k, 0, 0, 0, fy, wall || ['#F6F9FC', '#E7EEF6']); k.fillRect(0, 0, W, fy); k.strokeStyle = 'rgba(140,153,168,.14)'; k.lineWidth = 1;
+    for (var x = 22; x < W; x += 44){ k.beginPath(); k.moveTo(x, 0); k.lineTo(x, fy); k.stroke(); } for (var y = fy - 40; y > 0; y -= 40){ k.beginPath(); k.moveTo(0, y); k.lineTo(W, y); k.stroke(); }
+    if (fy < H){ k.fillStyle = A.lg(k, 0, fy, 0, H, floor || ['#E8D8BE', '#F3EADB']); k.fillRect(0, fy, W, H - fy); k.fillStyle = 'rgba(122,78,28,.35)'; k.fillRect(0, fy, W, 1.5); } }); };
+  /* 아래 첨자가 붙은 기호 */
+  A.sub = function(c, b, s, x, y, o){ o = o || {}; var z = o.size || 16; txt(c, b, x, y, {bold:true, size:z, color:o.color}); var w = c.measureText(b).width; txt(c, s, x + w + 1, y + z * 0.28, {bold:true, size:Math.max(12, Math.round(z * 0.72)), color:o.color}); return w + 1 + c.measureText(s).width; };
+  /* 부호가 적힌 전하 알갱이 */
+  A.ion = function(c, x, y, r, col, s, sz){ var m = {'#2B5FA3':['#D6E6FB', '#17386A'], '#C8463D':['#FFD9D3', '#7E221B'], '#7657B3':['#E6DBFA', '#432B73'], '#2E9E78':['#D2F3E6', '#14573F']}[col] || ['#F2F5F8', '#37424F']; A.ball(c, x, y, r, m[0], col, m[1]); if (s) txt(c, s, x, y + 0.5, {bold:true, size:sz || Math.round(r * 1.4), color:'#fff', align:'center', base:'middle'}); };
+  /* 피복 전선: 꺾인 점들을 잇는다 */
+  A.wire = function(c, pts, col, w, dash){ c.save(); c.lineJoin = 'round'; c.lineCap = 'butt'; w = w || 3.2; [['rgba(30,40,51,.55)', w + 1.2], [col || '#5C6B7A', w], ['rgba(255,255,255,.45)', w * 0.3]].forEach(function(q){ c.strokeStyle = q[0]; c.lineWidth = q[1]; c.setLineDash(dash || []); c.beginPath(); pts.forEach(function(p, i){ if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }); c.stroke(); }); c.restore(); };
+  /* 양 끝에 화살촉이 있는 치수선 */
+  A.dim = function(c, x1, y1, x2, y2, col){ var L = Math.hypot(x2 - x1, y2 - y1), a = Math.atan2(y2 - y1, x2 - x1), h = Math.min(7, L * 0.35); c.save(); c.translate(x1, y1); c.rotate(a); c.strokeStyle = c.fillStyle = col; c.lineWidth = 1.5; c.beginPath(); c.moveTo(0, 0); c.lineTo(L, 0); c.moveTo(0, -5); c.lineTo(0, 5); c.moveTo(L, -5); c.lineTo(L, 5); c.stroke(); A.poly(c, [[0, 0], [h, -h * 0.45], [h, h * 0.45]], col); A.poly(c, [[L, 0], [L - h, -h * 0.45], [L - h, h * 0.45]], col); c.restore(); };
+  /* 흰 바탕 정보 칸 */
+  A.pane = function(c, x, y, w, h){ A.box(c, x, y + 1.5, w, h, 9, 'rgba(30,40,51,.09)'); A.box(c, x, y, w, h, 9, 'rgba(255,255,255,.94)', '#D5DEE7', 1); };
+  return A;
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var I = 1, R = 0.05, MU = 4 * Math.PI * 1e-7;
@@ -445,7 +526,7 @@ var LAB = (function(){
       }
       function uT(b){ return f(b * 1e6, 2) + ' µT'; }
       return {
-        sceneHeight: 400,
+        sceneHeight: function(w){ return 432 * Math.min(1, w / 340); },
         idle: '고리 위치·법칙·반지름을 정한 뒤 <b>두 면으로 예측하기</b>를 누르세요.',
         shortHint: '판 사이에서 반지름을 바꿔 두세 번, 두 법칙으로 각각 기록하세요. 도선 주위도 한 번 기록하세요.',
         params: [
@@ -454,23 +535,36 @@ var LAB = (function(){
           {key:'s', type:'range', label:'고리 반지름 s', min:1, max:15, step:1, value:3, fmt:function(v){ return f(v, 0) + ' cm'; }}
         ],
         compute: comp,
-        draw: function(c, W, H, p, r, tau){
-          var cy = H / 2 - 20, cx = W * 0.55, gap = 60, ph = 150, sc = ph / 2 / 5, k = r ? Math.min(1, tau / 0.7) : 0;
-          seg(c, 20, cy, cx - gap / 2, cy, '#A8702F', 4); seg(c, cx + gap / 2, cy, W - 20, cy, '#A8702F', 4);
-          c.fillStyle = '#5C6B7A'; c.fillRect(cx - gap / 2 - 6, cy - ph / 2, 6, ph); c.fillRect(cx + gap / 2, cy - ph / 2, 6, ph);
-          txt(c, '+Q', cx - gap / 2 - 30, cy - ph / 2 - 8, {bold:true, color:PAL[4]}); txt(c, '−Q', cx + gap / 2 + 6, cy - ph / 2 - 8, {bold:true, color:PAL[0]});
-          arrow(c, 40, cy - 14, 90, cy - 14, PAL[6], 2.5); txt(c, 'I = 1 A', 40, cy - 22, {bold:true, color:PAL[6]});
-          if (r) for (var j = -3; j <= 3; j++){ c.globalAlpha = 0.3 + 0.7 * k; arrow(c, cx - gap / 2 + 4, cy + j * ph / 7, cx + gap / 2 - 4, cy + j * ph / 7, PAL[5], 1.5); c.globalAlpha = 1; }
-          var lx = p.pos === 0 ? cx - gap / 2 - 110 : cx, rs = Math.min(H / 2 - 20, p.s * sc);
-          c.fillStyle = 'rgba(46,158,120,.18)'; c.beginPath(); c.ellipse(lx, cy, 10, rs, 0, 0, Math.PI * 2); c.fill();
-          c.strokeStyle = PAL[1]; c.lineWidth = 3; c.beginPath(); c.ellipse(lx, cy, 10, rs, 0, 0, Math.PI * 2); c.stroke();
-          c.strokeStyle = PAL[3]; c.lineWidth = 2; c.setLineDash([6, 4]); c.beginPath();
-          if (p.pos === 0){ c.moveTo(lx, cy - rs); c.bezierCurveTo(cx + 20, cy - rs, cx + 20, cy + rs, lx, cy + rs); }
-          else { c.moveTo(lx, cy - rs); c.bezierCurveTo(cx - gap - 120, cy - rs, cx - gap - 120, cy + rs, lx, cy + rs); }
-          c.stroke(); c.setLineDash([]);
-          var sfFs = W < 420 ? 12 : 18;
-          if (r && tau >= 0.7){ txt(c, '평평한 면: ' + uT(r.BF), 20, H - 42, {bold:true, color:PAL[1], fs:sfFs}); txt(c, '주머니 면: ' + uT(r.BP), 20, H - 16, {bold:true, color:PAL[3], fs:sfFs});
-            txt(c, r.agree ? '일치' : '모순!', W - 20, H - 16, {bold:true, align:'right', color:r.agree ? PAL[1] : PAL[4]}); }
+        draw: function(c, W, H, p, r, tau){ /* 좁은 화면에서는 그림째 줄여 글자가 겹치지 않게 한다 */
+          var z = Math.min(1, W / 340); c.save(); c.scale(z, z); this.paint(c, W / z, H / z, p, r, tau); c.restore();
+        },
+        paint: function(c, W, H, p, r, tau){
+          var cy = 182, cx = W * 0.55, gap = 60, sc = 10.4, pr = 5 * sc, k = r ? Math.min(1, tau / 0.7) : 0, pL = cx - gap / 2, pR = cx + gap / 2, i, j;
+          ART.bg(c, 'b15', 0, 0, W, H, function(g){ ART.box(g, 0, 0, W, H, 12, ART.lg(g, 0, 0, 0, H, ['#F9FBFE', '#EDF2F9', '#E4EBF4'])); g.strokeStyle = 'rgba(120,140,165,.13)'; for (var u = 20; u < W; u += 26){ g.beginPath(); g.moveTo(u, 0); g.lineTo(u, 344); g.stroke(); } for (u = 26; u < 344; u += 26){ g.beginPath(); g.moveTo(0, u); g.lineTo(W, u); g.stroke(); } });
+          var lx = p.pos === 0 ? pL - 108 : cx, rs = p.s * sc, erx = Math.max(5, rs * 0.16), Rb = Math.max(rs, pr + 14), PU = PAL[3], GR = PAL[1];
+          function hoop(back){ [['#14573F', 5.4], [GR, 3.6], ['rgba(214,247,233,.9)', 1.1]].forEach(function(s){ c.strokeStyle = s[0]; c.lineWidth = s[1]; c.beginPath(); c.ellipse(lx, cy, erx, rs, 0, back ? -Math.PI / 2 : Math.PI / 2, back ? Math.PI / 2 : Math.PI * 1.5); c.stroke(); }); }
+          function cu(x0, x1){ ART.box(c, x0, cy - 5, x1 - x0, 10, 3, ART.lg(c, 0, cy - 5, 0, cy + 5, ['#F1C28D', '#C98544', '#7A4413'])); c.fillStyle = 'rgba(255,255,255,.4)'; c.fillRect(x0 + 2, cy - 3.4, x1 - x0 - 4, 1.6); }
+          function plate(x, pos){ ART.ell(c, x - 6, cy, 11, pr, '#4A5663', '#37424F', 1); c.fillStyle = '#5C6B7A'; c.fillRect(x - 6, cy - pr, 6, 2 * pr); ART.ell(c, x, cy, 11, pr, ART.lg(c, x - 11, cy - pr, x + 11, cy + pr, ['#EDF1F5', '#B4BFCA', '#7B8997']), '#4A5663', 1.2); }
+          /* 주머니 면: 고리에 걸친 채 왼쪽 판을 통째로 감싼다 */
+          function bag(){ var far = p.pos === 0 ? cx + 2 : pL - 78, s = p.pos === 0 ? 1 : -1, sh = p.pos === 0 ? pL - 34 : pL - 26; c.beginPath(); c.moveTo(lx, cy - rs);
+            if (p.pos === 0){ c.bezierCurveTo(lx + 40, cy - rs, sh - 30, cy - Rb, sh + 8, cy - Rb); c.bezierCurveTo(far - 4, cy - Rb, far, cy - Rb * 0.6, far, cy); c.bezierCurveTo(far, cy + Rb * 0.6, far - 4, cy + Rb, sh + 8, cy + Rb); c.bezierCurveTo(sh - 30, cy + Rb, lx + 40, cy + rs, lx, cy + rs); }
+            else { c.bezierCurveTo(lx - 2, cy - Rb * 1.04, lx - 24, cy - Rb * 1.04, sh - 14, cy - Rb); c.bezierCurveTo(far + 6, cy - Rb, far, cy - Rb * 0.6, far, cy); c.bezierCurveTo(far, cy + Rb * 0.6, far + 6, cy + Rb, sh - 14, cy + Rb); c.bezierCurveTo(lx - 24, cy + Rb * 1.04, lx - 2, cy + Rb * 1.04, lx, cy + rs); } }
+          bag(); c.fillStyle = ART.lg(c, 0, cy - Rb, 0, cy + Rb, ['rgba(158,130,214,.26)', 'rgba(158,130,214,.08)', 'rgba(118,87,179,.26)']); c.fill();
+          hoop(true); cu(8, pL - 12); plate(pL, 1); cu(pR + 10, W - 8);
+          /* 전기장 (판 사이) — 전하가 쌓이며 진해진다 */
+          for (j = -3; j <= 3; j++){ var yy = cy + j * pr / 3.7, dx = 10 * Math.sqrt(1 - Math.pow(j / 3.7, 2)); c.globalAlpha = r ? 0.35 + 0.65 * k : 0; if (r) ART.vec(c, pL + dx, yy, pR - 9 - dx, yy, PAL[5], 1.6 + 1.6 * k); c.globalAlpha = 1; }
+          plate(pR, -1); for (j = -2; j <= 2; j++){ var q = cy + j * pr / 2.7; ART.ion(c, pL + 1, q, 6, PAL[4], '+', 12); ART.ion(c, pR - 6 - 10 * Math.sqrt(1 - Math.pow(j / 2.7, 2)), q, 6, PAL[0], '−', 12); }
+          /* 평평한 면과 고리 */
+          c.globalAlpha = 0.34; ART.ell(c, lx, cy, erx, rs, GR); c.globalAlpha = 1; hoop(false); if (p.pos === 0) cu(8, lx - 1);
+          bag(); c.strokeStyle = PU; c.lineWidth = 2.2; c.setLineDash([7, 5]); c.stroke(); c.setLineDash([]);
+          if (r && k >= 1){ var hx = lx - erx, hy = cy + rs * 0.35; ART.poly(c, [[hx + 1, hy + 9], [hx - 6, hy - 5], [hx + 7, hy - 4]], GR, '#fff', 1.2); }
+          var qy = Rb > pr + 34 ? cy - pr - 6 : Math.max(14, cy - Rb - 14); ART.lb(c, '+Q', pL - 26, qy, {size:18, color:PAL[4], W:W}); ART.lb(c, '−Q', pR + 32, cy - pr - 6, {size:18, color:PAL[0], W:W});
+          ART.vec(c, pR + 30, cy - 20, pR + 74, cy - 20, PAL[6], 4); ART.lb(c, 'I = 1 A', pR + 54, cy - 36, {size:16, color:PAL[6], W:W});
+          ART.lb(c, '초록 고리 반지름 s = ' + p.s + ' cm (판 반지름 5 cm)', W / 2, 358, {size:14, color:'#14573F', halo:null, W:W});
+          ART.pane(c, 8, 372, W - 16, H - 380);
+          if (r && tau >= 0.7){ txt(c, '평평한 면: ' + uT(r.BF), 20, 393, {bold:true, size:16, color:GR}); txt(c, '주머니 면: ' + uT(r.BP), 20, 415, {bold:true, size:16, color:PU});
+            var ok = r.agree; ART.box(c, W - 94, 382, 74, 32, 16, ok ? GR : PAL[4]); txt(c, ok ? '일치' : '모순!', W - 57, 399, {bold:true, size:18, align:'center', base:'middle', color:'#fff'}); }
+          else { txt(c, '평평한 면(초록)과 주머니 면(보라 점선)이', W / 2, 393, {size:14, align:'center', color:'#4A5868'}); txt(c, '같은 고리를 두고 어떤 B를 예측할까요?', W / 2, 413, {size:14, align:'center', color:'#4A5868'}); }
         },
         stats: function(p, r){
           function d(o){ return '전도 ' + f(o.c, 3) + ' A + 변위 ' + f(o.d, 3) + ' A'; }
