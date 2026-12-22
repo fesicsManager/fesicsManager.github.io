@@ -429,6 +429,45 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p);
+  w = Math.min(W, 440); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+function KBGPAPER(c, W, H){
+  c.fillStyle = '#FBFCF8'; c.fillRect(0, 0, W, H); c.strokeStyle = '#E6EEF0'; c.lineWidth = 1; c.beginPath();
+  for (var x = 10.5; x < W; x += 20){ c.moveTo(x, 0); c.lineTo(x, H); } for (var y = 10.5; y < H; y += 20){ c.moveTo(0, y); c.lineTo(W, y); } c.stroke();
+}
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+/* 폭을 넘으면 글자를 줄여 쓴다 */
+function KF(c, s, x, y, sz, col, al, b, w, halo){ while (sz > 11 && KW(c, s, sz, b) > w) sz -= 0.5; KT(c, s, x, y, sz, col, al, b, halo); }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var EX = [
@@ -442,7 +481,7 @@ var LAB = (function(){
       var SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
       function mono(c, n){ var s = c < 0 ? '−' : '+'; var a = Math.abs(c); return s + (a === 1 ? '' : a) + 'a' + SUP[n]; }
       return {
-        sceneHeight: 400,
+        sceneHeight: KH(414),
         idle: '식과 부호 예측을 고르고 <b>인수 늘어놓기</b>를 누르세요.',
         shortHint: '괄호 안에 −가 있는 식 3개와 괄호 밖에 −가 있는 식 2개를 모두 해 보세요.',
         params: [
@@ -455,32 +494,33 @@ var LAB = (function(){
           var val = e.c * Math.pow(A, e.n);
           return {e:e, A:A, neg:neg, val:val, ok:(p.g === 0) === (e.c > 0)};
         },
-        draw: function(c, W, H, p, r, tau){
-          var e = EX[p.e], n = e.t.length, tw = Math.min(96, (W - 40) / n), y = 110;
-          txt(c, e.s + ' = ' + e.t.join(' × '), 20, 36, {bold:true});
-          var negIdx = [];
-          e.t.forEach(function(t, i){
-            var isNeg = t.indexOf('−') >= 0, x = 20 + i * tw;
-            if (isNeg) negIdx.push(i);
-            c.fillStyle = isNeg ? PAL[4] : PAL[0]; c.fillRect(x + 4, y, tw - 12, 42);
-            txt(c, t, x + tw / 2 - 4, y + 28, {align:'center', bold:true, color:'#fff'});
-          });
-          if (!r){ txt(c, '−가 붙은 인수는 몇 개일까요?', 20, y + 100, {color:'#4A5868'}); return; }
-          var pairs = Math.floor(negIdx.length / 2), shown = Math.floor(tau * (pairs + 0.999));
-          for (var k = 0; k < shown; k++){
-            var i1 = negIdx[2 * k], i2 = negIdx[2 * k + 1], x1 = 20 + i1 * tw + tw / 2 - 4, x2 = 20 + i2 * tw + tw / 2 - 4;
-            c.strokeStyle = PAL[1]; c.lineWidth = 3; c.beginPath(); c.moveTo(x1, y + 46); c.quadraticCurveTo((x1 + x2) / 2, y + 90, x2, y + 46); c.stroke();
-            txt(c, '(−)(−)=+', (x1 + x2) / 2, y + 104, {align:'center', bold:true, color:PAL[1]});
-          }
-          if (tau >= 1){
-            var odd = negIdx.length % 2 === 1;
-            if (odd){ var xl = 20 + negIdx[negIdx.length - 1] * tw + tw / 2 - 4; txt(c, '짝 없음', xl, y + 104, {align:'center', bold:true, color:PAL[4]}); }
-            txt(c, '− 인수 ' + negIdx.length + '개 → ' + (odd ? '홀수 → −' : '짝수 → +'), 20, y + 160, {bold:true, color:odd ? PAL[4] : PAL[1]});
-            txt(c, e.s + ' = ' + mono(e.c, e.n).replace(/^\+/, ''), 20, y + 200, {bold:true, color:PAL[0]});
-            txt(c, 'a = ' + r.A + ' → ' + f(r.val, 0), 20, y + 236, {color:'#4A5868'});
-            txt(c, r.ok ? '예측 맞음' : '예측과 다름', W - 20, H - 18, {align:'right', bold:true, color:r.ok ? PAL[1] : PAL[4]});
-          }
-        },
+        draw: KDRAW(KBGPAPER, function(c, W, H, p, r, tau){
+          var e = EX[p.e], A = AV[p.a], n = e.t.length, tw = Math.min(88, (W - 24) / n), x0 = (W - tw * n) / 2, y = 122, end = r && tau >= 1, neg = '#C8463D';
+          /* 식: 지수가 붙은 밑에 밑줄 */
+          KB(c, 11, 10, W - 20, 82, 10, 'rgba(40,50,65,.12)'); KB(c, 10, 8, W - 20, 82, 10, '#fff', '#D5DEE7', 1.2);
+          var sz = 27, sw = KW(c, e.s, sz, true), sx = W / 2 - sw / 2, base = [[0, 5], [1, 5], [0, 5], [2, 3], [0, 4]][p.e], a0 = sx + KW(c, e.s.slice(0, base[0]), sz, true), a1 = sx + KW(c, e.s.slice(0, base[1]), sz, true);
+          KB(c, a0 - 2, 18, a1 - a0 + 4, 34, 5, '#FFE9A8'); KT(c, e.s, W / 2, 45, sz, '#1E2833', 'center', true);
+          c.strokeStyle = '#D98E04'; c.lineWidth = 2; c.beginPath(); c.moveTo(a0, 55); c.lineTo(a0, 60); c.lineTo(a1, 60); c.lineTo(a1, 55); c.stroke(); KT(c, '지수 ' + e.n + ': 이 부분을 ' + e.n + '번 곱해요', W / 2, 79, 13.5, '#8A5A00', 'center', true);
+          /* 인수 카드와 a를 넣은 값 */
+          var idx = [];
+          KT(c, '곱해지는 인수', 14, 112, 13, '#4A5868', 'left', true); KT(c, 'a = ' + A + '일 때 값', W - 14, 112, 13, '#4A5868', 'right');
+          e.t.forEach(function(t, i){ var ng = t.indexOf('−') >= 0, x = x0 + i * tw + 6, w = tw - 14; if (ng) idx.push(i);
+            KB(c, x + 2, y + 4, w, 74, 9, 'rgba(40,50,65,.18)'); KB(c, x, y, w, 74, 9, '#fff', ng ? neg : PAL[0], 2); KRR(c, x, y, w, 44, 8); KP(c, ng ? KG(c, 0, y, 0, y + 44, ['#DD6A60', neg]) : KG(c, 0, y, 0, y + 44, ['#5B8FD0', PAL[0]]));
+            KF(c, t, x + w / 2, y + 29, 18, '#fff', 'center', true, w - 6);
+            var num = t.replace(/[()]/g, ''), v = num.indexOf('a') < 0 ? (num === '−1' ? -1 : -2) : (num.charAt(0) === '−' ? -1 : 1) * (num.indexOf('2') >= 0 ? 2 : 1) * A; KT(c, f(v, 0), x + w / 2, y + 65, 16, ng ? neg : PAL[0], 'center', true);
+            if (i) KT(c, '×', x - 7, y + 30, 16, '#1E2833', 'center', true, true); });
+          var cxOf = function(i){ return x0 + i * tw + tw / 2 - 1; }, pairs = Math.floor(idx.length / 2);
+          if (r) for (var k = 0; k < pairs; k++){ if (tau < (k + 1) / (pairs + 1) - 1e-9) break; var x1 = cxOf(idx[2 * k]), x2 = cxOf(idx[2 * k + 1]);
+            c.strokeStyle = PAL[1]; c.lineWidth = 3; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y + 80); c.quadraticCurveTo((x1 + x2) / 2, y + 112, x2, y + 80); c.stroke(); c.lineCap = 'butt'; KE(c, (x1 + x2) / 2, y + 97, 12, 12, PAL[1], '#fff', 1.6); KT(c, '+', (x1 + x2) / 2, y + 103, 18, '#fff', 'center', true); KT(c, '(−)×(−)', (x1 + x2) / 2, y + 124, 13, '#1F7A5B', 'center', true, true); }
+          var odd = idx.length % 2 === 1;
+          if (end && odd){ var xl = cxOf(idx[idx.length - 1]); seg(c, xl, y + 78, xl, y + 86, neg, 2); KE(c, xl, y + 97, 12, 12, neg, '#fff', 1.6); KT(c, '−', xl, y + 103, 18, '#fff', 'center', true); KT(c, '짝 없음', xl, y + 124, 13, neg, 'center', true, true); }
+          if (!r) KT(c, '−가 붙은 인수를 둘씩 짝지어 볼까요?', W / 2, y + 108, 14, '#5C6B7A', 'center', false, true);
+          /* 결과 카드 */
+          var ry = 258; KB(c, 11, ry + 2, W - 20, 62, 10, 'rgba(40,50,65,.12)'); KB(c, 10, ry, W - 20, 62, 10, end ? '#F2F7FD' : '#fff', end ? PAL[0] : '#C9D3DF', 1.6);
+          KT(c, e.s + ' = ' + (end ? mono(e.c, e.n).replace(/^\+/, '') : '?'), W / 2, ry + 28, 20, end ? PAL[0] : '#5C6B7A', 'center', true); KT(c, 'a = ' + A + '이면 ' + (end ? f(r.val, 0) : '?'), W / 2, ry + 51, 14.5, end ? (r.val > 0 ? '#1F7A5B' : neg) : '#5C6B7A', 'center', true);
+          var col = end ? (r.ok ? PAL[1] : PAL[4]) : null;
+          KCAP(c, 10, 330, W - 20, 74, end ? [['− 인수 ' + idx.length + '개: ' + (odd ? '홀수라서 결과는 −' : '짝수라서 결과는 +'), odd ? neg : '#1F7A5B', true, 15], ['나의 예측 ' + PR[p.g] + ': ' + (r.ok ? '맞았어요' : '결과와 달라요'), col, true, 13.5]] : [['−가 붙은 인수는 몇 개일까요?', '#1E2833', true, 14.5], ['나의 예측: ' + PR[p.g], '#4A5868', false, 13]], col);
+        }),
         stats: function(p, r){
           return [['식', r.e.s + ' = ' + r.e.t.join(' × ')], ['− 부호 인수 개수', r.neg + '개 (' + (r.neg % 2 ? '홀수' : '짝수') + ')'],
             ['정리한 식', mono(r.e.c, r.e.n).replace(/^\+/, ''), PAL[0]], ['a = ' + r.A + '일 때 값', f(r.val, 0), r.val > 0 ? PAL[1] : PAL[4]],
