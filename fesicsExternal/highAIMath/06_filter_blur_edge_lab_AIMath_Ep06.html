@@ -255,7 +255,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="흐림 효과는 그림을 지우는 것인가 — 3 × 3 필터 직접 계산 실험 장면"></canvas>
-          <p class="note">왼쪽 = 원본(노란 테두리 = 선택한 창), 아래 = 필터, 오른쪽 = 결과 3 × 3. 결과의 빨간 숫자는 음수입니다.</p>
+          <p class="note">노란 틀 = 필터를 겹친 3 × 3 창. 아래에서 창 안 9칸과 필터 9칸을 같은 자리끼리 곱해 모두 더하면 결과의 노란 테두리 칸이 됩니다. 빨간 숫자는 음수예요.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -422,16 +422,54 @@ function plotBox(c, x, y, w, h, xr, yr, xLabel, yLabel){
   c.textBaseline = 'alphabetic';
   return {X:X, Y:Y};
 }
-function glow(c, x, y, r, color, alpha){
-  if (alpha <= 0) return;
-  var g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, color); g.addColorStop(1, 'rgba(255,255,255,0)');
-  c.globalAlpha = Math.min(alpha, 1); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1;
-}
 function hbars(items, max){
   return '<div class="hbars">' + items.map(function(it){
     return '<div class="hb"><span class="hl">' + it.label + '</span><span class="ht"><i style="width:' + Math.max(0, Math.min(100, it.v / max * 100)) + '%;background:' + it.color + '"></i></span><b>' + it.text + '</b></div>';
   }).join('') + '</div>';
 }
+
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+/* 장면은 340 너비로 그리고 화면 너비에 맞춰 그림째 줄이거나 키운다 */
+function KH(h){ return function(w){ return Math.round(h * Math.min(1.26, w / 340)); }; }
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1.26, W / 340); c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p, r, tau);
+  c.translate((W - 340) / 2, 0); fn(c, 340, H, p, r, tau); c.restore();
+}; }
+function KARR(c, x1, y1, x2, y2, col, w){ var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + w * 1.6; c.lineCap = 'round'; seg(c, x1, y1, x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a), col, w); c.lineCap = 'butt'; KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)], [x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5)]], col); }
+/* 밝기 칸: v = 0~255 */
+function KPIX(c, x, y, s, v, t, o){ o = o || {}; var g = Math.max(0, Math.min(255, Math.round(v))); c.fillStyle = 'rgb(' + g + ',' + g + ',' + g + ')'; c.fillRect(x, y, s, s); c.strokeStyle = '#8793A1'; c.lineWidth = 0.8; c.strokeRect(x, y, s, s); if (t != null) KT(c, t, x + s / 2, y + s / 2 + (o.sz || 12.5) * 0.36, o.sz || 12.5, o.col || (g < 118 ? '#FFFFFF' : '#1E2833'), 'center', true); }
+/* 빈 칸 */
+function KNIL(c, x, y, s, t){ KB(c, x, y, s, s, 0, '#EEF2F6', '#C3CDD8', 0.8); if (t) KT(c, t, x + s / 2, y + s / 2 + 5, 13, '#A2AEBB', 'center', true); }
+/* 사진 받침(인화지) */
+function KPRINT(c, x, y, w, h){ KB(c, x - 4, y - 2, w + 12, h + 13, 3, 'rgba(50,40,25,.18)'); KB(c, x - 6, y - 6, w + 12, h + 12, 3, '#FFFFFF', '#C9CFD6', 0.9); }
+/* 나무 책상 바탕 */
+function KDESK(c, W, H, y, a, b){ c.fillStyle = KG(c, 0, 0, 0, Math.max(1, y), [a || '#EEF4F9', b || '#E2EAF2']); c.fillRect(0, 0, W, H); if (y >= H) return; c.fillStyle = KG(c, 0, y, 0, H, ['#EBD2AC', '#DDBB8B']); c.fillRect(0, y, W, H - y); c.fillStyle = 'rgba(120,85,45,.3)'; c.fillRect(0, y, W, 1.5); c.strokeStyle = 'rgba(140,95,45,.16)'; c.lineWidth = 1; for (var k = y + 14, i = 0; k < H; k += 17, i++){ c.beginPath(); c.moveTo(0, k); c.bezierCurveTo(W * 0.3, k + (i % 2 ? 4 : -4), W * 0.7, k + (i % 2 ? -4 : 4), W, k); c.stroke(); } }
 
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
@@ -453,13 +491,8 @@ var LAB = (function(){
       function conv(A, F){ var O = [], i, j, a, b; for (i = 0; i < 3; i++){ O.push([]); for (j = 0; j < 3; j++){ var s = 0; for (a = 0; a < 3; a++) for (b = 0; b < 3; b++) s += A[i + a][j + b] * F.N[a][b]; O[i].push(s / F.d); } } return O; }
       function wsum(F){ var s = 0; F.N.forEach(function(r){ r.forEach(function(v){ s += v; }); }); return s / F.d; }
       function sm(c, s, x, y, o){ o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 14) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833'; c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y); }
-      function cellBox(c, x, y, cell, v, txtv, neg){
-        var g = Math.max(0, Math.min(255, Math.round(v * 2.55)));
-        c.fillStyle = 'rgb(' + g + ',' + g + ',' + g + ')'; c.fillRect(x, y, cell, cell); c.strokeStyle = '#9AA6B4'; c.lineWidth = 1; c.strokeRect(x, y, cell, cell);
-        sm(c, txtv, x + cell / 2, y + cell / 2 + 5, {align:'center', bold:true, size:cell < 36 ? 11 : 13, color:neg ? '#E5483B' : (g < 128 ? '#FFFFFF' : '#1E2833')});
-      }
       return {
-        sceneHeight: function(w){ var cell = Math.min(46, (w - 80) / 8); return Math.round(cell * 8.5 + 110); },
+        sceneHeight: KH(458),
         idle: '그림·필터·창 위치를 고른 뒤 <b>필터 적용하기</b>를 누르세요.',
         shortHint: '세로 경계 그림에 평균 필터와 세로 경계 필터를 먼저 기록하고, 평평한 그림·합 2 필터도 기록해 보세요.',
         params: [
@@ -474,27 +507,26 @@ var LAB = (function(){
           var all = []; O.forEach(function(r){ r.forEach(function(v){ all.push(v); }); });
           return {O:O, win:win, val:O[i][j], ws:wsum(F), flat:flat, mx:Math.max.apply(null, all), mn:Math.min.apply(null, all), i:i, j:j};
         },
-        draw: function(c, W, H, p, r, tau){
-          var cell = Math.min(46, (W - 80) / 8), A = IMG[p.im].A, F = FL[p.fl], x0 = 16, y0 = 34, a, b, ox = W - 16 - 3 * cell, oy = y0 + cell;
-          txt(c, '원본 5 × 5', x0, 24, {bold:true});
-          for (a = 0; a < 5; a++) for (b = 0; b < 5; b++) cellBox(c, x0 + b * cell, y0 + a * cell, cell, A[a][b], String(A[a][b]), false);
-          var step = r ? Math.min(8, Math.floor(tau / 0.75 * 9)) : p.pos, wi = tau >= 0.75 || !r ? p.pos : step, wy = Math.floor(wi / 3), wx = wi % 3;
-          c.strokeStyle = '#F2B705'; c.lineWidth = 3.5; c.strokeRect(x0 + wx * cell, y0 + wy * cell, 3 * cell, 3 * cell);
-          txt(c, '결과 3 × 3', ox, 24 + cell, {bold:true, color:PAL[0]});
-          arrow(c, x0 + 5 * cell + 8, y0 + 2.5 * cell, ox - 8, y0 + 2.5 * cell, '#8C99A8', 2);
-          for (a = 0; a < 3; a++) for (b = 0; b < 3; b++){
-            var n = a * 3 + b, x = ox + b * cell, y = oy + a * cell;
-            if (r && (tau >= 0.75 || n <= step)){ var v = r.O[a][b]; cellBox(c, x, y, cell, v, nf(v), v < 0); }
-            else { c.fillStyle = '#EEF1F5'; c.fillRect(x, y, cell, cell); c.strokeStyle = '#D5DCE5'; c.lineWidth = 1; c.strokeRect(x, y, cell, cell); }
-          }
-          if (r){ c.strokeStyle = '#F2B705'; c.lineWidth = 3; c.strokeRect(ox + r.j * cell, oy + r.i * cell, cell, cell); }
-          var fy = y0 + 5 * cell + 34;
-          txt(c, '필터 (합 = ' + nf(wsum(F)) + ')', x0, fy - 8, {bold:true, color:PAL[3]});
-          for (a = 0; a < 3; a++) for (b = 0; b < 3; b++){ var fx = x0 + b * cell, fyy = fy + a * cell, w = F.N[a][b];
-            c.fillStyle = w > 0 ? '#E6F4EE' : w < 0 ? '#FBE9E7' : '#F7F9FC'; c.fillRect(fx, fyy, cell, cell); c.strokeStyle = '#B8C3D0'; c.lineWidth = 1; c.strokeRect(fx, fyy, cell, cell);
-            sm(c, F.lab || f(w, 0), fx + cell / 2, fyy + cell / 2 + 5, {align:'center', size:cell < 36 ? 11 : 13, bold:true, color:w < 0 ? PAL[4] : '#1E2833'}); }
-          if (r && tau >= 1){ var tx = Math.max(x0 + 3 * cell + 16, ox - 20); sm(c, '창 가운데 (' + (r.i + 2) + ', ' + (r.j + 2) + ')', tx, fy + cell, {bold:true}); sm(c, '→ ' + nf(r.val), tx, fy + cell + 24, {bold:true, size:18, color:r.val < 0 ? PAL[4] : PAL[0]}); }
-        },
+        draw: KDRAW(function(c, W, H){ KDESK(c, W, H, 0); }, function(c, W, H, p, r, tau){
+          var INK = '#1E2833', SUB = '#4A5868', A = IMG[p.im].A, F = FL[p.fl], s = 28, x0 = 17, y0 = 38, rs = 36, ox = 215, oy = 59, a, b, done = r && tau >= 1, step = r ? Math.min(8, Math.floor(tau / 0.8 * 9)) : -1, wi = r && tau < 0.8 ? step : p.pos, wy = Math.floor(wi / 3), wx = wi % 3;
+          function neg(v){ return v < 0 ? {col:'#FF9D92', sz:12} : null; }
+          KPRINT(c, x0, y0 - 24, 140, 164); KT(c, '원본 5 × 5', x0 + 70, 29, 14, INK, 'center', true); for (a = 0; a < 5; a++) for (b = 0; b < 5; b++) KPIX(c, x0 + b * s, y0 + a * s, s, A[a][b] * 2.55, String(A[a][b]));
+          KPRINT(c, ox, oy - 24, 108, 132); KT(c, '결과 3 × 3', ox + 54, 50, 14, PAL[0], 'center', true);
+          for (a = 0; a < 3; a++) for (b = 0; b < 3; b++){ var n = a * 3 + b; if (r && (tau >= 0.8 || n <= step)){ var v = r.O[a][b]; KPIX(c, ox + b * rs, oy + a * rs, rs, v * 2.55, nf(v), neg(v)); } else KNIL(c, ox + b * rs, oy + a * rs, rs, '?'); }
+          KARR(c, 171, 113, 202, 113, '#7C5A2E', 3.4);
+          /* 노란 틀(손잡이 달린 창) */
+          var fx = x0 + wx * s, fy = y0 + wy * s; c.fillStyle = 'rgba(255,205,60,.14)'; c.fillRect(fx, fy, 3 * s, 3 * s); KRR(c, fx, fy, 3 * s, 3 * s, 3); KP(c, null, '#7A5600', 6); KRR(c, fx, fy, 3 * s, 3 * s, 3); KP(c, null, '#FFC727', 3.8);
+          KRR(c, ox + wx * rs, oy + wy * rs, rs, rs, 2); KP(c, null, '#7A5600', 4.6); KRR(c, ox + wx * rs, oy + wy * rs, rs, rs, 2); KP(c, null, '#FFC727', 2.8);
+          /* 곱해서 더하기 */
+          KCARD(c, 5, 194, 330, 172); var gy = 226, g = 32, xA = 14, xF = 130; KT(c, '창 안 9칸', xA + 48, 215, 13, '#8A6400', 'center', true); KT(c, '필터 (합 ' + nf(wsum(F)) + ')', xF + 48, 215, 13, '#5D42A0', 'center', true); KT(c, '모두 더하면', 288, 215, 13, PAL[0], 'center', true);
+          for (a = 0; a < 3; a++) for (b = 0; b < 3; b++){ KPIX(c, xA + b * g, gy + a * g, g, A[wy + a][wx + b] * 2.55, String(A[wy + a][wx + b])); var w = F.N[a][b]; KB(c, xF + b * g + 1, gy + a * g + 1, g - 2, g - 2, 3, w > 0 ? '#E0F2EA' : w < 0 ? '#FBE3E0' : '#F1F4F7', w > 0 ? '#2E9E78' : w < 0 ? '#C8463D' : '#B6C0CC', 1); KT(c, F.lab || f(w, 0), xF + b * g + g / 2, gy + a * g + g / 2 + 5, 14, w < 0 ? PAL[4] : w > 0 ? '#1F7A5B' : '#66727F', 'center', true); }
+          KT(c, '×', 120, gy + 54, 20, INK, 'center', true); KT(c, '=', 237, gy + 54, 20, INK, 'center', true);
+          var val = done ? r.val : null; KB(c, 250, gy + 22, 76, 52, 6, done ? '#FFF7DC' : '#EEF2F6', done ? '#E0A82E' : '#C3CDD8', 1.6); KT(c, done ? nf(val) : '?', 288, gy + 56, 22, done ? (val < 0 ? PAL[4] : INK) : '#A2AEBB', 'center', true);
+          /* 가운데 줄 계산 예: 줄마다 곱의 합 */
+          var rows = [0, 1, 2].map(function(u){ var t = 0; for (var h = 0; h < 3; h++) t += A[wy + u][wx + h] * F.N[u][h]; return t; });
+          KT(c, done ? '줄마다 더하면 ' + rows.map(function(v){ return v < 0 ? '(' + f(v, 0) + ')' : f(v, 0); }).join(' + ') + (F.d > 1 ? ', 9로 나눔' : '') : '창 가운데 = 행 ' + (wy + 2) + ', 열 ' + (wx + 2), 170, 344, 13, SUB, 'center', true); KT(c, done ? '창 가운데 = 행 ' + (wy + 2) + ', 열 ' + (wx + 2) : '', 170, 360, 12, '#66727F', 'center');
+          KCAP(c, 5, 374, 330, 76, done ? [['가운데 줄: ' + r.O[1].map(nf).join(', '), INK, true, 14.5], [Math.abs(r.ws - 1) < 1e-9 ? '합 1: 평평한 곳의 밝기는 그대로' : Math.abs(r.ws) < 1e-9 ? '합 0: 평평한 곳은 0, 밝기가 변하는 곳만 큼' : '합 2: 평평한 곳의 밝기가 2배', '#1F7A5B', true, 13.5]] : [[r ? '창을 한 칸씩 밀며 계산하는 중…' : IMG[p.im].s.replace(/평$/, '평한') + ' 그림에 ' + F.s + ' 필터를 겹칩니다', INK, true, 14]], done ? PAL[1] : null);
+        }),
         stats: function(p, r){
           var F = FL[p.fl], terms = [];
           r.win.forEach(function(row, a){ row.forEach(function(v, b){ if (F.N[a][b]) terms.push(v + ' × ' + (F.lab || f(F.N[a][b], 0))); }); });
@@ -606,7 +638,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }
