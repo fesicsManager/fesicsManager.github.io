@@ -555,20 +555,63 @@ function formulaCount(m){
   m.atoms.forEach(function(a){ c[a.e]=(c[a.e]||0)+1; });
   return Object.keys(c).map(function(k){ return k+(c[k]>1?c[k]:''); }).join(' + ');
 }
-/* 분자를 실제 구조대로 그린다 (중심 원자에서 결합선이 뻗는다) */
-function drawMolecule(c, m, cx, cy, L, grow){
-  var pos=m.atoms.map(function(a){ return {x:cx+a.x*L*grow, y:cy+a.y*L*grow, e:a.e}; });
-  /* 결합선 (2중·3중은 나란한 선으로) */
+/* 원자 한 개: 입체 구슬 + 반사광 + 기호 */
+function drawAtomBall(c, x, y, e, a){
+  var r=14+RAD[e]*0.16;
+  c.save(); c.globalAlpha=(a==null?1:a);
+  var g=c.createRadialGradient(x-r*0.38,y-r*0.42,r*0.08,x,y,r);
+  g.addColorStop(0,'#ffffff'); g.addColorStop(0.3,CPK[e]); g.addColorStop(1,shade(CPK[e]));
+  c.fillStyle=g;
+  c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill();
+  c.strokeStyle='rgba(23,50,56,0.75)'; c.lineWidth=2; c.stroke();
+  /* 가장자리 반사(아래쪽 되비침) */
+  c.strokeStyle='rgba(255,255,255,0.25)'; c.lineWidth=2;
+  c.beginPath(); c.arc(x,y,r-3,0.3,Math.PI-0.3); c.stroke();
+  /* 반짝이는 점 */
+  c.fillStyle='rgba(255,255,255,0.8)';
+  c.beginPath(); c.ellipse(x-r*0.4,y-r*0.48,r*0.24,r*0.14,-0.6,0,Math.PI*2); c.fill();
+  c.fillStyle= (e==='H') ? '#173238' : '#ffffff';
+  c.font="700 "+Math.round(r*0.95)+"px 'Space Grotesk',sans-serif";
+  c.textAlign='center';
+  c.fillText(e, x, y+r*0.34);
+  c.restore();
+}
+/* 막대 결합 한 줄: 어두운 테두리 + 밝은 줄로 둥근 막대처럼 */
+function stick(c, x1,y1,x2,y2, w){
+  c.lineCap='round';
+  c.strokeStyle='#22323a'; c.lineWidth=w+2;
+  c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2,y2); c.stroke();
+  c.strokeStyle='#6f8189'; c.lineWidth=w-1.5;
+  c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2,y2); c.stroke();
+  c.strokeStyle='rgba(255,255,255,0.45)'; c.lineWidth=Math.max(1,w*0.3);
+  var dx=x2-x1, dy=y2-y1, len=Math.sqrt(dx*dx+dy*dy)||1, ox=-dy/len*w*0.22, oy=dx/len*w*0.22;
+  c.beginPath(); c.moveTo(x1+ox,y1+oy); c.lineTo(x2+ox,y2+oy); c.stroke();
+  c.lineCap='butt';
+}
+/* 분자를 실제 구조대로 그린다 (중심 원자에서 결합선이 뻗는다)
+   from 이 있으면 떨어진 자리(from)에서 실제 자리로 grow 만큼 모여든다 */
+function drawMolecule(c, m, cx, cy, L, grow, from){
+  var pos=m.atoms.map(function(a,i){
+    var tx=cx+a.x*L, ty=cy+a.y*L;
+    if(from){ var f=from[i]; return {x:f.x+(tx-f.x)*grow, y:f.y+(ty-f.y)*grow, e:a.e}; }
+    return {x:cx+a.x*L*grow, y:cy+a.y*L*grow, e:a.e};
+  });
+  var bondA=from ? Math.max(0,(grow-0.55)/0.45) : 1;
+  c.save(); c.globalAlpha=bondA;
+  /* 결합선 (2중·3중은 나란한 막대로) */
   m.bonds.forEach(function(b){
     var p=pos[b[0]], q=pos[b[1]], order=b[2], style=b[3];
     var dx=q.x-p.x, dy=q.y-p.y, len=Math.sqrt(dx*dx+dy*dy)||1;
     var nx=-dy/len, ny=dx/len;
     if(style==='w'){                 /* 앞으로 튀어나온 결합 */
-      c.fillStyle='#2b3a40';
+      var wg=c.createLinearGradient(p.x,p.y,q.x,q.y);
+      wg.addColorStop(0,'#2b3a40'); wg.addColorStop(1,'#56666d');
+      c.fillStyle=wg;
       c.beginPath();
       c.moveTo(p.x+nx*2, p.y+ny*2); c.lineTo(p.x-nx*2, p.y-ny*2);
       c.lineTo(q.x-nx*9, q.y-ny*9); c.lineTo(q.x+nx*9, q.y+ny*9);
       c.closePath(); c.fill();
+      c.strokeStyle='#1d2a30'; c.lineWidth=1.2; c.stroke();
       return;
     }
     if(style==='d'){                 /* 뒤로 들어간 결합 */
@@ -585,29 +628,17 @@ function drawMolecule(c, m, cx, cy, L, grow){
       return;
     }
     var gap=5;
-    c.strokeStyle='#2b3a40'; c.lineWidth=5; c.lineCap='round';
     for(var k=0;k<order;k++){
       var off=(k-(order-1)/2)*gap*2;
-      c.beginPath();
-      c.moveTo(p.x+nx*off, p.y+ny*off);
-      c.lineTo(q.x+nx*off, q.y+ny*off);
-      c.stroke();
+      stick(c, p.x+nx*off, p.y+ny*off, q.x+nx*off, q.y+ny*off, order>1?6:8);
     }
-    c.lineCap='butt';
   });
-  /* 원자 (실제 크기 비율) */
-  pos.forEach(function(p){
-    var r=14+RAD[p.e]*0.16;
-    var g=c.createRadialGradient(p.x-r*0.35,p.y-r*0.35,r*0.1,p.x,p.y,r);
-    g.addColorStop(0,'#ffffff'); g.addColorStop(0.35,CPK[p.e]); g.addColorStop(1,shade(CPK[p.e]));
-    c.fillStyle=g;
-    c.beginPath(); c.arc(p.x,p.y,r,0,Math.PI*2); c.fill();
-    c.strokeStyle='#173238'; c.lineWidth=2.5; c.stroke();
-    c.fillStyle= (p.e==='H') ? '#173238' : '#ffffff';
-    c.font="700 "+Math.round(r*0.95)+"px 'Space Grotesk',sans-serif";
-    c.textAlign='center';
-    c.fillText(p.e, p.x, p.y+r*0.34);
-  });
+  c.restore();
+  /* 원자 (실제 크기 비율): 뒤로 들어간 원자를 먼저 */
+  var order=pos.map(function(p,i){ return i; });
+  m.bonds.forEach(function(b){ if(b[3]==='d'){ order.splice(order.indexOf(b[1]),1); order.unshift(b[1]); } });
+  m.bonds.forEach(function(b){ if(b[3]==='w'){ order.splice(order.indexOf(b[1]),1); order.push(b[1]); } });
+  order.forEach(function(i){ drawAtomBall(c, pos[i].x, pos[i].y, pos[i].e, 1); });
   return pos;
 }
 function shade(hex){
@@ -633,32 +664,63 @@ MOLS.forEach(function(m,i){
   row.appendChild(b);
 });
 
+var molBg=null;
+function molBackground(){
+  molBg=document.createElement('canvas'); molBg.width=440; molBg.height=316;
+  var c=molBg.getContext('2d');
+  var g=c.createRadialGradient(220,150,20,220,150,300);
+  g.addColorStop(0,'#ffffff'); g.addColorStop(0.7,'#eef6f5'); g.addColorStop(1,'#dfebe9');
+  c.fillStyle=g; c.fillRect(0,0,440,316);
+  /* 멀리 떠다니는 다른 분자들 (흐리게) */
+  var far=[[38,92,6],[70,250,5],[396,214,7],[360,60,4],[30,180,4],[410,280,5],[120,40,3],[318,268,4],[400,140,3],[96,140,3]];
+  far.forEach(function(f,i){
+    c.fillStyle='rgba(47,143,157,0.10)';
+    c.beginPath(); c.arc(f[0],f[1],f[2],0,Math.PI*2); c.fill();
+    c.beginPath(); c.arc(f[0]+f[2]*1.3,f[1]-f[2]*0.6,f[2]*0.6,0,Math.PI*2); c.fill();
+    if(i%2) { c.beginPath(); c.arc(f[0]-f[2]*1.3,f[1]-f[2]*0.6,f[2]*0.6,0,Math.PI*2); c.fill(); }
+  });
+}
+function sepSpots(m){
+  var n=m.atoms.length;
+  return m.atoms.map(function(a,i){
+    var ang=i*Math.PI*2/n - Math.PI/2;
+    return {x:220+Math.cos(ang)*112, y:162+Math.sin(ang)*84};
+  });
+}
 function draw(){
   var m=MOLS[mIdx];
   ctx.clearRect(0,0,440,400);
-  ctx.fillStyle='#f7fbfa'; ctx.fillRect(0,0,440,316);
+  if(!molBg) molBackground();
+  ctx.drawImage(molBg,0,0);
+  var L=86, from=sepSpots(m);
+
+  /* 바닥 그림자: 분자가 떠 있는 느낌 */
+  var sw=(grow<0.02?150:110+20*m.atoms.length);
+  var sg=ctx.createRadialGradient(220,272,4,220,272,sw);
+  sg.addColorStop(0,'rgba(23,50,56,0.14)'); sg.addColorStop(1,'rgba(23,50,56,0)');
+  ctx.save(); ctx.translate(220,272); ctx.scale(1,0.12); ctx.translate(-220,-272);
+  ctx.fillStyle=sg; ctx.beginPath(); ctx.arc(220,272,sw,0,Math.PI*2); ctx.fill(); ctx.restore();
 
   if(grow<0.02){
-    /* 결합 전: 원자들이 따로 떨어져 있다 */
-    var n=m.atoms.length;
-    m.atoms.forEach(function(a,i){
-      var ang=i*Math.PI*2/n - Math.PI/2;
-      var x=220+Math.cos(ang)*112, y=162+Math.sin(ang)*84;
-      var r=14+RAD[a.e]*0.16;
-      var g=ctx.createRadialGradient(x-r*0.35,y-r*0.35,r*0.1,x,y,r);
-      g.addColorStop(0,'#ffffff'); g.addColorStop(0.35,CPK[a.e]); g.addColorStop(1,shade(CPK[a.e]));
-      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
-      ctx.strokeStyle='#173238'; ctx.lineWidth=2.5; ctx.stroke();
-      ctx.fillStyle=(a.e==='H')?'#173238':'#ffffff';
-      ctx.font="700 "+Math.round(r*0.95)+"px 'Space Grotesk',sans-serif"; ctx.textAlign='center';
-      ctx.fillText(a.e, x, y+r*0.34);
+    /* 결합 전: 원자들이 따로 떨어져 있다 — 가운데로 끌리는 점선 화살표 */
+    ctx.strokeStyle='rgba(217,142,59,0.55)'; ctx.lineWidth=2; ctx.setLineDash([4,5]);
+    from.forEach(function(p,i){
+      var r=14+RAD[m.atoms[i].e]*0.16;
+      var dx=220-p.x, dy=162-p.y, d=Math.sqrt(dx*dx+dy*dy)||1;
+      var sx=p.x+dx/d*(r+6), sy=p.y+dy/d*(r+6), ex=p.x+dx/d*(d*0.55), ey=p.y+dy/d*(d*0.55);
+      ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(ex,ey); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle='rgba(217,142,59,0.7)';
+      ctx.beginPath(); ctx.moveTo(ex+dx/d*7,ey+dy/d*7); ctx.lineTo(ex-dy/d*5,ey+dx/d*5); ctx.lineTo(ex+dy/d*5,ey-dx/d*5); ctx.closePath(); ctx.fill();
+      ctx.setLineDash([4,5]);
     });
-    ctx.fillStyle='#8ea6a6'; ctx.font="600 20px 'Noto Sans KR',sans-serif"; ctx.textAlign='center';
+    ctx.setLineDash([]);
+    m.atoms.forEach(function(a,i){ drawAtomBall(ctx, from[i].x, from[i].y, a.e, 1); });
+    ctx.fillStyle='#6f8a8a'; ctx.font="600 20px 'Noto Sans KR',sans-serif"; ctx.textAlign='center';
     ctx.fillText('아직 따로 떨어진 원자들', 220, 296);
   }else{
-    /* 결합 후: 실제 구조로 모인다 */
-    var L=86;
-    var pos=drawMolecule(ctx, m, 220, 162, L, 1);
+    /* 결합 중·후: 떨어진 자리에서 실제 구조로 모인다 */
+    var pos=drawMolecule(ctx, m, 220, 162, L, Math.min(1,grow), revealed?null:from);
     /* 결합각 표시 */
     if(revealed && m.angle!=='—' && m.atoms.length>=3){
       var c0=pos[0], a1=pos[1], a2=pos[2];
@@ -666,10 +728,16 @@ function draw(){
       var d=th2-th1;
       while(d>Math.PI) d-=Math.PI*2;
       while(d<-Math.PI) d+=Math.PI*2;
+      ctx.fillStyle='rgba(217,142,59,0.16)';
+      ctx.beginPath(); ctx.moveTo(c0.x,c0.y); ctx.arc(c0.x,c0.y,46,th1,th1+d,d<0); ctx.closePath(); ctx.fill();
       ctx.strokeStyle='#d98e3b'; ctx.lineWidth=3;
       ctx.beginPath(); ctx.arc(c0.x,c0.y,46,th1,th1+d,d<0); ctx.stroke();
+      drawAtomBall(ctx, c0.x, c0.y, c0.e, 1);   /* 중심 원자는 부채꼴 위로 */
       ctx.fillStyle='#a86825'; ctx.font="700 20px 'IBM Plex Mono',monospace"; ctx.textAlign='center';
-      ctx.fillText(m.angle, c0.x, c0.y+ (m.n==='물' ? -58 : 74));
+      var ay=c0.y+ (m.n==='물' ? -58 : 74);
+      ctx.strokeStyle='rgba(255,255,255,0.9)'; ctx.lineWidth=5; ctx.lineJoin='round';
+      ctx.strokeText(m.angle, c0.x, ay);
+      ctx.fillText(m.angle, c0.x, ay);
     }
   }
 

@@ -561,17 +561,39 @@ function renderTable(){
 
 /* ---- 분자 그리기 ---- */
 var canvas=document.getElementById('molCanvas'), ctx=canvas.getContext('2d');
-function drawAtom(x,y,r,sym){
-  ctx.fillStyle=COLORS[sym]||'#999';
-  ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
-  ctx.strokeStyle='rgba(23,50,56,.35)'; ctx.lineWidth=1.4; ctx.stroke();
+/* 색을 밝게/어둡게 */
+function shadeHex(hex, f){
+  var n=parseInt(hex.slice(1),16), r=n>>16, g=(n>>8)&255, b=n&255;
+  function m(c){ return Math.round(f>=0 ? c+(255-c)*f : c*(1+f)); }
+  return 'rgb('+m(r)+','+m(g)+','+m(b)+')';
+}
+/* 원자 공 그림은 (원소, 반지름)마다 한 번만 만들어 재사용 */
+var ATOM_SPR={};
+function atomSprite(sym, r){
+  var key=sym+'_'+Math.round(r*2);
+  if(ATOM_SPR[key]) return ATOM_SPR[key];
+  var base=COLORS[sym]||'#999999';
+  var d=Math.ceil(r*2+8), sc=document.createElement('canvas'); sc.width=sc.height=d*2;
+  var g=sc.getContext('2d'); g.scale(2,2); var m=d/2;
+  g.fillStyle='rgba(23,50,56,0.20)'; g.beginPath(); g.ellipse(m+r*0.12,m+r*0.2,r*1.0,r*0.98,0,0,Math.PI*2); g.fill();
+  var gr=g.createRadialGradient(m-r*0.38,m-r*0.42,r*0.08,m,m,r);
+  gr.addColorStop(0,shadeHex(base,0.65)); gr.addColorStop(0.45,base); gr.addColorStop(1,shadeHex(base,-0.45));
+  g.fillStyle=gr; g.beginPath(); g.arc(m,m,r,0,Math.PI*2); g.fill();
+  g.strokeStyle='rgba(23,50,56,.30)'; g.lineWidth=1.1; g.stroke();
+  /* 반사광 */
+  g.fillStyle='rgba(255,255,255,0.7)'; g.beginPath(); g.ellipse(m-r*0.36,m-r*0.44,r*0.30,r*0.17,-0.6,0,Math.PI*2); g.fill();
   if(r>=9){
-    ctx.fillStyle = (sym==='H'||sym==='S')?'#2a3b40':'#fff';
-    ctx.font="700 "+Math.round(r*1.05)+"px 'Space Grotesk',sans-serif";
-    ctx.textAlign='center'; ctx.textBaseline='middle';
-    ctx.fillText(sym, x, y+1);
-    ctx.textBaseline='alphabetic';
+    var dark=(sym==='H'||sym==='S');
+    g.font="700 "+Math.round(r*1.0)+"px 'Space Grotesk',sans-serif"; g.textAlign='center'; g.textBaseline='middle';
+    if(!dark){ g.fillStyle='rgba(0,0,0,0.25)'; g.fillText(sym, m+0.6, m+1.6); }
+    g.fillStyle = dark?'#2a3b40':'#fff';
+    g.fillText(sym, m, m+1);
   }
+  sc.dw=d; ATOM_SPR[key]=sc; return sc;
+}
+function drawAtom(x,y,r,sym){
+  var sp=atomSprite(sym,r);
+  ctx.drawImage(sp, x-sp.dw/2, y-sp.dw/2, sp.dw, sp.dw);
 }
 /* 구조 좌표의 경계 상자 */
 function structBox(st){
@@ -589,27 +611,38 @@ function drawOneMolecule(st,cx,cy,boxW,boxH){
   var k=Math.min(boxW/(bb.w+pad*2), boxH/(bb.h+pad*2));
   function P(i){ return [cx+(st.a[i][1]-bb.cx)*k, cy+(st.a[i][2]-bb.cy)*k]; }
 
-  /* 분자 하나의 경계 */
+  /* 분자 하나의 경계: 유리 같은 둥근 상자 */
   var bw=(bb.w+pad*1.5)*k, bh=(bb.h+pad*1.5)*k, rr=Math.min(bw,bh)*0.22;
-  ctx.fillStyle='rgba(47,143,157,0.06)'; ctx.strokeStyle='rgba(47,143,157,0.30)';
-  ctx.lineWidth=1.5; ctx.setLineDash([4,3]);
+  var gx=ctx.createLinearGradient(0,cy-bh/2,0,cy+bh/2);
+  gx.addColorStop(0,'rgba(255,255,255,0.85)'); gx.addColorStop(1,'rgba(214,234,236,0.65)');
+  ctx.fillStyle='rgba(23,50,56,0.07)';
+  ctx.beginPath(); ctx.ellipse(cx, cy+bh/2+3, bw*0.42, Math.max(3,bh*0.05), 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle=gx; ctx.strokeStyle='rgba(47,143,157,0.38)';
+  ctx.lineWidth=1.4; ctx.setLineDash([5,4]);
   ctx.beginPath();
   if(ctx.roundRect) ctx.roundRect(cx-bw/2, cy-bh/2, bw, bh, rr);
   else ctx.rect(cx-bw/2, cy-bh/2, bw, bh);
   ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+  /* 위쪽 반사띠 */
+  ctx.strokeStyle='rgba(255,255,255,0.9)'; ctx.lineWidth=2; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(cx-bw/2+rr, cy-bh/2+4); ctx.lineTo(cx-bw/2+rr+bw*0.28, cy-bh/2+4); ctx.stroke();
 
-  /* 결합 */
-  ctx.strokeStyle='#8fa3a8'; ctx.lineWidth=Math.max(1.6, k*0.10); ctx.lineCap='round';
+  /* 결합: 원통처럼 (어두운 테 + 밝은 심) */
+  var bwid=Math.max(2.2, k*0.12);
   for(var i=0;i<st.b.length;i++){
     var e=st.b[i], p=P(e[0]), q=P(e[1]);
     var dx=q[0]-p[0], dy=q[1]-p[1], L=Math.hypot(dx,dy)||1;
-    var nx=-dy/L, ny=dx/L, off=(e[2]===2)?Math.max(2.6,k*0.14):0;
+    var nx=-dy/L, ny=dx/L, off=(e[2]===2)?Math.max(2.8,k*0.15):0;
     var shifts=(e[2]===2)?[off,-off]:[0];
+    var ww=(e[2]===2)?bwid*0.75:bwid;
     for(var s=0;s<shifts.length;s++){
-      ctx.beginPath();
-      ctx.moveTo(p[0]+nx*shifts[s], p[1]+ny*shifts[s]);
-      ctx.lineTo(q[0]+nx*shifts[s], q[1]+ny*shifts[s]);
-      ctx.stroke();
+      var x0=p[0]+nx*shifts[s], y0=p[1]+ny*shifts[s], x1=q[0]+nx*shifts[s], y1=q[1]+ny*shifts[s];
+      ctx.strokeStyle='#6f8489'; ctx.lineWidth=ww+1.6;
+      ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke();
+      ctx.strokeStyle='#b9c7ca'; ctx.lineWidth=ww;
+      ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke();
+      ctx.strokeStyle='rgba(255,255,255,0.75)'; ctx.lineWidth=Math.max(0.8,ww*0.3);
+      ctx.beginPath(); ctx.moveTo(x0-nx*ww*0.22,y0-ny*ww*0.22); ctx.lineTo(x1-nx*ww*0.22,y1-ny*ww*0.22); ctx.stroke();
     }
   }
   ctx.lineCap='butt';
@@ -620,9 +653,34 @@ function drawOneMolecule(st,cx,cy,boxW,boxH){
     drawAtom(pt[0], pt[1], Math.max(4, k*(sym==='H'?0.22:0.31)), sym);
   }
 }
+var MOL_BG=null;
+function molBg(W,H){
+  if(MOL_BG) return MOL_BG;
+  MOL_BG=document.createElement('canvas'); MOL_BG.width=W; MOL_BG.height=H; var g=MOL_BG.getContext('2d');
+  var bg=g.createRadialGradient(W/2,H*0.5,30,W/2,H*0.5,W*0.75);
+  bg.addColorStop(0,'#fbfdfc'); bg.addColorStop(1,'#e2ebe8');
+  g.fillStyle=bg; g.fillRect(0,0,W,H);
+  /* 옅은 육각 무늬(분자 모형 판) */
+  g.strokeStyle='rgba(47,143,157,0.06)'; g.lineWidth=1;
+  var hr=16, hw=hr*Math.sqrt(3);
+  for(var yy=0, row=0; yy<H+hr; yy+=hr*1.5, row++){
+    for(var xx=(row%2?hw/2:0); xx<W+hw; xx+=hw){
+      g.beginPath();
+      for(var t=0;t<6;t++){ var an=Math.PI/6+t*Math.PI/3; var px=xx+Math.cos(an)*hr, py=yy+Math.sin(an)*hr; if(t===0) g.moveTo(px,py); else g.lineTo(px,py); }
+      g.closePath(); g.stroke();
+    }
+  }
+  /* 머리 띠 · 아래 띠 */
+  g.fillStyle='rgba(255,255,255,0.86)'; g.fillRect(0,0,W,86);
+  g.fillStyle='rgba(23,50,56,0.07)'; g.fillRect(0,86,W,1);
+  g.fillStyle='rgba(255,255,255,0.86)'; g.fillRect(0,H-54,W,54);
+  g.fillStyle='rgba(23,50,56,0.07)'; g.fillRect(0,H-54,W,1);
+  return MOL_BG;
+}
 function draw(){
   var W=canvas.width, H=canvas.height;
   ctx.clearRect(0,0,W,H);
+  ctx.drawImage(molBg(W,H),0,0);
   ctx.fillStyle='#173238'; ctx.font="700 27px 'Space Grotesk',sans-serif"; ctx.textAlign='center';
   ctx.fillText(label(), W/2, 34);
   ctx.font="600 15px 'Noto Sans KR',sans-serif"; ctx.fillStyle='#4a636a';
@@ -633,7 +691,7 @@ function draw(){
   /* 분자를 개수만큼 배치 */
   var cols = count<=1?1:(count<=4?2:3);
   var rows = Math.ceil(count/cols);
-  var areaTop=88, areaBottom=H-58;
+  var areaTop=94, areaBottom=H-62;
   var cellW=W/cols, cellH=(areaBottom-areaTop)/rows;
   for(var i=0;i<count;i++){
     var r=Math.floor(i/cols), c0=i%cols;
