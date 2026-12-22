@@ -430,6 +430,61 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 자세히 그리기) ================= */
+var G = (function(){
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ return 'rgba(' + hx(h).join(',') + ',' + a.toFixed(3) + ')'; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.setLineDash([]); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); c.lineJoin = 'miter'; }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 330 보다 좁으면 그림째 줄이고, 560 이상이면 그림과 값을 옆으로 나란히 놓는다 */
+  function stage(c, W, H, h1, fn){
+    var z = W < 330 ? W / 330 : 1; c.save(); c.scale(z, z); W /= z; H /= z;
+    var wide = W >= 560, L = {W:W, H:H, wide:wide, pw:wide ? Math.round(W * .56) : W, ph:wide ? H : h1, ix:wide ? Math.round(W * .56) + 4 : 12, iy:wide ? 16 : h1 + 4}; L.iw = W - L.ix - 12;
+    fn(L); c.restore();
+  }
+  /* 실험대: yb 아래는 책상, 위는 옅은 타일 벽 */
+  function bench(c, W, H, yb){
+    c.fillStyle = lg(c, 0, 0, 0, yb, [0, '#F5F9FD', 1, '#E3ECF5']); c.fillRect(0, 0, W, yb);
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1.5; c.beginPath();
+    for (var y = yb - 46; y > 0; y -= 46){ c.moveTo(0, y); c.lineTo(W, y); } for (var x = 34; x < W; x += 68){ c.moveTo(x, 0); c.lineTo(x, yb); } c.stroke();
+    c.fillStyle = lg(c, 0, yb, 0, H, [0, '#E9EEF3', 1, '#D9E1EA']); c.fillRect(0, yb, W, H - yb);
+    c.fillStyle = '#FFFFFF'; c.fillRect(0, yb, W, 2); c.fillStyle = 'rgba(74,88,104,.18)'; c.fillRect(0, yb + 2, W, 1.5);
+  }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.9)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  var spr = {};
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + .5, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#FFFFFF'});
+    c.globalAlpha = 1;
+  }
+  function arr(c, x1, y1, x2, y2, col, w, h){
+    var L = Math.hypot(x2 - x1, y2 - y1); if (L < 1) return; h = Math.min(h || 7 + (w || 2) * 1.6, L); var a = Math.atan2(y2 - y1, x2 - x1), bx = x2 - Math.cos(a) * h * .8, by = y2 - Math.sin(a) * h * .8;
+    c.strokeStyle = c.fillStyle = col; c.lineWidth = w || 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(bx, by); c.stroke(); c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - .42), y2 - h * Math.sin(a - .42)); c.lineTo(x2 - h * Math.cos(a + .42), y2 - h * Math.sin(a + .42)); c.closePath(); c.fill();
+  }
+  function wire(c, pts, col, w){ w = w || 4; c.lineJoin = 'round'; line(c, pts, mix(col, '#101820', .35), w); line(c, pts, col, w * .66); line(c, pts.map(function(q){ return [q[0] - w * .12, q[1] - w * .14]; }), mix(col, '#FFFFFF', .55), w * .2); c.lineJoin = 'miter'; }
+  return {hx:hx, mix:mix, rgba:rgba, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, stage:stage, bench:bench, sheet:sheet, shadow:shadow, spr:spr, ball:ball, arr:arr, wire:wire};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var MID = [{name:'없음', short:'없음', ang:null}, {name:'22.5° 편광판', short:'22.5°', ang:22.5}, {name:'45° 편광판', short:'45°', ang:45}, {name:'67.5° 편광판', short:'67.5°', ang:67.5},
@@ -443,7 +498,7 @@ var LAB = (function(){
         return {I1:I1, I2:I2, I3:I3, pol:pol};
       }
       return {
-        sceneHeight: 360,
+        sceneHeight: function(w){ return w < 330 ? Math.round(420 * w / 330) : w < 560 ? 420 : 340; },
         idle: '가운데 소자와 분석 편광판 각도를 정한 뒤 <b>빛 통과시키기</b>를 누르세요.',
         shortHint: '가운데 "없음"으로 각도를 네 가지 이상 바꿔 기록하고, 90°에서 가운데 판을 넣어 보세요.',
         params: [
@@ -451,35 +506,33 @@ var LAB = (function(){
           {key:'th', type:'range', label:'분석 편광판 각도 θ (첫 판 = 0°)', min:0, max:180, step:15, value:90, fmt:function(v){ return f(v, 0) + '°'; }}
         ],
         compute: function(p){ var r = calc(p.m, p.th); r.bit = r.I3 > 0.25 + 1e-9 ? 1 : r.I3 < 0.05 ? 0 : -1; return r; },
-        draw: function(c, W, H, p, r, tau){
-          var cy = H / 2 - 20, xs = [30, W * 0.28, W * 0.52, W * 0.76, W - 30], k = r ? Math.min(1, tau / 0.8) : 0, R = Math.min(56, W * 0.08);
-          var res = r || calc(p.m, p.th), I = [1, res.I1, res.I2, res.I3], dirs = [null, 0, res.pol, p.th];
-          var midDy = W < 560 ? 24 : 0; /* 좁은 화면: 가운데 이름표를 한 줄 아래로 */
-          function plate(x, a, lab, lc){
-            c.fillStyle = lc ? 'rgba(170,150,220,.35)' : 'rgba(92,107,122,.12)'; c.beginPath(); c.arc(x, cy, R, 0, Math.PI * 2); c.fill();
-            c.strokeStyle = '#5C6B7A'; c.lineWidth = 1.5; c.stroke();
-            if (!lc) for (var i = -3; i <= 3; i++){
-              var ux = Math.sin(rad(a)), uy = -Math.cos(rad(a)), off = i * R / 4, L = Math.sqrt(Math.max(0, R * R - off * off));
-              var ox = x - uy * off, oy = cy + ux * off;
-              seg(c, ox - ux * L, oy - uy * L, ox + ux * L, oy + uy * L, '#5C6B7A', 1.2);
-            }
-            txt(c, lab, x, cy + R + 24 + (x === xs[2] ? midDy : 0), {align:'center', bold:true});
-          }
-          function beam(x1, x2, inten, a, vis){
-            if (vis <= 0) return; var xe = x1 + (x2 - x1) * vis;
-            c.globalAlpha = 0.25 + 0.75 * inten; seg(c, x1, cy, xe, cy, '#E8B820', 2 + 16 * inten); c.globalAlpha = 1;
-            if (inten > 0.005 && a != null){ var mx = (x1 + xe) / 2, L = 12 + 30 * inten; arrow(c, mx, cy, mx + L * Math.sin(rad(a)), cy - L * Math.cos(rad(a)), PAL[1], 2.5); arrow(c, mx, cy, mx - L * Math.sin(rad(a)), cy + L * Math.cos(rad(a)), PAL[1], 2.5); }
-          }
-          var seq = r ? [Math.min(1, k * 4), Math.min(1, Math.max(0, k * 4 - 1)), Math.min(1, Math.max(0, k * 4 - 2)), Math.min(1, Math.max(0, k * 4 - 3))] : [1, 0, 0, 0];
-          beam(xs[0], xs[1], 1, null, seq[0]); beam(xs[1], xs[2], I[1] * 2, 0, seq[1]); beam(xs[2], xs[3], I[2] * 2, dirs[2], seq[2]); beam(xs[3], xs[4], I[3] * 2, p.th, seq[3]);
-          plate(xs[1], 0, '편광판 0°');
-          if (MID[p.m].ang != null) plate(xs[2], MID[p.m].ang, MID[p.m].short);
-          else if (MID[p.m].lc != null) plate(xs[2], 0, MID[p.m].short, true);
-          else txt(c, '(비어 있음)', xs[2], cy + R + 24 + midDy, {align:'center', color:'#8C99A8'});
-          plate(xs[3], p.th, '분석 ' + p.th + '°');
-          txt(c, '자연광', 30, cy - 30, {color:'#4A5868'});
-          if (r && tau > 0.8) txt(c, '최종 세기 I = ' + f(r.I3 * 100, 1) + ' % (처음 대비)', 20, H - 14, {bold:true, color:PAL[0]});
-        },
+        draw: function(c, W, H, p, r, tau){ G.stage(c, W, H, 256, function(L){
+          var w = L.pw, cy = L.wide ? 134 : 116, yb = cy + 82, k = r ? Math.min(1, tau / .8) : 0, R = 44, RX = 20, M = MID[p.m], res = r || calc(p.m, p.th), xs = [37, w * .295, w * .535, w * .775, w - 18], I = [1, res.I1, res.I2, res.I3], none = M.ang == null && M.lc == null;
+          G.bench(c, L.W, L.H, yb - 6); G.rr(c, 8, yb, w - 16, 10, 4); c.fillStyle = G.lg(c, 0, yb, 0, yb + 10, [0, '#F0F3F6', .5, '#B9C4D0', 1, '#74828F']); c.fill();
+          var sq = [0, 1, 2, 3].map(function(i){ return r ? Math.min(1, Math.max(0, k * 4 - i)) : i ? 0 : 1; });
+          function post(x){ c.fillStyle = G.lg(c, x - 3, 0, x + 3, 0, [0, '#74828F', .4, '#F0F3F6', 1, '#74828F']); c.fillRect(x - 3, cy + R, 6, yb - cy - R); G.rr(c, x - 11, yb - 6, 22, 8, 3); c.fillStyle = '#4A5868'; c.fill(); }
+          function beam(x1, x2, v, vis){ if (vis <= 0) return; var xe = x1 + (x2 - x1) * vis; if (v < .004){ return; } c.globalAlpha = .18 + .72 * v; c.fillStyle = G.lg(c, 0, cy - 15, 0, cy + 15, [0, 'rgba(245,196,40,.15)', .5, '#FFD84D', 1, 'rgba(245,196,40,.15)']); c.fillRect(x1, cy - 15, xe - x1, 30); c.globalAlpha = 1; }
+          /* 편광 화살표도 판과 같은 비스듬한 시점으로 그린다 */
+          function pol(x, a, v, col){ if (v < .004) return; var q = 10 + 26 * v, dx = Math.sin(rad(a)) * q * .5, dy = -Math.cos(rad(a)) * q; G.arr(c, x, cy, x + dx, cy + dy, col || PAL[1], 2.6, 8); G.arr(c, x, cy, x - dx, cy - dy, col || PAL[1], 2.6, 8); }
+          function plate(x, a, tint){ post(x); G.ell(c, x + 4, cy, RX + 5, R + 5); c.fillStyle = '#33404D'; c.fill(); G.ell(c, x, cy, RX + 5, R + 5); c.fillStyle = G.lg(c, x - RX, cy - R, x + RX, cy + R, [0, '#8696A6', .5, '#5B6C7E', 1, '#33404D']); c.fill(); G.ell(c, x, cy, RX, R); c.fillStyle = tint; c.fill(); c.save(); G.ell(c, x, cy, RX, R); c.clip(); c.translate(x, cy); c.scale(RX / R, 1); c.rotate(rad(a)); c.strokeStyle = 'rgba(38,49,61,.7)'; c.lineWidth = 1.8; c.beginPath(); for (var i = -4; i <= 4; i++){ c.moveTo(i * 9.6, -R - 4); c.lineTo(i * 9.6, R + 4); } c.stroke(); c.restore(); var ux = Math.sin(rad(a)), uy = -Math.cos(rad(a)); [1, -1].forEach(function(s){ G.ball(c, x + ux * s * (RX + 2.5), cy + uy * s * (R + 2.5), 3.6, '#F2B233'); }); }
+          /* 화면: 마지막에 닿는 밝기 */
+          var last = sq[3] >= 1 ? I[3] : 0; post(xs[4]); G.rr(c, xs[4] - 7, cy - 52, 14, 104, 3); c.fillStyle = G.lg(c, xs[4] - 7, 0, xs[4] + 7, 0, [0, '#2B3646', 1, '#141C28']); c.fill(); if (last > .003){ c.fillStyle = G.rg(c, xs[4] - 4, cy, 1, 30, [0, 'rgba(255,236,150,' + Math.min(1, .25 + last * 1.6) + ')', 1, 'rgba(255,216,77,0)']); G.ell(c, xs[4] - 4, cy, 12, 32); c.fill(); }
+          beam(xs[3], xs[4] - 6, I[3] * 2, sq[3]); if (sq[3] > .8 && !(!r)) pol((xs[3] + xs[4]) / 2 + 6, p.th, I[3] * 2);
+          plate(xs[3], p.th, 'rgba(196,212,226,.88)'); beam(xs[2], xs[3] - RX, I[2] * 2, sq[2]);
+          if (M.ang != null) plate(xs[2], M.ang, 'rgba(196,212,226,.88)');
+          else if (M.lc != null){ var x = xs[2], hw = 24; post(x); G.rr(c, x - hw, cy - R - 2, hw * 2, R * 2 + 4, 4); c.fillStyle = 'rgba(198,184,236,.8)'; c.fill(); [[-hw], [hw - 5]].forEach(function(q){ c.fillStyle = G.lg(c, 0, cy - R, 0, cy + R, [0, 'rgba(226,240,250,.95)', 1, 'rgba(150,182,206,.95)']); c.fillRect(x + q[0], cy - R - 2, 5, R * 2 + 4); }); c.strokeStyle = '#7657B3'; c.lineWidth = 1.2; G.rr(c, x - hw, cy - R - 2, hw * 2, R * 2 + 4, 4); c.stroke();
+            for (var j = 0; j < 4; j++) for (var i = 0; i < 4; i++){ var a = M.lc ? i / 3 * 90 : 0, bx = x - 13.5 + i * 9, by = cy - 30 + j * 20, dx = M.lc ? Math.sin(rad(a)) * 4 : 4.2, dy = M.lc ? -Math.cos(rad(a)) * 8 : 0; c.lineCap = 'round'; G.line(c, [[bx - dx, by - dy], [bx + dx, by + dy]], '#5E4390', 4); G.line(c, [[bx - dx * .7, by - dy * .7], [bx + dx * .5, by + dy * .5]], '#C9B8F0', 1.3); c.lineCap = 'butt'; }
+            G.wire(c, [[x - hw + 2, cy - R - 2], [x - hw + 2, cy - R - 16], [x - 7, cy - R - 16]], '#C8463D', 2.5); G.wire(c, [[x + hw - 2, cy - R - 2], [x + hw - 2, cy - R - 16], [x + 7, cy - R - 16]], '#3E5F8F', 2.5); G.line(c, M.lc ? [[x - 7, cy - R - 16], [x + 4, cy - R - 26]] : [[x - 7, cy - R - 16], [x + 7, cy - R - 16]], '#33404D', 3); }
+          beam(xs[1], none ? xs[3] - RX : xs[2] - (M.lc != null ? 24 : RX), I[1] * 2, none ? Math.min(1, (sq[1] + sq[2]) / 2) : sq[1]); if (sq[2] > .6) pol(none ? xs[2] : (xs[2] + xs[3]) / 2 + 3, res.pol, I[2] * 2); if (sq[1] > .8 && !none) pol((xs[1] + xs[2]) / 2, 0, 1);
+          plate(xs[1], 0, 'rgba(196,212,226,.88)'); beam(xs[0], xs[1] - RX, 1, sq[0]); var nx = (xs[0] + xs[1] - RX - 5) / 2 + 1; [0, 45, 90, 135].forEach(function(a){ pol(nx, a, .34, '#A86C00'); });
+          /* 등 */
+          G.shadow(c, 18, yb, 16, 3); c.fillStyle = '#5B6776'; c.fillRect(12, cy + 18, 8, yb - cy - 18); G.rr(c, 2, cy - 22, 26, 44, 8); c.fillStyle = G.lg(c, 0, cy - 22, 0, cy + 22, [0, '#33404D', .35, '#8696A6', 1, '#26313D']); c.fill(); c.beginPath(); c.moveTo(28, cy - 18); c.lineTo(35, cy - 24); c.lineTo(35, cy + 24); c.lineTo(28, cy + 18); c.closePath(); c.fillStyle = '#4A5868'; c.fill(); G.ell(c, 35, cy, 4, 22); c.fillStyle = '#FFF0B0'; c.fill();
+          G.tx(c, '자연광', 6, cy - 36, {size:13, bold:true, color:'#8A5A00'}); G.tx(c, '화면', w - 8, cy - 62, {size:13, bold:true, align:'right', color:'#33465A'});
+          var ly = yb + 28; G.tx(c, '편광판', xs[1], ly, {size:13, align:'center', bold:true}); G.tx(c, '0°', xs[1], ly + 18, {size:14, align:'center', color:'#33465A', bold:true}); G.tx(c, none ? '비어 있음' : M.lc != null ? '액정 셀' : '가운데 판', xs[2], ly, {size:13, align:'center', bold:!none, color:none ? '#6E7F90' : '#1E2833'}); if (!none) G.tx(c, M.lc != null ? (M.lc ? '전압 끔' : '전압 켬') : M.short, xs[2], ly + 18, {size:14, align:'center', color:M.lc != null ? '#5E4390' : '#33465A', bold:true}); G.tx(c, '분석판', xs[3], ly, {size:13, align:'center', bold:true}); G.tx(c, p.th + '°', xs[3], ly + 18, {size:14, align:'center', color:PAL[4], bold:true});
+          /* 단계별 세기 */
+          var ix = L.ix, y = L.iy + 4, iw = L.iw, nm = ['처음 빛', '첫 편광판 뒤', none ? '가운데 (없음)' : '가운데 뒤', '분석판 뒤']; G.sheet(c, ix, y, iw, 116); nm.forEach(function(s, i){ var yy = y + 8 + i * 26, on = !i || sq[i - 0] > 0 && r, v = I[i], bx = ix + 98, bw = iw - 98 - 68; G.tx(c, s, ix + 10, yy + 13, {size:13, base:'middle', color:'#33465A'}); G.rr(c, bx, yy + 4, bw, 17, 4); c.fillStyle = '#E3E9F0'; c.fill(); if (on && v > .002){ G.rr(c, bx, yy + 4, Math.max(3, bw * v), 17, 4); c.fillStyle = G.lg(c, 0, yy + 4, 0, yy + 21, [0, '#FFE58A', 1, '#E0A81C']); c.fill(); } G.tx(c, on ? f(v * 100, 1) + ' %' : '?', ix + iw - 10, yy + 13, {size:14, bold:true, base:'middle', align:'right'}); });
+          G.tx(c, r && tau > .8 ? '최종 세기 I = ' + f(r.I3 * 100, 1) + ' % (처음 대비)' : '노란 점은 편광판의 통과 방향입니다', ix + 2, y + 138, {bold:!!r, size:r ? 16 : 13, color:r ? PAL[0] : '#4A5868', max:iw});
+        }); },
         stats: function(p, r){
           return [['첫 편광판 뒤', f(r.I1 * 100, 1) + ' %'], ['가운데 소자 뒤', f(r.I2 * 100, 1) + ' % · 편광 ' + f(r.pol, 1) + '°'],
             ['분석판 뒤 (최종)', f(r.I3 * 100, 2) + ' %', PAL[0]], ['말뤼스 예측 ½·cos²θ (가운데 없을 때)', f(50 * Math.pow(Math.cos(p.th * Math.PI / 180), 2), 2) + ' %'],

@@ -430,6 +430,79 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 자세히 그리기) ================= */
+var G = (function(){
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ return 'rgba(' + hx(h).join(',') + ',' + a.toFixed(3) + ')'; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.setLineDash([]); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); c.lineJoin = 'miter'; }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  function wid(c, s, z, b){ c.font = (b ? '700 ' : '') + z + 'px ' + FONT; return c.measureText(s).width; }
+  /* 330 보다 좁으면 그림째 줄이고, 560 이상이면 그림과 값을 옆으로 나란히 놓는다 */
+  function stage(c, W, H, h1, fn){
+    var z = W < 330 ? W / 330 : 1; c.save(); c.scale(z, z); W /= z; H /= z;
+    var wide = W >= 560, L = {W:W, H:H, wide:wide, pw:wide ? Math.round(W * .56) : W, ph:wide ? H : h1, ix:wide ? Math.round(W * .56) + 4 : 12, iy:wide ? 16 : h1 + 4}; L.iw = W - L.ix - 12;
+    fn(L); c.restore();
+  }
+  function wall(c, W, H){ c.fillStyle = lg(c, 0, 0, 0, H, [0, '#F6FAFE', .6, '#EDF3F9', 1, '#E3EAF2']); c.fillRect(0, 0, W, H); }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.9)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  /* 값 표: [이름, 값, 색]. 아래 끝 y 를 돌려준다 */
+  function rows(c, x, y, w, list){
+    var h = 27; sheet(c, x, y, w, list.length * h + 8);
+    list.forEach(function(q, i){ var yy = y + 4 + i * h; if (i) line(c, [[x + 10, yy], [x + w - 10, yy]], '#E9EEF3', 1);
+      var vw = Math.min(wid(c, q[1], 15, true), w * .74); tx(c, q[0], x + 10, yy + 14, {base:'middle', size:14, color:'#4A5868', max:w - 32 - vw});
+      var lw = Math.min(wid(c, q[0], 14), w - 32 - vw); tx(c, q[1], x + w - 10, yy + 14, {base:'middle', align:'right', bold:true, color:q[2] || '#1E2833', max:w - 30 - lw}); });
+    return y + list.length * h + 8;
+  }
+  var spr = {};
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + .5, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#FFFFFF'});
+    c.globalAlpha = 1;
+  }
+  function arr(c, x1, y1, x2, y2, col, w, h){
+    var L = Math.hypot(x2 - x1, y2 - y1); if (L < 1) return; h = Math.min(h || 7 + (w || 2) * 1.6, L); var a = Math.atan2(y2 - y1, x2 - x1), bx = x2 - Math.cos(a) * h * .8, by = y2 - Math.sin(a) * h * .8;
+    c.strokeStyle = c.fillStyle = col; c.lineWidth = w || 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(bx, by); c.stroke(); c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - .42), y2 - h * Math.sin(a - .42)); c.lineTo(x2 - h * Math.cos(a + .42), y2 - h * Math.sin(a + .42)); c.closePath(); c.fill();
+  }
+  function wire(c, pts, col, w){ w = w || 4; c.lineJoin = 'round'; line(c, pts, mix(col, '#101820', .35), w); line(c, pts, col, w * .66); line(c, pts.map(function(q){ return [q[0] - w * .12, q[1] - w * .14]; }), mix(col, '#FFFFFF', .55), w * .2); c.lineJoin = 'miter'; }
+  /* 저항기: 색띠 cols */
+  function resistor(c, x, y, w, h, cols, vert){
+    c.save(); c.translate(x, y); if (vert) c.rotate(Math.PI / 2); line(c, [[-w / 2 - 12, 0], [w / 2 + 12, 0]], '#8C99A8', 3);
+    c.beginPath(); c.moveTo(-w / 2 + 4, -h / 2); c.lineTo(-w * .27, -h / 2); c.quadraticCurveTo(-w * .22, -h * .38, -w * .17, -h * .38); c.lineTo(w * .17, -h * .38); c.quadraticCurveTo(w * .22, -h * .38, w * .27, -h / 2); c.lineTo(w / 2 - 4, -h / 2); c.quadraticCurveTo(w / 2, 0, w / 2 - 4, h / 2); c.lineTo(w * .27, h / 2); c.quadraticCurveTo(w * .22, h * .38, w * .17, h * .38); c.lineTo(-w * .17, h * .38); c.quadraticCurveTo(-w * .22, h * .38, -w * .27, h / 2); c.lineTo(-w / 2 + 4, h / 2); c.quadraticCurveTo(-w / 2, 0, -w / 2 + 4, -h / 2); c.closePath();
+    c.fillStyle = lg(c, 0, -h / 2, 0, h / 2, [0, '#F6E3BE', .35, '#E9CC98', 1, '#B8935A']); c.fill(); c.strokeStyle = '#8A6B3E'; c.lineWidth = 1.2; c.stroke();
+    cols.forEach(function(q, i){ var bx = [-w * .36, -w * .1, w * .06, w * .32][i], hh = i === 0 || i === 3 ? h * .96 : h * .74; c.fillStyle = lg(c, 0, -h / 2, 0, h / 2, [0, mix(q, '#FFFFFF', .3), .4, q, 1, mix(q, '#101820', .3)]); c.fillRect(bx - w * .035, -hh / 2, w * .07, hh); });
+    c.restore();
+  }
+  /* 전구: 유리 가운데 (x, y), 반지름 r, 밝기 b */
+  function bulb(c, x, y, r, b){
+    if (b > 0){ c.fillStyle = rg(c, x, y, r * .3, r * 2.5, [0, 'rgba(255,214,90,' + (.85 * b) + ')', 1, 'rgba(255,214,90,0)']); ell(c, x, y, r * 2.5, r * 2.5); c.fill(); }
+    c.beginPath(); c.arc(x, y, r, Math.PI * .7, Math.PI * .3); c.lineTo(x + r * .42, y + r * 1.25); c.lineTo(x - r * .42, y + r * 1.25); c.closePath();
+    c.fillStyle = b > 0 ? rg(c, x, y, 1, r * 1.2, [0, '#FFFDF0', .5, mix('#EEF3F8', '#FFE27A', b), 1, mix('#D5DEE8', '#F5B92E', b)]) : rg(c, x - r * .3, y - r * .3, 1, r * 1.3, [0, '#FFFFFF', 1, '#D3DDE8']); c.fill(); c.strokeStyle = '#7C8B9B'; c.lineWidth = 1.3; c.stroke();
+    line(c, [[x - r * .3, y + r * 1.2], [x - r * .35, y], [x - r * .15, y - r * .25], [x, y], [x + r * .15, y - r * .25], [x + r * .35, y], [x + r * .3, y + r * 1.2]], b > 0 ? '#D9790C' : '#6E7F90', 1.2);
+    rr(c, x - r * .48, y + r * 1.2, r * .96, r * .75, 2); c.fillStyle = lg(c, x - r * .48, 0, x + r * .48, 0, [0, '#8C99A8', .35, '#F0F3F6', 1, '#6E7F90']); c.fill(); c.stroke();
+  }
+  return {hx:hx, mix:mix, rgba:rgba, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, wid:wid, stage:stage, wall:wall, sheet:sheet, shadow:shadow, rows:rows, spr:spr, ball:ball, arr:arr, wire:wire, resistor:resistor, bulb:bulb};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var CIR = [{name:'스위치 (트랜지스터 1개)', short:'스위치'}, {name:'AND (직렬 2개)', short:'AND'}, {name:'OR (병렬 2개)', short:'OR'}, {name:'NOT (인버터)', short:'NOT'}];
@@ -445,7 +518,7 @@ var LAB = (function(){
         return {I:I, vout:vout, sat:sat && I > 0, logic:logic, exp:exp, ok:logic === exp, iA:iA, iB:iB, on:I > 0};
       }
       return {
-        sceneHeight: 400,
+        sceneHeight: function(w){ return w < 330 ? Math.round(430 * w / 330) : w < 560 ? 430 : 390; },
         idle: '회로·입력·베이스 저항을 정한 뒤 <b>입력 넣기</b>를 누르세요.',
         shortHint: '한 회로의 입력 네 가지(00, 01, 10, 11)를 모두 기록해 진리표를 완성하세요. R<sub>B</sub>를 200 kΩ, 1 MΩ로도 바꿔 보세요.',
         params: [
@@ -455,43 +528,38 @@ var LAB = (function(){
           {key:'rb', type:'seg', label:'베이스 저항 R<sub>B</sub>', cols:4, value:0, options:RBN}
         ],
         compute: function(p){ return calc(p.c, p.a, p.b, p.rb); },
-        draw: function(c, W, H, p, r, tau){
-          var two = p.c === 1 || p.c === 2, cx = Math.min(W * 0.45, 260), top = 34, bot = H - 80;
-          seg(c, 40, top, W - 30, top, PAL[4], 3); txt(c, '+5 V', 44, top - 10, {bold:true, color:PAL[4]});
-          seg(c, 40, bot, W - 30, bot, '#5C6B7A', 3); txt(c, '0 V (접지)', 44, bot + 24, {color:'#4A5868'});
-          c.fillStyle = '#fff'; c.fillRect(cx - 12, top + 20, 24, 50); c.strokeStyle = PAL[2]; c.lineWidth = 2; c.strokeRect(cx - 12, top + 20, 24, 50);
-          seg(c, cx, top, cx, top + 20, '#5C6B7A', 2); txt(c, '1 kΩ', cx + 18, top + 50, {color:PAL[2]});
-          function tr(x, y, lab, on){
-            c.strokeStyle = on ? PAL[1] : '#8C99A8'; c.lineWidth = 2.5; c.beginPath(); c.arc(x, y, 22, 0, Math.PI * 2); c.stroke();
-            seg(c, x - 8, y - 14, x - 8, y + 14, '#1E2833', 3); seg(c, x - 8, y - 6, x + 10, y - 20, '#1E2833', 2); seg(c, x - 8, y + 6, x + 10, y + 20, '#1E2833', 2);
-            seg(c, x - 40, y, x - 8, y, '#1E2833', 2); txt(c, lab, x - 60, y + 6, {bold:true, align:'center'});
-          }
-          var y1 = top + 110, y2 = top + 180;
-          if (p.c === 1){ seg(c, cx, top + 70, cx, bot, '#5C6B7A', 2); tr(cx, y1, 'A', r && r.iA > 0); tr(cx, y2, 'B', r && r.iB > 0); }
-          else if (p.c === 2){ seg(c, cx, top + 70, cx, top + 90, '#5C6B7A', 2); seg(c, cx - 50, top + 90, cx + 50, top + 90, '#5C6B7A', 2);
-            seg(c, cx - 50, top + 90, cx - 50, bot, '#5C6B7A', 2); seg(c, cx + 50, top + 90, cx + 50, bot, '#5C6B7A', 2);
-            tr(cx - 50, y1 + 30, 'A', r && r.iA > 0); tr(cx + 50, y1 + 30, 'B', r && r.iB > 0); }
-          else { seg(c, cx, top + 70, cx, bot, '#5C6B7A', 2); tr(cx, y1 + 30, 'A', r && r.iA > 0); }
-          /* 스위치·AND·OR의 출력은 저항 양 끝 전압(I × 1 kΩ)이므로 출력 전구를 저항 양 끝에 나란히 연결해 그림.
-             예전엔 +5 V 줄 한 곳에만 이어 '늘 5 V인 곳에서 0 V가 나온다'처럼 보였음. NOT은 컬렉터(저항 아래) 전압 */
-          var ox = Math.min(W - 70, cx + 150), oy = p.c === 3 ? top + 80 : top + 45;
-          if (p.c === 3) seg(c, cx, oy, ox, oy, '#5C6B7A', 1.5, [4, 4]);
-          else { var tx2 = ox - 30;
-            c.strokeStyle = '#5C6B7A'; c.lineWidth = 1.5; c.setLineDash([4, 4]); c.beginPath();
-            c.moveTo(cx, top + 14); c.lineTo(tx2, top + 14); c.lineTo(tx2, oy - 8); c.lineTo(ox - 12, oy - 8);
-            c.moveTo(cx, top + 76); c.lineTo(tx2, top + 76); c.lineTo(tx2, oy + 8); c.lineTo(ox - 12, oy + 8);
-            c.stroke(); c.setLineDash([]); }
-          var lit = r && r.logic === 1 && tau > 0.3;
-          glow(c, ox, oy, 34, 'rgba(255,200,40,.9)', lit ? 1 : 0);
-          c.fillStyle = lit ? '#FFD34D' : '#E6EBF1'; c.beginPath(); c.arc(ox, oy, 14, 0, Math.PI * 2); c.fill();
-          txt(c, '출력', ox, oy + 36, {align:'center', bold:true});
-          if (r && r.I > 0){
-            var nd = 6, sp = (tau * 3) % 1;
-            for (var i = 0; i < nd; i++){ var yy = top + ((i / nd + sp) % 1) * (bot - top); c.fillStyle = PAL[1]; c.globalAlpha = Math.min(1, r.I / 0.0048); c.beginPath(); c.arc(two && p.c === 2 ? cx + (i % 2 ? 50 : -50) * (yy > top + 90 ? 1 : 0) : cx, yy, 4, 0, Math.PI * 2); c.fill(); }
-            c.globalAlpha = 1;
-          }
-          if (r && tau > 0.5) txt(c, 'V출력 = ' + f(r.vout, 2) + ' V → ' + (r.logic < 0 ? '?' : r.logic), 20, H - 16, {bold:true, color:r.logic < 0 ? PAL[4] : PAL[0]});
-        },
+        draw: function(c, W, H, p, r, tau){ G.stage(c, W, H, 348, function(L){
+          var w = L.pw, ci = p.c, top = 40, bot = 312, cu = '#7F91A3', cx = ci === 2 ? w * .45 : w * .54, res = r || calc(ci, p.a, p.b, p.rb), k = r ? Math.min(1, tau / .4) : 0, gn = '#2E9E78';
+          G.wall(c, L.W, L.H); G.rr(c, 6, 6, w - 12, 336, 12); c.fillStyle = G.lg(c, 0, 6, 0, 342, [0, '#EAF4EE', 1, '#D3E6DB']); c.fill(); c.strokeStyle = '#A8C7B5'; c.lineWidth = 1.5; c.stroke(); c.fillStyle = 'rgba(90,140,112,.22)'; for (var x = 22; x < w - 12; x += 22) for (var y = 60; y < 306; y += 22) c.fillRect(x, y, 2, 2); [[16, 16], [w - 16, 16], [16, 332], [w - 16, 332]].forEach(function(q){ G.ball(c, q[0], q[1], 4, '#A9B8C6'); });
+          G.wire(c, [[28, top], [w - 28, top]], '#C8463D', 6); G.wire(c, [[28, bot], [w - 28, bot]], '#3E4C5B', 6); G.tx(c, '+5 V', 30, top - 10, {bold:true, size:15, color:PAL[4]}); G.tx(c, '0 V (접지)', 30, bot + 21, {size:14, bold:true, color:'#33465A'});
+          var y1 = 176, y2 = 246, sp = w * .15, xA = ci === 2 ? cx - sp : cx, xB = ci === 2 ? cx + sp : cx, one = ci === 2 ? 206 : 206, nod = 126;
+          function w2(pts){ G.wire(c, pts, cu, 4); }
+          w2([[cx, top], [cx, nod]]);
+          if (ci === 1){ w2([[cx, nod], [cx, bot]]); } else if (ci === 2){ w2([[xA, bot], [xA, nod + 14], [xB, nod + 14], [xB, bot]]); w2([[cx, nod], [cx, nod + 14]]); } else w2([[cx, nod], [cx, bot]]);
+          G.resistor(c, cx, 84, 48, 17, [['#7A4A21', '#1E2833', '#C8463D', '#C9A24B']][0], true); G.tx(c, '1 kΩ', cx - 14, 89, {size:14, bold:true, align:'right', color:'#8A5A22'});
+          /* 입력 단자 → 베이스 저항 → 트랜지스터 */
+          function tr(x, y, lab, v, i, side){ var on = r && i > 0, tx = side > 0 ? w - 34 : 34, d = side, rb = x + d * 62; if (Math.abs(tx - x) < 110) rb = (tx + x) / 2 + d * -2;
+            w2([[tx, y], [x + d * 6, y]]); var short = Math.abs(tx - x) < 100;
+            G.resistor(c, short ? tx - d * 34 : rb, y, 26, 11, [['#7A4A21', '#1E2833', '#D98E04', '#C9A24B'], ['#7A4A21', '#1E2833', '#E8C81E', '#C9A24B'], ['#C8463D', '#1E2833', '#E8C81E', '#C9A24B'], ['#7A4A21', '#1E2833', '#2E9E48', '#C9A24B']][p.rb]);
+            G.shadow(c, x + 1, y + 24, 20, 3); G.ell(c, x, y, 23, 23); c.fillStyle = G.rg(c, x - 7, y - 8, 2, 26, on ? [0, '#FFFFFF', 1, '#A9E3CB'] : [0, '#FFFFFF', 1, '#D3DBE4']); c.fill(); c.strokeStyle = on ? gn : '#7F91A3'; c.lineWidth = 2.5; c.stroke();
+            G.line(c, [[x + d * 23, y], [x + d * 8, y]], '#1E2833', 2.4); G.line(c, [[x + d * 8, y - 13], [x + d * 8, y + 13]], '#1E2833', 4); G.line(c, [[x + d * 8, y - 6], [x, y - 15], [x, y - 24]], '#1E2833', 2.4); G.arr(c, x + d * 8, y + 6, x, y + 16, '#1E2833', 2.4, 8); G.line(c, [[x, y + 15], [x, y + 24]], '#1E2833', 2.4);
+            G.rr(c, tx - 20, y - 17, 40, 34, 7); c.fillStyle = v ? G.lg(c, 0, y - 17, 0, y + 17, [0, '#F29A90', 1, '#C8463D']) : G.lg(c, 0, y - 17, 0, y + 17, [0, '#F3F6F9', 1, '#C2CDD8']); c.fill(); c.strokeStyle = v ? '#8E2F28' : '#7F91A3'; c.lineWidth = 1.2; c.stroke(); G.tx(c, String(v), tx, y + 1, {size:19, bold:true, align:'center', base:'middle', color:v ? '#FFFFFF' : '#4A5868'}); G.tx(c, '입력 ' + lab, tx, y - 23, {size:13, bold:true, align:'center'}); G.tx(c, v ? '5 V' : '0 V', tx, y + 32, {size:13, align:'center', color:'#33465A'});
+            if (r) G.tx(c, on ? '켜짐' : '꺼짐', ci === 2 ? x + side * 10 : x + 30, ci === 2 ? y + 44 : y + 5, {size:13, bold:true, color:on ? '#1F7F5E' : '#5B6776', align:ci === 2 && side < 0 ? 'right' : 'left', halo:true}); }
+          if (ci === 1){ tr(cx, y1, 'A', p.a, res.iA, -1); tr(cx, y2, 'B', p.b, res.iB, -1); } else if (ci === 2){ tr(xA, 206, 'A', p.a, res.iA, -1); tr(xB, 206, 'B', p.b, res.iB, 1); } else tr(cx, 206, 'A', p.a, res.iA, -1);
+          G.tx(c, 'R', 18, ci === 1 ? 136 : 166, {size:13, bold:true, color:'#8A5A22'}); G.tx(c, 'B', 28, ci === 1 ? 139 : 169, {size:12, bold:true, color:'#8A5A22'}); G.tx(c, '= ' + RBN[p.rb], 39, ci === 1 ? 136 : 166, {size:13, bold:true, color:'#8A5A22'});
+          /* 출력 전구. 스위치·AND·OR 은 저항 양 끝 전압, NOT 은 컬렉터 전압 */
+          var ox = w - (ci === 3 ? 54 : 44), oy = ci === 3 ? 118 : 74, lit = r ? (r.logic === 1 ? 1 : r.logic === 0 ? 0 : .35) * k : 0;
+          if (ci === 3){ G.line(c, [[cx, nod], [ox, nod + 18 + 0]].slice(0, 1).concat([[ox - 24, nod], [ox - 24, oy + 26], [ox - 6, oy + 26]]), '#4A5868', 1.8, [5, 4]); G.line(c, [[ox + 6, oy + 26], [ox + 24, oy + 26], [ox + 24, bot]], '#4A5868', 1.8, [5, 4]); G.ball(c, cx, nod, 4.5, '#33465A'); }
+          else { G.line(c, [[cx, 54], [ox - 30, 54], [ox - 30, oy + 20], [ox - 7, oy + 20]], '#4A5868', 1.8, [5, 4]); G.line(c, [[cx, nod - 8], [ox + 24, nod - 8], [ox + 24, oy + 26], [ox + 7, oy + 26]], '#4A5868', 1.8, [5, 4]); G.ball(c, cx, 54, 4, '#33465A'); G.ball(c, cx, nod - 8, 4, '#33465A'); }
+          G.bulb(c, ox, oy, 15, lit); G.tx(c, '출력' + (r && tau > .3 ? ' ' + (r.logic < 0 ? '?' : r.logic) : ''), ci === 3 ? ox - 24 : ox, ci === 3 ? oy - 24 : nod + 14, {size:14, bold:true, align:'center', halo:true});
+          /* 흐르는 전하 */
+          if (r && r.I > 0){ var nd = 9, s = (tau * 3) % 1, al = Math.max(.25, Math.min(1, r.I / 0.0048)); for (var i = 0; i < nd; i++){ var yy = top + ((i / nd + s) % 1) * (bot - top), on = [xA, xB].filter(function(q, j){ return ci !== 2 || (j ? r.iB : r.iA) > 0; }), qx = ci === 2 && yy > nod + 14 ? on[i % on.length] : cx; G.ball(c, qx, yy, 4, gn, {alpha:al}); } }
+          /* 출력 전압 눈금 */
+          var ix = L.ix, y = L.iy, iw = L.iw, X = function(v){ return ix + iw * v / 5; }; [[0, 1.5, '#C5D7EE', '0'], [1.5, 3.5, '#F3E2B8', '판정 불가'], [3.5, 5, '#F2C4BF', '1']].forEach(function(q){ c.fillStyle = q[2]; c.fillRect(X(q[0]), y + 28, X(q[1]) - X(q[0]), 24); G.tx(c, q[3], (X(q[0]) + X(q[1])) / 2, y + 40, {size:14, bold:true, align:'center', base:'middle', color:'#33465A'}); }); c.strokeStyle = '#8C99A8'; c.lineWidth = 1.2; c.strokeRect(ix, y + 28, iw, 24);
+          [[0, 'left'], [1.5, 'center'], [3.5, 'center'], [5, 'right']].forEach(function(q){ G.tx(c, f(q[0], 1) + ' V', X(q[0]), y + 67, {size:12, align:q[1], color:'#4A5868'}); });
+          if (r && tau > .3){ var nx = X(r.vout); G.line(c, [[nx, y + 24], [nx, y + 56]], '#1E2833', 3.5); G.tx(c, '출력 전압 ' + f(r.vout, 2) + ' V → ' + (r.logic < 0 ? '? (0도 1도 아님)' : r.logic), ix + 2, y + 17, {bold:true, size:16, color:r.logic < 0 ? PAL[4] : PAL[0]}); } else G.tx(c, '출력 전압 ?', ix + 2, y + 17, {bold:true, size:16, color:'#4A5868'});
+          if (L.wide && r) G.rows(c, ix, y + 84, iw, [['베이스 전류 A', f(r.iA * 1e6, 1) + ' µA'], ['저항에 흐르는 전류', f(r.I * 1e3, 2) + ' mA', gn]]);
+        }); },
         stats: function(p, r){
           return [['회로', CIR[p.c].name], p.c === 1 || p.c === 2 ? ['베이스 전류 I<sub>B</sub> (A, B)', f(r.iA * 1e6, 1) + ' µA, ' + f(r.iB * 1e6, 1) + ' µA'] : ['베이스 전류 I<sub>B</sub> (A)', f(r.iA * 1e6, 1) + ' µA (이 회로는 입력 B를 쓰지 않음)'],
             ['컬렉터 전류', f(r.I * 1000, 2) + ' mA', PAL[1]], ['트랜지스터 상태', r.I === 0 ? '차단 (꺼짐)' : r.sat ? '포화 (완전히 켜짐)' : '활성 (덜 켜짐)', r.sat || r.I === 0 ? PAL[1] : PAL[4]],

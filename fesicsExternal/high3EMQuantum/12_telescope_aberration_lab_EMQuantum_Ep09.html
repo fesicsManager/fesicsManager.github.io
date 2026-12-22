@@ -430,6 +430,39 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 자세히 그리기) ================= */
+var G = (function(){
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function rgba(h, a){ return 'rgba(' + hx(h).join(',') + ',' + a.toFixed(3) + ')'; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.setLineDash([]); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); c.lineJoin = 'miter'; }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 330 보다 좁으면 그림째 줄이고, 560 이상이면 그림과 값을 옆으로 나란히 놓는다 */
+  function stage(c, W, H, h1, fn){
+    var z = W < 330 ? W / 330 : 1; c.save(); c.scale(z, z); W /= z; H /= z;
+    var wide = W >= 560, L = {W:W, H:H, wide:wide, pw:wide ? Math.round(W * .56) : W, ph:wide ? H : h1, ix:wide ? Math.round(W * .56) + 4 : 12, iy:wide ? 16 : h1 + 4}; L.iw = W - L.ix - 12;
+    fn(L); c.restore();
+  }
+  var spr = {};
+  /* 한 번만 그려 두고 다시 쓰는 그림 */
+  function keep(c, key, x, y, w, h, fn){
+    var z = 2.5, s = spr[key]; if (!s){ s = spr[key] = document.createElement('canvas'); s.width = Math.ceil(w * z); s.height = Math.ceil(h * z); var q = s.getContext('2d'); q.scale(z, z); fn(q); }
+    c.drawImage(s, x, y, w, h);
+  }
+  return {hx:hx, rgba:rgba, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, stage:stage, spr:spr, keep:keep};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var SYS = [{name:'단렌즈 (BK7 유리)', short:'단렌즈'}, {name:'색지움 렌즈 (크라운+플린트)', short:'색지움'}, {name:'구면 거울', short:'구면 거울'}, {name:'포물면 거울', short:'포물면'}];
@@ -437,7 +470,7 @@ var LAB = (function(){
       function fl(l){ var n = l < 520 ? NF : l < 620 ? ND : NC; return F * (ND - 1) / (n - 1); }
       function sph(h){ var R = 2 * F, s = h / R, cth = Math.sqrt(1 - s * s); return R / 2 - (R - R / (2 * cth)) ; }
       return {
-        sceneHeight: 400,
+        sceneHeight: function(w){ return w < 330 ? Math.round(458 * w / 330) : w < 560 ? 458 : 360; },
         idle: '광학계와 구경을 정한 뒤 <b>별빛 모으기</b>를 누르세요.',
         shortHint: '구면 거울로 구경을 서너 번 바꿔 기록하고, 단렌즈와 포물면 거울도 기록해 보세요.',
         params: [
@@ -453,33 +486,28 @@ var LAB = (function(){
           var airy = 2.44 * 550e-6 * F / D;
           return {df:df, blur:blur, airy:airy, kind:kind, lim:blur <= airy, fr:F / D};
         },
-        draw: function(c, W, H, p, r, tau){
-          var ay = H / 2 - 10, k = r ? Math.min(1, tau / 0.8) : 0, hmax = 70 * p.D / 200 + 30, ex = 12;
-          seg(c, 10, ay, W - 10, ay, '#C0C8D2', 1, [4, 4]);
-          var hs = [-1, -0.5, 0.5, 1];
-          if (p.s <= 1){
-            var lx = W * 0.25, fpx = W * 0.5;
-            c.fillStyle = 'rgba(127,179,217,.45)'; c.beginPath(); c.ellipse(lx, ay, 12, hmax + 6, 0, 0, Math.PI * 2); c.fill();
-            [[486, '#3A6FE0'], [656, '#D9453B']].forEach(function(cl){
-              var fp = fpx * (1 + ex * (p.s === 0 ? (fl(cl[0]) - F) / F : (cl[0] === 486 ? -0.00025 : 0.00025)));
-              hs.forEach(function(h){
-                var y = ay + h * hmax, xe = lx + fp * 1.25, ye = ay + h * hmax * (1 - 1.25);
-                seg(c, 20, y, lx, y, cl[1], 1.5);
-                if (k > 0){ var xx = lx + (xe - lx) * k, yy = y + (ye - y) * k; seg(c, lx, y, xx, yy, cl[1], 1.5); }
-              });
-            });
-          } else {
-            var mx = W - 60, fpx2 = W * 0.5;
-            c.strokeStyle = '#5C6B7A'; c.lineWidth = 5; c.beginPath(); c.arc(mx - 900, ay, 900, -Math.asin((hmax + 6) / 900), Math.asin((hmax + 6) / 900)); c.stroke();
-            hs.forEach(function(h){
-              var y = ay + h * hmax, sh = p.s === 2 ? sph(Math.abs(h) * p.D / 2) * 30 : 0, fx = mx - fpx2 + sh;
-              seg(c, 20, y, mx, y, '#E0A020', 1.5);
-              if (k > 0){ var tx = mx + (fx - mx) * 1.3 * k, ty = y + (ay - y) * 1.3 * k; seg(c, mx, y, tx, ty, '#E0A020', 1.5); }
-            });
-          }
-          txt(c, SYS[p.s].short + ' · D ' + p.D + ' mm · f/' + f(1000 / p.D, 1), 20, 26, {bold:true});
-          if (r && tau > 0.8) txt(c, r.kind + ': 초점 차이 ' + f(r.df, 2) + ' mm', 20, H - 16, {bold:true, color:r.df > 0.1 ? PAL[4] : PAL[1]});
-        },
+        draw: function(c, W, H, p, r, tau){ G.stage(c, W, H, 294, function(L){
+          var w = L.pw, ay = L.wide ? 180 : 154, k = r ? Math.min(1, tau / .8) : 0, hm = 28 + 54 * p.D / 200, lens = p.s < 2, x0 = 10, x1 = w - 10, hs = [-1, -.5, .5, 1], ph = L.wide ? L.H : 286;
+          G.keep(c, 'sky|' + w + '|' + ph, 0, 0, w, ph, function(g){ g.fillStyle = G.lg(g, 0, 0, 0, ph, [0, '#1B2B4A', .7, '#33507D', 1, '#4D6C97']); g.fillRect(0, 0, w, ph); for (var i = 0; i < 60; i++){ g.globalAlpha = .35 + (i % 5) * .13; G.ell(g, (i * 97 + 13) % w, (i * 53 + 7) % ph, .7 + (i % 3) * .35, .7 + (i % 3) * .35); g.fillStyle = '#FFFFFF'; g.fill(); } g.globalAlpha = 1; }); if (L.wide || L.ph){ c.fillStyle = '#EEF3F8'; if (L.wide) c.fillRect(w, 0, L.W - w, L.H); else c.fillRect(0, ph, w, L.H - ph); }
+          G.tx(c, SYS[p.s].short + ' · D ' + p.D + ' mm · f/' + f(1000 / p.D, 1), 12, 26, {bold:true, size:16, color:'#FFFFFF'}); G.tx(c, '별빛', 14, ay - hm - 14 < 52 ? 52 : ay - hm - 18, {size:13, color:'#FFE9A8', bold:true});
+          /* 경통 (속이 보이게 자른 모습) */
+          var ta = lens ? w * .17 : w * .2, tb = w - 14, th = hm + 14; [-1, 1].forEach(function(s){ G.rr(c, ta, ay + s * th - 5, tb - ta, 10, 4); c.fillStyle = G.lg(c, 0, ay + s * th - 5, 0, ay + s * th + 5, [0, '#F3F6F9', .5, '#B9C6D3', 1, '#6E7F90']); c.fill(); }); c.fillStyle = 'rgba(8,16,32,.45)'; c.fillRect(ta, ay - th + 5, tb - ta, th * 2 - 10); G.line(c, [[x0, ay], [x1, ay]], 'rgba(255,255,255,.35)', 1, [4, 4]);
+          var fx;
+          if (lens){ var lx = w * .24, fp = w * .5, cols = [[486, '#6FA0FF'], [656, '#FF6B5C']], ex = 12; fx = lx + fp;
+            cols.forEach(function(q, j){ var g = fp * (1 + ex * (p.s === 0 ? (fl(q[0]) - F) / F : (q[0] === 486 ? -.00025 : .00025))), o = j ? .9 : -.9; hs.forEach(function(h){ var y = ay + h * hm; if (!j) G.line(c, [[x0, y], [lx, y]], '#FFF3CC', 2.4); if (k > 0){ var xe = lx + g * 1.28 * k; G.line(c, [[lx, y + o * .5], [xe, y - h * hm * 1.28 * k]], q[1], 1.7); } }); if (r && tau > .8 && p.s === 0){ G.ell(c, lx + g, ay, 3.5, 3.5); c.fillStyle = q[1]; c.fill(); G.line(c, [[lx + g, ay], [lx + g, ay + (j ? 30 : 30)]], q[1], 1.2, [3, 2]); G.tx(c, j ? '빨강' : '파랑', lx + g + (j ? 4 : -4), ay + 44, {size:13, bold:true, align:j ? 'left' : 'right', color:q[1]}); } });
+            if (p.s === 0){ c.beginPath(); c.ellipse(lx, ay, 11, hm + 7, 0, 0, Math.PI * 2); c.fillStyle = G.lg(c, lx - 11, 0, lx + 11, 0, [0, 'rgba(150,205,240,.75)', .4, 'rgba(236,248,255,.85)', 1, 'rgba(120,180,220,.75)']); c.fill(); c.strokeStyle = '#D6ECFA'; c.lineWidth = 1.5; c.stroke(); }
+            else { var hh = hm + 7; c.beginPath(); c.ellipse(lx, ay, 11, hh, 0, 0, Math.PI * 2); c.fillStyle = 'rgba(190,228,250,.82)'; c.fill(); c.strokeStyle = '#D6ECFA'; c.lineWidth = 1.2; c.stroke(); c.beginPath(); c.ellipse(lx, ay, 11, hh, 0, -Math.PI / 2, Math.PI / 2); c.lineTo(lx + 15, ay + hh); c.quadraticCurveTo(lx + 9, ay, lx + 15, ay - hh); c.closePath(); c.fillStyle = 'rgba(205,190,130,.85)'; c.fill(); c.stroke(); }
+            [-1, 1].forEach(function(s){ G.rr(c, lx - 13, ay + s * (hm + 9) - 5, 28, 10, 3); c.fillStyle = '#5B6776'; c.fill(); }); }
+          else { var mx = w - 48, f2 = w * .48; fx = mx - f2; hs.forEach(function(h){ var y = ay + h * hm, dep = 12 * h * h, sh = p.s === 2 ? sph(Math.abs(h) * p.D / 2) * 30 : 0, xf = fx + sh; G.line(c, [[x0, y], [mx - dep, y]], '#FFF3CC', 2.2); if (k > 0){ var u = 1.3 * k; G.line(c, [[mx - dep, y], [mx - dep + (xf - mx + dep) * u, y + (ay - y) * u]], Math.abs(h) === 1 ? '#FFB84D' : '#7CE0BC', 1.9); } if (r && tau > .8 && h > 0 && p.s === 2){ G.ell(c, xf, ay, 3.5, 3.5); c.fillStyle = h === 1 ? '#FFB84D' : '#7CE0BC'; c.fill(); } });
+            c.beginPath(); c.moveTo(mx - 12, ay - hm - 6); c.quadraticCurveTo(mx + 12, ay, mx - 12, ay + hm + 6); c.lineTo(mx + 14, ay + hm + 6); c.lineTo(mx + 14, ay - hm - 6); c.closePath(); c.fillStyle = G.lg(c, mx - 10, 0, mx + 14, 0, [0, '#C9DDEB', .5, '#8FA9BD', 1, '#5B7388']); c.fill(); c.strokeStyle = '#FFFFFF'; c.lineWidth = 2.6; c.beginPath(); c.moveTo(mx - 12, ay - hm - 6); c.quadraticCurveTo(mx + 12, ay, mx - 12, ay + hm + 6); c.stroke();
+            if (p.s === 2){ G.line(c, [[14, ay + th + 24], [30, ay + th + 24]], '#FFB84D', 3); G.tx(c, '가장자리 빛', 35, ay + th + 29, {size:13, color:'#FFFFFF'}); G.line(c, [[124, ay + th + 24], [140, ay + th + 24]], '#7CE0BC', 3); G.tx(c, '안쪽 빛', 145, ay + th + 29, {size:13, color:'#FFFFFF'}); } }
+          G.line(c, [[fx, ay - 24], [fx, ay - 8]], '#FFFFFF', 1.4); G.tx(c, '초점', fx, ay - 28, {size:13, bold:true, align:'center', color:'#FFFFFF'});
+          /* 별의 상: 번짐과 회절 원판 */
+          var ix = L.ix, y = L.iy + (L.wide ? 20 : 0), iw = L.iw, qh = 78; c.fillStyle = '#0E1626'; G.rr(c, ix, y, 96, qh, 8); c.fill(); c.strokeStyle = '#8C99A8'; c.lineWidth = 1; c.stroke(); var D2 = function(mm){ return mm > 0 ? Math.max(3, Math.min(34, 6 + 10 * Math.log10(mm / .005))) : 0; }, qx = ix + 48, qy = y + qh / 2, air = 2.44 * 550e-6 * F / p.D;
+          if (r && tau > .8){ var bR = D2(r.blur); if (bR > D2(r.airy)){ if (p.s === 0){ c.fillStyle = G.rg(c, qx, qy, 0, bR, [0, 'rgba(255,255,255,.95)', .35, 'rgba(255,214,190,.75)', .8, 'rgba(160,110,220,.55)', 1, 'rgba(90,110,255,.05)']); } else c.fillStyle = G.rg(c, qx, qy, 0, bR, [0, '#FFFFFF', .5, 'rgba(255,240,200,.55)', 1, 'rgba(255,240,200,.05)']); G.ell(c, qx, qy, bR, bR); c.fill(); } var aR = D2(r.airy); c.fillStyle = G.rg(c, qx, qy, 0, aR, [0, '#FFFFFF', .6, 'rgba(255,250,225,.9)', 1, 'rgba(255,250,225,0)']); G.ell(c, qx, qy, aR, aR); c.fill(); G.ell(c, qx, qy, aR, aR); c.strokeStyle = '#7CE0BC'; c.lineWidth = 1.4; c.setLineDash([3, 2]); c.stroke(); c.setLineDash([]); } else G.tx(c, '별의 상', qx, qy + 5, {size:13, align:'center', color:'#A9B8C6'});
+          var um = function(m){ return m >= .1 ? f(m, 2) + ' mm' : f(m * 1000, 1) + ' µm'; }; G.tx(c, '초점에 맺힌 별 (확대)', ix + 106, y + 16, {size:13, bold:true}); G.tx(c, '번짐 지름 ' + (r ? um(r.blur) : '?'), ix + 106, y + 38, {size:14, bold:true, color:r && !r.lim ? PAL[4] : '#1F7F5E'}); G.tx(c, '회절 원판(점선) ' + um(air), ix + 106, y + 58, {size:14, color:'#33465A'}); G.tx(c, '원의 크기는 줄여 그림', ix + 106, y + 76, {size:12, color:'#4A5868'});
+          var ry = y + qh + 22; G.tx(c, r && tau > .8 ? r.kind : '별빛을 모으면 초점 차이가 나타납니다', ix + 2, ry, {bold:!!r, size:r ? 15 : 13, color:r ? (!r.lim ? PAL[4] : '#1F7F5E') : '#4A5868', max:iw}); if (r && tau > .8){ G.tx(c, '초점 차이 ' + f(r.df, 2) + ' mm' + (r.lim ? ' · 회절 한계에 도달' : ''), ix + 2, ry + 22, {bold:true, size:16, color:!r.lim ? PAL[4] : '#1F7F5E', max:iw}); G.tx(c, '광선 그림의 초점 차이는 크게 과장했습니다', ix + 2, ry + 42, {size:12, color:'#4A5868'}); }
+        }); },
         stats: function(p, r){
           return [['광학계', SYS[p.s].name], ['수차 종류', r.kind], ['초점 위치 차이 Δf', f(r.df, 2) + ' mm', PAL[4]],
             ['수차 번짐 지름 (근사)', f(r.blur * 1000, 1) + ' µm', PAL[2]], ['회절 한계 에어리 원판 (550 nm)', f(r.airy * 1000, 1) + ' µm', PAL[0]],

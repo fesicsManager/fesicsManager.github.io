@@ -429,6 +429,66 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 자세히 그리기) ================= */
+var G = (function(){
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ return 'rgba(' + hx(h).join(',') + ',' + a.toFixed(3) + ')'; }
+  function hex(a){ return '#' + a.map(function(v){ return ('0' + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2); }).join(''); }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.setLineDash([]); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); c.lineJoin = 'miter'; }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  function wid(c, s, z, b){ c.font = (b ? '700 ' : '') + z + 'px ' + FONT; return c.measureText(s).width; }
+  function p10(e){ var UP = {'-':'⁻','0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'}; return '10' + String(e).split('').map(function(ch){ return UP[ch]; }).join(''); }
+  /* 큰 수·작은 수를 1.23 × 10⁻⁵ 꼴로 */
+  function sci(x, d){ if (!x) return '0'; var q = x.toExponential(d == null ? 2 : d).split('e'), e = parseInt(q[1], 10); return e === 0 ? q[0] : q[0] + '\u00a0×\u00a0' + p10(e); }
+  /* 330 보다 좁으면 그림째 줄이고, 560 이상이면 그림과 값을 옆으로 나란히 놓는다 */
+  function stage(c, W, H, h1, fn){
+    var z = W < 330 ? W / 330 : 1; c.save(); c.scale(z, z); W /= z; H /= z;
+    var wide = W >= 560, L = {W:W, H:H, wide:wide, pw:wide ? Math.round(W * .56) : W, ph:wide ? H : h1, ix:wide ? Math.round(W * .56) + 4 : 12, iy:wide ? 16 : h1 + 4}; L.iw = W - L.ix - 12;
+    fn(L); c.restore();
+  }
+  function wall(c, W, H){ c.fillStyle = lg(c, 0, 0, 0, H, [0, '#F6FAFE', .6, '#EDF3F9', 1, '#E3EAF2']); c.fillRect(0, 0, W, H); }
+  var spr = {};
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + .5, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#FFFFFF'});
+    c.globalAlpha = 1;
+  }
+  /* 한 번만 그려 두고 다시 쓰는 그림 */
+  function keep(c, key, x, y, w, h, fn){
+    var z = 2.5, s = spr[key]; if (!s){ s = spr[key] = document.createElement('canvas'); s.width = Math.ceil(w * z); s.height = Math.ceil(h * z); var q = s.getContext('2d'); q.scale(z, z); fn(q); }
+    c.drawImage(s, x, y, w, h);
+  }
+  /* 좌표축: xr, yr = [시작, 끝, 간격] */
+  function axes(c, x, y, w, h, xr, yr, xl, yl, o){
+    o = o || {}; var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; }, i, v;
+    c.fillStyle = '#FFFFFF'; c.fillRect(x, y, w, h); if (o.under) o.under(X, Y);
+    var a0 = o.t0 == null ? xr[0] : o.t0; for (i = 0; a0 + i * xr[2] <= xr[1] + xr[2] * 1e-6; i++){ v = a0 + i * xr[2]; line(c, [[X(v), y], [X(v), y + h]], '#E3E9F0', 1); tx(c, f(v, decOf(xr[2])), X(v), y + h + 5, {size:12, align:'center', base:'top', color:'#4A5868'}); }
+    for (i = 0; i <= Math.round((yr[1] - yr[0]) / yr[2]); i++){ v = yr[0] + i * yr[2]; line(c, [[x, Y(v)], [x + w, Y(v)]], '#E3E9F0', 1); if (!o.noY) tx(c, f(v, decOf(yr[2])), x - 6, Y(v), {size:12, align:'right', base:'middle', color:'#4A5868'}); }
+    line(c, [[x, y], [x, y + h], [x + w, y + h]], '#8C99A8', 1.5);
+    tx(c, xl, x + w / 2, y + h + 21, {size:13, align:'center', base:'top'}); if (yl) tx(c, yl, o.yx == null ? x : o.yx, y - 11, {size:13});
+    return {X:X, Y:Y};
+  }
+  return {hx:hx, mix:mix, rgba:rgba, hex:hex, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, wid:wid, p10:p10, sci:sci, stage:stage, wall:wall, spr:spr, ball:ball, keep:keep, axes:axes};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var EL = [{name:'수소 (발머 계열)', short:'수소', lines:[656.3, 486.1, 434.0, 410.2]}, {name:'헬륨', short:'헬륨', lines:[667.8, 587.6, 501.6, 447.1]},
@@ -445,7 +505,7 @@ var LAB = (function(){
       function scol(T){ var s = [0, 0, 0]; for (var l = 400; l <= 700; l += 10){ var v = B(l, T), cc = nmColor(l); for (var k = 0; k < 3; k++) s[k] += v * cc[k]; } var m = Math.max(s[0], s[1], s[2]); return s.map(function(v){ return Math.round(255 * v / m); }); }
       function cls(T){ return T >= 30000 ? 'O' : T >= 10000 ? 'B' : T >= 7500 ? 'A' : T >= 6000 ? 'F' : T >= 5200 ? 'G' : T >= 3700 ? 'K' : 'M'; }
       return {
-        sceneHeight: 430,
+        sceneHeight: function(w){ return w < 330 ? Math.round(520 * w / 330) : w < 560 ? 520 : 390; },
         idle: '표면 온도와 흡수선 원소를 정한 뒤 <b>스펙트럼 측정하기</b>를 누르세요.',
         shortHint: '온도를 3000 K부터 30000 K까지 다섯 가지 이상 바꿔 기록하세요. 빈 법칙을 확인합니다.',
         params: [
@@ -468,25 +528,29 @@ var LAB = (function(){
             burn:p.b, mH:mH, dm:dm, E:E, Lsun:E / LSUN, life:life,
             quiz:quiz, sid:p.sid, ansEl:ansEl, shown:shown, guess:p.e, hit:(quiz && p.e === ansEl)};
         },
-        draw: function(c, W, H, p, r, tau){
-          var col = r ? r.col : scol(p.T), sx = 60, sy = 90, k = r ? Math.min(1, tau / 0.8) : 1;
-          glow(c, sx, sy, 60, 'rgb(' + col.join(',') + ')', 0.9); c.fillStyle = 'rgb(' + col.join(',') + ')'; c.beginPath(); c.arc(sx, sy, 26, 0, Math.PI * 2); c.fill();
-          txt(c, f(p.T, 0) + ' K', sx, sy + 58, {align:'center', bold:true});
-          var gx = 170, gw = W - gx - 16, gy = 24, gh = H - 170;
-          if (gw < 120){ gx = 70; gw = W - 86; gy = 170; gh = H - 290; }
-          var ax = plotBox(c, gx, gy, gw, gh, [0, 1500, 500], [0, 1, 0.5], '파장 (nm)', '세기');
-          c.fillStyle = 'rgba(200,200,200,.18)'; c.fillRect(ax.X(380), gy, ax.X(750) - ax.X(380), gh);
-          var lp = r ? r.lp : peak(p.T), bm = B(lp, p.T);
-          c.strokeStyle = '#1E2833'; c.lineWidth = 2.5; c.beginPath();
-          for (var l = 50; l <= 50 + 1450 * k; l += 5){ var y = ax.Y(B(l, p.T) / bm); if (l === 50) c.moveTo(ax.X(l), y); else c.lineTo(ax.X(l), y); } c.stroke();
-          if (r && tau >= 0.8){ seg(c, ax.X(lp), gy, ax.X(lp), gy + gh, PAL[4], 1.5, [5, 4]); txt(c, 'λmax ' + lp + ' nm', Math.min(ax.X(lp) + 6, gx + gw - 130), gy + 20, {bold:true, color:PAL[4]}); }
-          var by = H - 70, bx0 = gx, bw = gw;
-          for (var i = 0; i < 60; i++){ var lm = 380 + (750 - 380) * i / 60, cc = nmColor(lm); c.fillStyle = 'rgb(' + cc.join(',') + ')'; c.fillRect(bx0 + bw * i / 60, by, bw / 60 + 1, 30); }
-          var shownEl = (p.qz === 1) ? ANS[p.sid] : p.e;
-          if (r) EL[shownEl].lines.forEach(function(ln){ var xx = bx0 + bw * (ln - 380) / 370; c.fillStyle = 'rgba(0,0,0,' + k + ')'; c.fillRect(xx - 1.5, by, 3, 30); });
-          if (p.qz === 1) txt(c, SID[p.sid] + ' — 원소 가림', bx0, by - 8, {color:'#4A5868'});
-          txt(c, '380', bx0, by + 50, {color:'#4A5868'}); txt(c, '750 nm', bx0 + bw, by + 50, {align:'right', color:'#4A5868'});
-        },
+        draw: function(c, W, H, p, r, tau){ G.stage(c, W, H, 292, function(L){
+          var w = L.pw, col = r ? r.col : scol(p.T), hx = G.hex(col), k = r ? Math.min(1, tau / .8) : 0, ph = L.wide ? L.H : 178, sx = 74, sy = 104, R = 46, quiz = p.qz === 1, el = quiz ? ANS[p.sid] : p.e;
+          G.wall(c, L.W, L.H); G.keep(c, 'sp|' + w + '|' + ph, 0, 0, w, ph, function(g){ g.fillStyle = G.lg(g, 0, 0, 0, ph, [0, '#0E1628', 1, '#26365A']); g.fillRect(0, 0, w, ph); for (var i = 0; i < 70; i++){ g.globalAlpha = .3 + (i % 5) * .14; G.ell(g, (i * 97 + 13) % w, (i * 53 + 7) % ph, .6 + (i % 3) * .4, .6 + (i % 3) * .4); g.fillStyle = '#FFFFFF'; g.fill(); } g.globalAlpha = 1; });
+          /* 별: 빛깔은 온도, 중심핵의 밝기와 크기는 1초에 타는 수소의 양 */
+          c.fillStyle = G.rg(c, sx, sy, R * .8, R * 1.65, [0, G.rgba(hx, .7), .5, G.rgba(hx, .2), 1, G.rgba(hx, 0)]); G.ell(c, sx, sy, R * 1.65, R * 1.65); c.fill(); G.ell(c, sx, sy, R, R); c.fillStyle = G.rg(c, sx - 12, sy - 14, 3, R * 1.15, [0, G.mix(hx, '#FFFFFF', .75), .55, hx, 1, G.mix(hx, p.T > 9000 ? '#2B4FA3' : '#A33A10', .5)]); c.fill();
+          c.save(); G.ell(c, sx, sy, R, R); c.clip(); for (var i = 0; i < 34; i++){ var gx0 = sx - R + (i * 37 % 97) / 97 * 2 * R, gy0 = sy - R + (i * 61 % 89) / 89 * 2 * R; G.ell(c, gx0, gy0, 5, 3.4); c.fillStyle = i % 2 ? 'rgba(255,255,255,.13)' : G.rgba(G.mix(hx, '#A33A10', .5), .12); c.fill(); }
+          c.beginPath(); c.moveTo(sx, sy); c.arc(sx, sy, R, .15, Math.PI * .62); c.closePath(); c.fillStyle = G.rg(c, sx, sy, 2, R, [0, '#FFF6D0', .4, '#FFC95C', .75, '#F08A30', 1, '#C4521C']); c.fill(); c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 1.2; c.stroke(); c.restore();
+          var cr = 7 + 11 * Math.sqrt(p.b / 20); c.fillStyle = G.rg(c, sx + 2, sy + 3, 1, cr + 7, [0, '#FFFFFF', .5, 'rgba(255,250,200,.95)', 1, 'rgba(255,220,120,0)']); G.ell(c, sx + 2, sy + 3, cr + 7, cr + 7); c.fill();
+          G.tx(c, p.T.toLocaleString() + ' K', 12, 25, {bold:true, size:16, color:'#FFFFFF'}); G.tx(c, '중심핵: 수소 ' + p.b + '억 t/s', 12, ph > 200 ? 186 : 168, {size:12, color:'#FFE9A8', bold:true});
+          /* 틈 → 프리즘 → 무지개 */
+          var px = w * .66, slx = w * .47, py = sy - 12; c.fillStyle = G.lg(c, sx + R, 0, slx, 0, [0, G.rgba(hx, .1), 1, G.rgba(hx, .55)]); c.beginPath(); c.moveTo(sx + R + 6, py - 14); c.lineTo(slx, py - 5); c.lineTo(slx, py + 5); c.lineTo(sx + R + 6, py + 14); c.fill(); c.fillStyle = G.rgba(G.mix(hx, '#FFFFFF', .4), .9); c.fillRect(slx, py - 2.5, px - 14 - slx, 5); [-1, 1].forEach(function(s){ G.rr(c, slx - 4, s < 0 ? py - 38 : py + 5, 8, 33, 2); c.fillStyle = G.lg(c, slx - 4, 0, slx + 4, 0, [0, '#8C99A8', 1, '#3E4C5B']); c.fill(); });
+          for (i = 0; i < 24; i++){ var l0 = 750 - i * 370 / 24, y0 = py - 26 + i * 4.2, cc = nmColor(l0); c.fillStyle = 'rgba(' + cc.join(',') + ',.85)'; c.beginPath(); c.moveTo(px + 6, py - 2 + i * .22); c.lineTo(w - 14, y0); c.lineTo(w - 14, y0 + 4.6); c.lineTo(px + 6, py - 1.6 + i * .22 + .4); c.fill(); }
+          c.beginPath(); c.moveTo(px, py - 32); c.lineTo(px + 32, py + 26); c.lineTo(px - 32, py + 26); c.closePath(); c.fillStyle = G.lg(c, px - 32, py, px + 32, py, [0, 'rgba(214,236,250,.55)', .5, 'rgba(255,255,255,.35)', 1, 'rgba(170,205,230,.6)']); c.fill(); c.strokeStyle = '#E3F1FB'; c.lineWidth = 1.6; c.stroke(); c.fillStyle = '#5B6776'; c.fillRect(w - 14, py - 34, 8, 116); G.tx(c, '틈', slx, py - 46, {size:13, align:'center', color:'#FFFFFF'}); G.tx(c, '프리즘', px, py - 40, {size:13, align:'center', color:'#FFFFFF'});
+          /* 스펙트럼 띠 */
+          var by = L.wide ? 246 : 212, bx = 16, bw = w - 32, X = function(l){ return bx + bw * (l - 380) / 370; }, ink = L.wide ? '#FFFFFF' : '#33465A'; G.keep(c, 'band|' + bw, bx, by, bw, 38, function(g){ for (var i = 0; i < bw; i++){ g.fillStyle = 'rgb(' + nmColor(380 + 370 * i / bw).join(',') + ')'; g.fillRect(i, 0, 1.6, 38); } g.fillStyle = G.lg(g, 0, 0, 0, 38, [0, 'rgba(255,255,255,.25)', .3, 'rgba(255,255,255,0)', 1, 'rgba(0,0,0,.18)']); g.fillRect(0, 0, bw, 38); }); c.strokeStyle = '#5B6776'; c.lineWidth = 1.2; c.strokeRect(bx, by, bw, 38);
+          if (r) EL[el].lines.forEach(function(l){ c.fillStyle = 'rgba(8,10,14,' + k + ')'; c.fillRect(X(l) - 1.4, by, 2.8, 38); }); [400, 500, 600, 700].forEach(function(l){ G.line(c, [[X(l), by + 38], [X(l), by + 43]], ink, 1.2); G.tx(c, l + (l === 700 ? ' nm' : ''), X(l), by + 56, {size:12, align:'center', color:ink}); });
+          G.tx(c, quiz ? SID[p.sid] + ' — 원소 가림' : EL[p.e].name + (r ? '의 흡수선' : '을 겹쳐 볼 차례').replace(/^을/, /[소륨]$/.test(EL[p.e].short) && EL[p.e].short === '수소' ? '를' : '을'), bx, by - 9, {size:14, bold:true, color:ink});
+          if (r && !quiz && k >= 1) G.tx(c, EL[el].lines.map(function(q){ return f(q, 1); }).join(' · '), bx, by + 74, {size:13, bold:true, color:ink, max:bw}); else G.tx(c, r ? '검은 줄의 자리로 원소를 맞혀 보세요' : '측정하면 검은 흡수선이 나타납니다', bx, by + 74, {size:13, color:ink, max:bw});
+          /* 흑체 복사 곡선 */
+          var gx = L.ix + 34, gw = L.iw - 46, gy = L.iy + 32, gh = L.H - gy - 50, lp = r ? r.lp : peak(p.T), bm = B(lp, p.T); G.rr(c, L.ix, L.iy, L.iw, L.H - L.iy - 8, 10); c.fillStyle = 'rgba(255,255,255,.82)'; c.fill();
+          var kk = r ? k : 1, ax = G.axes(c, gx, gy, gw, gh, [0, 1500, 500], [0, 1, .5], '파장 (nm)', '세기', {yx:L.ix + 10, under:function(X, Y){ for (var i = 0; i < 37; i++){ c.fillStyle = 'rgba(' + nmColor(380 + i * 10).join(',') + ',.28)'; c.fillRect(X(380 + i * 10), gy, X(10) - X(0) + .5, gh); } }}), a = []; for (var l = 50; l <= 50 + 1450 * kk; l += 5) a.push([ax.X(l), ax.Y(B(l, p.T) / bm)]); G.line(c, a, '#1E2833', 2.6); G.tx(c, '색칠한 곳 = 가시광', L.ix + L.iw - 10, gy - 8, {size:12, align:'right', color:'#4A5868'});
+          if (r && k >= 1){ G.line(c, [[ax.X(lp), gy], [ax.X(lp), gy + gh]], PAL[4], 1.8, [5, 4]); G.ball(c, ax.X(lp), ax.Y(1), 4.5, PAL[4]); var s = 'λmax ' + lp + ' nm', sw = G.wid(c, s, 14, true), rt = ax.X(lp) + 10 + sw < gx + gw; G.tx(c, s, ax.X(lp) + (rt ? 9 : -9), gy + 20, {size:14, bold:true, color:PAL[4], align:rt ? 'left' : 'right', halo:true}); }
+        }); },
         stats: function(p, r){
           return [['측정 λmax', r.lp + ' nm' + (r.lp < 380 ? ' (자외선)' : r.lp > 750 ? ' (적외선)' : ' (가시광)'), PAL[4]], ['빈 상수 λmax × T', f(r.b / 1e6, 3) + '×10⁻³ m·K (기준 2.898)', PAL[0]],
             ['별의 색 · 분광형', '<span style="display:inline-block;width:2.2em;height:1em;vertical-align:middle;border:1px solid #889;background:rgb(' + r.col.join(',') + ')"></span> ' + r.cls + '형'],
@@ -496,16 +560,16 @@ var LAB = (function(){
             ['정답', r.quiz ? EL[r.ansEl].name + ' → ' + (r.hit ? '✅ 맞혔어요' : '❌ 틀렸어요') : '맞히기 방식에서 열립니다', r.quiz ? (r.hit ? PAL[1] : PAL[4]) : '#1E2833'],
             ['가려낸 방법', r.quiz ? '선의 자리(nm)를 원소별 선 목록과 맞춰 봅니다 — 656.3·486.1 이면 수소, 589.0·589.6 이면 나트륨, 393.4·396.8 이면 칼슘 이온' : '원소를 골라 선을 겹쳐 봅니다'],
             ['에너지원', '수소 4개 → 헬륨 1개, 약 ' + f(DM_U * U_MEV, 1) + ' MeV (질량의 ' + f(FRAC * 100, 2) + ' %)'],
-            ['1초에 헬륨이 되는 수소', r.burn + '억 t = ' + r.mH.toExponential(2) + ' kg'],
+            ['1초에 헬륨이 되는 수소', r.burn + '억 t = ' + G.sci(r.mH, 2) + ' kg'],
             ['1초에 사라지는 질량 Δm', f(r.dm / 1e9, 2) + '×10⁹ kg (' + f(FRAC * 100, 2) + ' %)', PAL[1]],
-            ['E = Δmc²로 나오는 에너지', r.E.toExponential(2) + ' W', PAL[4]],
+            ['E = Δmc²로 나오는 에너지', G.sci(r.E, 2) + ' W', PAL[4]],
             ['태양의 밝기와 견주면', f(r.Lsun, r.Lsun < 10 ? 2 : 0) + '배'],
             ['수소의 10 %를 쓰는 데', f(r.life / 1e9, 2) + '십억 년 (태양 질량일 때)']];
         },
         columns: ['T (K)', 'λmax (nm)', '1/T (×10⁻⁴ K⁻¹)', '분광형', 'σT⁴ (태양=1)', '방식', '숨은 별', '내 짐작', '정답', '채점', '수소 (억 t/s)', 'Δm (10⁹ kg/s)', 'E (W)', '태양 대비'],
         record: function(p, r){ return {T:p.T, lp:r.lp, cls:r.cls, L:r.L, e:p.e, burn:r.burn, dm:r.dm, E:r.E, Lsun:r.Lsun, life:r.life,
           quiz:r.quiz, sid:r.sid, ansEl:r.ansEl, guess:r.guess, hit:r.hit}; },
-        row: function(d){ return [d.T, d.lp, f(1e4 / d.T, 3), d.cls, f(d.L, 2), d.quiz ? '맞히기' : '겹쳐 보기', d.quiz ? SID[d.sid] : '—', d.quiz ? EL[d.guess].short : '—', d.quiz ? EL[d.ansEl].short : '—', d.quiz ? (d.hit ? '✅' : '❌') : '—', d.burn, f(d.dm / 1e9, 2), d.E.toExponential(2), f(d.Lsun, d.Lsun < 10 ? 2 : 0) + '배']; },
+        row: function(d){ return [d.T, d.lp, f(1e4 / d.T, 3), d.cls, f(d.L, 2), d.quiz ? '맞히기' : '겹쳐 보기', d.quiz ? SID[d.sid] : '—', d.quiz ? EL[d.guess].short : '—', d.quiz ? EL[d.ansEl].short : '—', d.quiz ? (d.hit ? '✅' : '❌') : '—', d.burn, f(d.dm / 1e9, 2), G.sci(d.E, 2), f(d.Lsun, d.Lsun < 10 ? 2 : 0) + '배']; },
         verify: function(rec, box){
           box.innerHTML = '<div class="vgrid">' +
             card('빈 변위 법칙: λmax와 1/T', '<canvas class="chart" id="st1"></canvas><div id="st1t"></div><p class="ask">λmax가 1/T에 비례하나요? 기울기가 빈 상수 b ≈ 2.898×10⁶ nm·K와 같은지 확인하세요.</p>') +
@@ -524,7 +588,7 @@ var LAB = (function(){
           rec.forEach(function(d){ if (bs.every(function(x){ return x.burn !== d.burn; })) bs.push(d); });
           bs.sort(function(a, b){ return a.burn - b.burn; });
           $('st3').innerHTML = tableHTML(['1초에 헬륨이 되는 수소', '사라지는 질량 Δm', 'E = Δmc²', '태양 대비', '수소 10 %를 쓰는 시간'],
-            bs.map(function(d){ return [d.burn + '억 t', f(d.dm / 1e9, 2) + '×10⁹ kg', d.E.toExponential(2) + ' W', f(d.Lsun, d.Lsun < 10 ? 2 : 0) + '배', f(d.life / 1e9, 2) + '십억 년']; }), 'center') +
+            bs.map(function(d){ return [d.burn + '억 t', f(d.dm / 1e9, 2) + '×10⁹ kg', G.sci(d.E, 2) + ' W', f(d.Lsun, d.Lsun < 10 ? 2 : 0) + '배', f(d.life / 1e9, 2) + '십억 년']; }), 'center') +
             '<ul class="readout">' +
             '<li>수소 네 개(4 × 1.007825 u = 4.031300 u)가 헬륨 하나(4.002603 u)가 되면 <b>0.028697 u</b>가 사라져요. 질량의 약 <b>0.71 %</b>, 에너지로는 <b>26.7 MeV</b>예요.</li>' +
             '<li>c² = 9 × 10¹⁶ 이라는 어마어마한 수가 곱해지기 때문에, 1 g만 사라져도 약 9 × 10¹³ J — 석유 200만 L를 태운 것과 맞먹는 에너지가 나와요.</li>' +

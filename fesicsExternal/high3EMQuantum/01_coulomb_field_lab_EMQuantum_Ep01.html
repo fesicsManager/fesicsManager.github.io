@@ -441,6 +441,76 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 자세히 그리기) ================= */
+var G = (function(){
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ return 'rgba(' + hx(h).join(',') + ',' + a.toFixed(3) + ')'; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.setLineDash([]); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); c.lineJoin = 'miter'; }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  function wid(c, s, z, b){ c.font = (b ? '700 ' : '') + z + 'px ' + FONT; return c.measureText(s).width; }
+  /* 띄어쓰기에서 줄바꿈. 다음 줄이 시작할 y 를 돌려준다 */
+  function wrap(c, s, x, y, mw, o, lh){
+    o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 15) + 'px ' + FONT; var l = '', out = [];
+    String(s).split(' ').forEach(function(w){ var t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > mw){ out.push(l); l = w; } else l = t; }); out.push(l);
+    out.forEach(function(q, i){ tx(c, q, x, y + i * (lh || 20), o); }); return y + out.length * (lh || 20);
+  }
+  function p10(e){ var UP = {'-':'⁻','0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'}; return '10' + String(e).split('').map(function(ch){ return UP[ch]; }).join(''); }
+  /* 큰 수·작은 수를 1.23 × 10⁻⁵ 꼴로 */
+  function sci(x, d){ if (!x) return '0'; var q = x.toExponential(d == null ? 2 : d).split('e'), e = parseInt(q[1], 10); return e === 0 ? q[0] : q[0] + '\u00a0×\u00a0' + p10(e); }
+  /* 330 보다 좁으면 그림째 줄이고, 560 이상이면 그림과 값을 옆으로 나란히 놓는다 */
+  function stage(c, W, H, h1, fn){
+    var z = W < 330 ? W / 330 : 1; c.save(); c.scale(z, z); W /= z; H /= z;
+    var wide = W >= 560, L = {W:W, H:H, wide:wide, pw:wide ? Math.round(W * .56) : W, ph:wide ? H : h1, ix:wide ? Math.round(W * .56) + 4 : 12, iy:wide ? 16 : h1 + 4}; L.iw = W - L.ix - 12;
+    fn(L); c.restore();
+  }
+  function wall(c, W, H){ c.fillStyle = lg(c, 0, 0, 0, H, [0, '#F6FAFE', .6, '#EDF3F9', 1, '#E3EAF2']); c.fillRect(0, 0, W, H); }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.9)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  /* 값 표: [이름, 값, 색]. 아래 끝 y 를 돌려준다 */
+  function rows(c, x, y, w, list){
+    var h = 27; sheet(c, x, y, w, list.length * h + 8);
+    list.forEach(function(q, i){ var yy = y + 4 + i * h; if (i) line(c, [[x + 10, yy], [x + w - 10, yy]], '#E9EEF3', 1);
+      var vw = Math.min(wid(c, q[1], 15, true), w * .74); tx(c, q[0], x + 10, yy + 14, {base:'middle', size:14, color:'#4A5868', max:w - 32 - vw});
+      var lw = Math.min(wid(c, q[0], 14), w - 32 - vw); tx(c, q[1], x + w - 10, yy + 14, {base:'middle', align:'right', bold:true, color:q[2] || '#1E2833', max:w - 30 - lw}); });
+    return y + list.length * h + 8;
+  }
+  var spr = {};
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + .5, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#FFFFFF'});
+    c.globalAlpha = 1;
+  }
+  /* 한 번만 그려 두고 다시 쓰는 그림 */
+  function keep(c, key, x, y, w, h, fn){
+    var z = 2.5, s = spr[key]; if (!s){ s = spr[key] = document.createElement('canvas'); s.width = Math.ceil(w * z); s.height = Math.ceil(h * z); var q = s.getContext('2d'); q.scale(z, z); fn(q); }
+    c.drawImage(s, x, y, w, h);
+  }
+  function arr(c, x1, y1, x2, y2, col, w, h){
+    var L = Math.hypot(x2 - x1, y2 - y1); if (L < 1) return; h = Math.min(h || 7 + (w || 2) * 1.6, L); var a = Math.atan2(y2 - y1, x2 - x1), bx = x2 - Math.cos(a) * h * .8, by = y2 - Math.sin(a) * h * .8;
+    c.strokeStyle = c.fillStyle = col; c.lineWidth = w || 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(bx, by); c.stroke(); c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - .42), y2 - h * Math.sin(a - .42)); c.lineTo(x2 - h * Math.cos(a + .42), y2 - h * Math.sin(a + .42)); c.closePath(); c.fill();
+  }
+  return {hx:hx, mix:mix, rgba:rgba, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, wid:wid, wrap:wrap, p10:p10, sci:sci, stage:stage, wall:wall, sheet:sheet, shadow:shadow, rows:rows, spr:spr, ball:ball, keep:keep, arr:arr};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 var KE = 8.988e9, NC = 1e-9;
@@ -457,7 +527,7 @@ function fieldAt(x, y, chs){
   return {ex:ex, ey:ey, E:Math.hypot(ex, ey), V:V};
 }
 return {
-  sceneHeight: function(w){ return w < 520 ? 520 : 470; },
+  sceneHeight: function(w){ return w < 330 ? Math.round(440 * w / 330) : w < 560 ? 440 : 330; },
   idle: '두 전하의 크기와 거리, 탐침 위치를 정한 뒤 <b>재기</b>를 누르세요. 두 전하 사이 힘과 탐침 위치의 전기장·전위를 잽니다.',
   shortHint: '자유 탐구 탭에서 전하량과 거리를 하나씩만 바꿔 가며 기록하세요.',
   params: [
@@ -474,74 +544,52 @@ return {
     var F = force(q1, q2, d), att = q1 * q2 < 0;
     return {q1:q1, q2:q2, d:d, F:F, att:att, chs:chs, px:px, fd:fd, r1:px, r2:d - px};
   },
-  draw: function(c, W, H, p, r, tau){
-    var R = r || {chs:[{q:Q1[p.q1], x:0, y:0}, {q:Q2[p.q2], x:DS[p.d], y:0}], d:DS[p.d], px:DS[p.d] * PROBE[p.p]};
-    var d = R.d, sc = (W - 140) / (d * 1.6), ox = 70, oy = 150;
-    var X = function(x){ return ox + x * sc; }, Y = function(y){ return oy - y * sc; };
-    // 전기력선 (간단한 샘플 경로)
-    c.strokeStyle = 'rgba(140,153,168,.45)'; c.lineWidth = 1.2;
-    for (var a = 0; a < 12; a++){
-      var ang = a / 12 * 2 * Math.PI, x = R.chs[0].x + Math.cos(ang) * 0.004, y = R.chs[0].y + Math.sin(ang) * 0.004;
-      var dir = R.chs[0].q > 0 ? 1 : -1;
-      c.beginPath(); c.moveTo(X(x), Y(y));
-      for (var s = 0; s < 160; s++){
-        var fd = fieldAt(x, y, R.chs); if (!isFinite(fd.E) || fd.E === 0) break;
-        x += dir * fd.ex / fd.E * 0.004; y += dir * fd.ey / fd.E * 0.004;
-        if (Math.abs(x) > d * 1.6 || Math.abs(y) > d * 0.9) break;
-        c.lineTo(X(x), Y(y));
-      }
-      c.stroke();
-    }
-    // 전하
-    R.chs.forEach(function(ch, i){
-      var rad = 10 + Math.abs(ch.q) * 2.4;
-      c.fillStyle = ch.q > 0 ? '#C8463D' : '#2B5FA3';
-      c.beginPath(); c.arc(X(ch.x), Y(ch.y), rad, 0, Math.PI * 2); c.fill();
-      txt(c, ch.q > 0 ? '+' : '−', X(ch.x), Y(ch.y) + 1, {align:'center', base:'middle', bold:true, color:'#fff'});
-      /* 좁은 화면: 두 전하가 가까워 이름이 겹치므로 A 는 위, B 는 아래에 쓴다 */
-      txt(c, (i ? 'B ' : 'A ') + sgn(ch.q, 0) + ' nC', X(ch.x), (W < 420 && i === 0) ? Y(ch.y) - rad - 14 : Y(ch.y) + rad + 22, {align:'center', color:'#4A5868'});
+  draw: function(c, W, H, p, r, tau){ G.stage(c, W, H, 268, function(L){
+    var q1 = Q1[p.q1], q2 = Q2[p.q2], d = DS[p.d], w = L.pw, y = L.wide ? 150 : 132, sep = Math.min(w, 420) * [.36, .46, .58, .7][p.d], xa = w / 2 - sep / 2, xb = w / 2 + sep / 2;
+    var ph = L.wide ? L.H : L.ph, chs = [{q:q1, x:xa}, {q:q2, x:xb}], R = function(q){ return 11 + Math.abs(q) * 1.8; }, pr = PROBE[p.p], px = xa + sep * pr, att = q1 * q2 < 0, k = r ? Math.min(tau / 0.7, 1) : 0;
+    G.wall(c, L.W, L.H);
+    /* 전기력선: 전하량에 비례하는 수만큼 뽑아 따라간다. 값이 바뀔 때만 다시 그린다 */
+    G.keep(c, ['fl', q1, q2, p.d, Math.round(w)].join('|'), 0, 0, w, ph, function(g){
+      chs.forEach(function(q){ var col = q.q > 0 ? '#E0665C' : '#5C8FD6'; g.fillStyle = G.rg(g, q.x, y, 4, 38 + Math.abs(q.q) * 17, [0, G.rgba(col, .34), .5, G.rgba(col, .12), 1, G.rgba(col, 0)]); g.fillRect(0, 0, w, ph); });
+      var E = function(x, yy){ var ex = 0, ey = 0; chs.forEach(function(q){ var dx = x - q.x, dy = yy - y, s = Math.pow(dx * dx + dy * dy, 1.5) + .01; ex += q.q * dx / s; ey += q.q * dy / s; }); var m = Math.hypot(ex, ey); return m ? [ex / m, ey / m, m] : [0, 0, 0]; };
+      var src = att ? (Math.abs(q1) >= Math.abs(q2) ? [0] : [1]) : [0, 1];
+      src.forEach(function(i){ var q = chs[i], n = Math.abs(q.q) * 4, dir = q.q > 0 ? 1 : -1;
+        for (var a = 0; a < n; a++){ var t = (a + .5) / n * Math.PI * 2, x = q.x + Math.cos(t) * R(q.q), yy = y + Math.sin(t) * R(q.q), pts = [[x, yy]];
+          for (var s = 0; s < 900; s++){ var e = E(x, yy); if (e[2] < 1e-9) break; x += dir * e[0] * 1.5; yy += dir * e[1] * 1.5; pts.push([x, yy]); var o = chs[1 - i]; if (Math.hypot(x - o.x, yy - y) < R(o.q) || x < -160 || x > w + 160 || yy < -200 || yy > y + 220) break; }
+          G.line(g, pts, 'rgba(92,107,122,.55)', 1.2); var m = Math.min(Math.floor(pts.length * .5), 34); if (pts.length > 12) { var u = pts[m], v = pts[m - 4]; if (dir > 0) G.arr(g, v[0], v[1], u[0], u[1], 'rgba(92,107,122,.8)', 1.2, 7); else G.arr(g, u[0], u[1], v[0], v[1], 'rgba(92,107,122,.8)', 1.2, 7); } } });
     });
-    // 힘 화살표
+    /* 자: 눈금 한 칸 1 cm */
+    var ry = y + 56, cm = d * 100, big = cm <= 10 ? 1 : cm <= 20 ? 5 : 10;
+    [xa, xb].forEach(function(x, i){ G.line(c, [[x, y + 20], [x, ry]], 'rgba(74,88,104,.45)', 1, [3, 3]); });
+    G.rr(c, xa - 12, ry, sep + 24, 32, 4); c.fillStyle = G.lg(c, 0, ry, 0, ry + 32, [0, '#FCE9B8', 1, '#EBCB82']); c.fill(); c.strokeStyle = '#B08A3C'; c.lineWidth = 1; c.stroke();
+    for (var i = 0; i <= cm + .01; i++){ var x = xa + sep * i / cm, b = i % big === 0; G.line(c, [[x, ry], [x, ry + (b ? 11 : i % 5 === 0 ? 9 : 6)]], '#6E5320', b ? 1.3 : .8); if (b && !(cm === 10 && i % 2)) G.tx(c, i, x, ry + 26, {size:12, align:'center', color:'#6E5320'}); }
+    /* 탐침 */
+    G.line(c, [[px, y + 6], [px, ry + 38]], '#1E2833', 1.6); c.fillStyle = '#1E2833'; c.beginPath(); c.moveTo(px, ry + 30); c.lineTo(px - 5, ry + 40); c.lineTo(px + 5, ry + 40); c.fill();
+    var ps = '탐침 (A에서 ' + f(cm * pr, 1) + ' cm)', pw2 = G.wid(c, ps, 14, true) / 2 + 8; G.tx(c, ps, Math.max(pw2, Math.min(w - pw2, px)), ry + 57, {size:14, bold:true, align:'center', halo:true});
+    /* 전하 */
+    chs.forEach(function(q, i){ G.shadow(c, q.x + 2, y + R(q.q) + 1, R(q.q) * .7, 2.5); G.ball(c, q.x, y, R(q.q), q.q > 0 ? '#C8463D' : '#2B5FA3', {label:q.q > 0 ? '+' : '−', size:19}); G.tx(c, (i ? 'B ' : 'A ') + sgn(q.q, 0) + ' nC', q.x, y + R(q.q) + 17, {size:13, bold:true, align:'center', halo:true}); });
+    G.ball(c, px, y, 4.5, '#F2B233');
     if (r){
-      var k = Math.min(tau / 0.7, 1), len = Math.min(70, 16 + Math.log10(1 + r.F * 1e6) * 22) * k;
-      var s1 = r.att ? 1 : -1;
-      arrow(c, X(0), Y(0) - 34, X(0) + s1 * len, Y(0) - 34, '#2E9E78', 3);
-      arrow(c, X(d), Y(0) - 34, X(d) - s1 * len, Y(0) - 34, '#2E9E78', 3);
-      txt(c, r.att ? '서로 끌어당김' : '서로 밀어냄', X(d / 2), Y(0) - 52, {align:'center', color:'#2E9E78', bold:true});
+      /* 힘과 전기장 화살표: 길이는 로그로 줄임 */
+      var len = (14 + Math.log10(r.F / 2e-7) * 14) * k, s1 = att ? 1 : -1, fy = y - 62;
+      [xa, xb].forEach(function(x, i){ var s = i ? -s1 : s1; G.line(c, [[x, y - R(chs[i].q)], [x, fy]], 'rgba(46,158,120,.5)', 1, [3, 3]); G.arr(c, x, fy, x + s * Math.min(len, s < 0 && !i ? x - 6 : s > 0 && i ? w - x - 6 : sep / 2 - 5), fy, '#2E9E78', 4); });
+      G.tx(c, att ? '서로 끌어당김' : '서로 밀어냄', w / 2, fy - 16, {align:'center', color:'#1F7F5E', bold:true, size:16, halo:true});
+      if (r.fd.E > 1){ var el = Math.max(14, 14 + Math.log10(r.fd.E / 100) * 15) * k, sx = r.fd.ex >= 0 ? 1 : -1; G.line(c, [[px, y - 5], [px, y - 36]], 'rgba(217,142,4,.7)', 1, [3, 3]); G.arr(c, px, y - 36, px + sx * el, y - 36, '#D98E04', 3.5); G.tx(c, 'E', px - sx * 10, y - 31, {align:'center', bold:true, color:'#A86C00', halo:true}); }
+      else G.tx(c, 'E = 0', px, y - 30, {align:'center', bold:true, color:'#A86C00', halo:true});
     }
-    // 탐침
-    c.fillStyle = '#1E2833'; c.beginPath(); c.arc(X(R.px), Y(0), 5, 0, Math.PI * 2); c.fill();
-    txt(c, '탐침', X(R.px), Y(0) + (W < 480 ? 68 : 44), {align:'center', bold:true});
-    if (r){
-      var eLen = Math.min(80, 14 + Math.log10(1 + r.fd.E) * 16), dirx = r.fd.ex >= 0 ? 1 : -1;
-      arrow(c, X(R.px), Y(0) - 12, X(R.px) + dirx * eLen, Y(0) - 12, '#D98E04', 2.5);
-    }
-    // 값
-    var by = 300;
-    txt(c, '두 전하 사이 거리 ' + f(d * 100, 0) + ' cm', 12, by, {});
-    if (!r){ txt(c, '재면 값이 나타납니다', 12, by + 30, {color:'#4A5868'}); return; }
-    // 좁은 화면에서는 띄어쓰기에서 줄을 나눈다
-    var wl = function(s, y, o){
-      c.font = (o.bold ? '700 ' : '') + '18px ' + FONT;
-      if (c.measureText(s).width <= W - 24){ txt(c, s, 12, y, o); return y + 30; }
-      var ws = s.split(' '), l = '';
-      ws.forEach(function(w){ var t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > W - 24){ txt(c, l, 12, y, o); y += 22; l = w; } else l = t; });
-      txt(c, l, 12, y, o); return y + 30;
-    };
-    var yv = wl('전기력 F = k|q₁q₂| ÷ r² = ' + r.F.toExponential(3) + ' N', by + 30, {bold:true});
-    yv = wl('탐침 위치 전기장 E = ' + r.fd.E.toExponential(3) + ' N/C (' + (r.fd.ex >= 0 ? 'B 쪽' : 'A 쪽') + ' 방향)', yv, {});
-    wl('탐침 위치 전위 V = ' + f(r.fd.V, 1) + ' V', yv, {});
-    txt(c, '노란 화살표: 탐침 위치의 전기장 방향', 12, H - 14, {color:'#4A5868'});
-  },
+    var e0 = r && r.fd.E <= 1, yy2 = G.rows(c, L.ix, L.iy, L.iw, [['두 전하 사이 거리 r', f(cm, 0) + ' cm'], ['전기력 F = k|q₁q₂| ÷ r²', r ? G.sci(r.F, 3) + ' N' : '?', PAL[1]],
+      ['탐침 위치 전기장 E', !r ? '?' : e0 ? '0 N/C (서로 상쇄)' : G.sci(r.fd.E, 3) + ' N/C (' + (r.fd.ex >= 0 ? 'B 쪽' : 'A 쪽') + ')', '#A86C00'], ['탐침 위치 전위 V', r ? f(r.fd.V, 1) + ' V' : '?', PAL[0]]]);
+    G.wrap(c, r ? '초록 화살표는 전기력, 노란 화살표는 전기장의 방향입니다. 길이는 크기를 줄여 나타냈습니다.' : '자의 작은 눈금 한 칸은 1 cm입니다. 재면 값이 나타납니다.', L.ix + 2, yy2 + 20, L.iw - 4, {size:13, color:'#4A5868'}, 18);
+  }); },
   stats: function(p, r){
     return [['전하 A, B', sgn(r.q1, 0) + ' nC, ' + sgn(r.q2, 0) + ' nC'], ['거리 r', f(r.d * 100, 0) + ' cm'],
-      ['전기력 F', r.F.toExponential(3) + ' N', PAL[1]], ['힘의 방향', r.att ? '서로 끌어당김 (인력)' : '서로 밀어냄 (척력)'],
+      ['전기력 F', G.sci(r.F, 3) + ' N', PAL[1]], ['힘의 방향', r.att ? '서로 끌어당김 (인력)' : '서로 밀어냄 (척력)'],
       ['탐침까지 거리', 'A에서 ' + f(r.r1 * 100, 1) + ' cm, B에서 ' + f(r.r2 * 100, 1) + ' cm'],
-      ['탐침 위치 전기장 E', r.fd.E.toExponential(3) + ' N/C', PAL[3]], ['탐침 위치 전위 V', f(r.fd.V, 1) + ' V', PAL[0]]];
+      ['탐침 위치 전기장 E', G.sci(r.fd.E, 3) + ' N/C', PAL[3]], ['탐침 위치 전위 V', f(r.fd.V, 1) + ' V', PAL[0]]];
   },
   columns: ['q₁ (nC)', 'q₂ (nC)', 'r (cm)', 'F (N)', '방향', '탐침', 'E (N/C)', 'V (V)'],
   record: function(p, r){ return {q1:r.q1, q2:r.q2, d:r.d, F:r.F, att:r.att, pp:PROBE[p.p], E:r.fd.E, V:r.fd.V}; },
-  row: function(d){ return [sgn(d.q1, 0), sgn(d.q2, 0), f(d.d * 100, 0), d.F.toExponential(3), d.att ? '인력' : '척력', f(d.pp * 100, 0) + '%', d.E.toExponential(3), f(d.V, 1)]; },
+  row: function(d){ return [sgn(d.q1, 0), sgn(d.q2, 0), f(d.d * 100, 0), G.sci(d.F, 3), d.att ? '인력' : '척력', f(d.pp * 100, 0) + '%', G.sci(d.E, 3), f(d.V, 1)]; },
   verify: function(rec, box){
     box.innerHTML = '<div class="vgrid">' +
       card('거리와 전기력', '<canvas class="chart" id="ch1" role="img" aria-label="쿨롱 법칙과 전기장·전위 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas><ul class="readout" id="ro1"></ul><p class="ask">거리를 2배로 하면 힘은 몇 배가 되나요? 가로축을 1 ÷ r²로 두면 어떤 모양이 되나요?</p>') +
@@ -558,7 +606,7 @@ return {
     drawScatter($('ch2'), {xLabel:'|q₁ × q₂| (nC²)', yLabel:'전기력 F (µN)', tightX:true, series:s2});
     $('ro2').innerHTML = Object.keys(bd).map(function(k, i){ return '<li>' + dot(PAL[i % 8]) + 'r = ' + f(+k * 100, 0) + ' cm 기록 ' + bd[k].length + '개</li>'; }).join('');
     $('ro3').innerHTML = tableHTML(['q₁, q₂ (nC)', 'r (cm)', '탐침', 'E (N/C)', 'V (V)'], rec.slice(-8).map(function(d){
-      return [sgn(d.q1, 0) + ', ' + sgn(d.q2, 0), f(d.d * 100, 0), f(d.pp * 100, 0) + '%', d.E.toExponential(2), f(d.V, 1)]; }));
+      return [sgn(d.q1, 0) + ', ' + sgn(d.q2, 0), f(d.d * 100, 0), f(d.pp * 100, 0) + '%', G.sci(d.E, 2), f(d.V, 1)]; }));
   }
 };
 })();
