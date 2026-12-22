@@ -431,6 +431,146 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면 전용) ================= */
+var K = (function(){
+  var SP = {};
+  function rgb(s){ if (typeof s !== 'string') return s; s = s.replace('#', ''); return [0, 2, 4].map(function(i){ return parseInt(s.substr(i, 2), 16); }); }
+  function css(a, al){ a = rgb(a); return 'rgba(' + Math.round(a[0]) + ',' + Math.round(a[1]) + ',' + Math.round(a[2]) + ',' + (al == null ? 1 : al) + ')'; }
+  function mix(a, b, t){ a = rgb(a); b = rgb(b); return [0, 1, 2].map(function(i){ return a[i] + (b[i] - a[i]) * t; }); }
+  function lin(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); st.forEach(function(s){ g.addColorStop(s[0], typeof s[1] === 'string' ? s[1] : css(s[1])); }); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+  /* 좁은 화면(330 미만)은 통째로 줄여 그린다. 배경: 벽 + 실험대(fy) */
+  function frame(c, W, H, fy, fn){
+    var k = W < 330 ? W / 330 : 1, w = W / k, h = H / k; c.save(); c.scale(k, k);
+    c.fillStyle = lin(c, 0, 0, 0, h, [[0, '#F6F9FD'], [1, '#E3EBF4']]); c.fillRect(0, 0, w, h);
+    if (fy != null){
+      c.strokeStyle = 'rgba(120,145,175,.13)'; c.lineWidth = 1;
+      for (var y = fy - 34; y > 0; y -= 34){ c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+      for (var x = 28; x < w; x += 56){ c.beginPath(); c.moveTo(x, 0); c.lineTo(x, fy); c.stroke(); }
+      c.fillStyle = lin(c, 0, fy, 0, h, [[0, '#D8C7AE'], [0.12, '#CDB998'], [1, '#BFA988']]); c.fillRect(0, fy, w, h - fy);
+      c.fillStyle = 'rgba(255,255,255,.55)'; c.fillRect(0, fy, w, 2); c.fillStyle = 'rgba(90,65,35,.16)'; c.fillRect(0, fy + 7, w, 2);
+    }
+    fn(w, h); c.restore(); c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.globalAlpha = 1; c.setLineDash([]);
+  }
+  /* 위·아래 첨자: a^{b} a_{b} */
+  function parts(s){ return String(s).split(/(\^\{[^}]*\}|_\{[^}]*\})/).filter(function(q){ return q; }).map(function(q){ var m = /^([\^_])\{(.*)\}$/.exec(q); return m ? {s:m[2], m:m[1]} : {s:q, m:''}; }); }
+  function fnt(sz, b){ return (b ? '700 ' : '') + sz + 'px ' + FONT; }
+  function tw(c, s, sz, b){ var w = 0; parts(s).forEach(function(q){ c.font = fnt(q.m ? sz * 0.74 : sz, b); w += c.measureText(q.s).width; }); return w; }
+  function t(c, s, x, y, o){
+    o = o || {}; var sz = o.size || 14, w = tw(c, s, sz, o.bold); if (o.max && w > o.max){ sz = Math.max(11.5, sz * o.max / w); w = tw(c, s, sz, o.bold); }
+    var x0 = o.align === 'center' ? x - w / 2 : o.align === 'right' ? x - w : x; if (o.base === 'middle') y += sz * 0.36;
+    c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.lineJoin = 'round';
+    for (var pass = o.halo ? 0 : 1; pass < 2; pass++){ var q0 = x0; parts(s).forEach(function(q){
+      c.font = fnt(q.m ? sz * 0.74 : sz, o.bold); var yy = y + (q.m === '^' ? -sz * 0.36 : q.m === '_' ? sz * 0.2 : 0);
+      if (pass){ c.fillStyle = o.color || '#1E2833'; c.fillText(q.s, q0, yy); } else { c.strokeStyle = o.halo === true ? 'rgba(255,255,255,.92)' : o.halo; c.lineWidth = 4; c.strokeText(q.s, q0, yy); }
+      q0 += c.measureText(q.s).width; }); }
+    return w;
+  }
+  function sci(lg, d){ var e = Math.floor(lg), m = Math.pow(10, lg - e), dd = d == null ? 1 : d; if (m >= 10 - 0.5 * Math.pow(10, -dd)){ m = 1; e++; } return e === 0 ? f(m, dd) : f(m, dd) + ' × 10^{' + (e < 0 ? '−' + (-e) : e) + '}'; }
+  /* 아래 설명판: 높이 ph 안에 줄을 고르게 */
+  function cap(c, W, H, ph, lines){
+    c.fillStyle = 'rgba(255,255,255,.95)'; rr(c, 8, H - ph - 8, W - 16, ph, 10); c.fill(); c.strokeStyle = '#C9D4E0'; c.lineWidth = 1; c.stroke();
+    var out = [], mw = W - 40; lines.forEach(function(l){
+      if (typeof l === 'string') l = {s:l}; var sz = l.size || 15; if (tw(c, l.s, sz, l.bold) > mw) sz = Math.max(13, sz * mw / tw(c, l.s, sz, l.bold));
+      if (tw(c, l.s, sz, l.bold) <= mw + 1){ out.push([l.s, l, sz]); return; }
+      var cur = ''; l.s.split(' ').forEach(function(q){ var n = cur ? cur + ' ' + q : q; if (cur && tw(c, n, sz, l.bold) > mw){ out.push([cur, l, sz]); cur = q; } else cur = n; }); out.push([cur, l, sz]); });
+    var gap = Math.min(23, (ph - 10) / out.length), y = H - 8 - ph / 2 - gap * out.length / 2 + gap * 0.5;
+    out.forEach(function(q, i){ t(c, q[0], 20, y + i * gap, {size:q[2], bold:q[1].bold, color:q[1].color, base:'middle'}); });
+  }
+  /* 공(원자·이온): 한 번 그려 두고 찍어 쓴다 */
+  function ball(c, x, y, r, col, al){
+    var key = String(col) + '|' + Math.round(r * 4), s = SP[key];
+    if (!s){ var q = 4, n = Math.ceil((r + 1.5) * 2 * q); s = SP[key] = document.createElement('canvas'); s.width = s.height = n; var d = s.getContext('2d'), m = n / 2, R = r * q;
+      var g = d.createRadialGradient(m - R * 0.35, m - R * 0.4, R * 0.05, m, m, R); g.addColorStop(0, css(mix(col, '#FFFFFF', 0.82))); g.addColorStop(0.38, css(mix(col, '#FFFFFF', 0.18))); g.addColorStop(0.8, css(col)); g.addColorStop(1, css(mix(col, '#0E1A2B', 0.38)));
+      d.fillStyle = g; d.beginPath(); d.arc(m, m, R, 0, Math.PI * 2); d.fill(); d.strokeStyle = css(mix(col, '#0E1A2B', 0.5), 0.7); d.lineWidth = 2; d.stroke(); }
+    var w = (r + 1.5) * 2; if (al != null) c.globalAlpha = al; c.drawImage(s, x - w / 2, y - w / 2, w, w); if (al != null) c.globalAlpha = 1;
+  }
+  function shadow(c, x, y, rx, ry, a){ c.save(); c.translate(x, y); c.scale(1, ry / rx); var g = c.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, 'rgba(40,30,15,' + (a || 0.32) + ')'); g.addColorStop(1, 'rgba(40,30,15,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, Math.PI * 2); c.fill(); c.restore(); }
+  function ell(c, x, y, rx, ry){ c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); }
+  function stick(c, x1, y1, x2, y2, w, col){ c.lineCap = 'round'; [[w + 1.6, mix(col, '#0E1A2B', 0.5)], [w, col], [w * 0.35, mix(col, '#FFFFFF', 0.6)]].forEach(function(q){ c.strokeStyle = css(q[1]); c.lineWidth = q[0]; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }); c.lineCap = 'butt'; }
+  function wire(c, pts, col){ c.lineJoin = 'round'; [[5, mix(col, '#0E1A2B', 0.45)], [3.4, col], [1, mix(col, '#FFFFFF', 0.55)]].forEach(function(q){ c.strokeStyle = css(q[1]); c.lineWidth = q[0]; c.beginPath(); pts.forEach(function(p, i){ if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }); c.stroke(); }); }
+  function arr(c, x1, y1, x2, y2, col, w){ var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + (w || 2) * 2; c.strokeStyle = c.fillStyle = col; c.lineWidth = w || 2; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a)); c.stroke(); c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - 0.45), y2 - h * Math.sin(a - 0.45)); c.lineTo(x2 - h * Math.cos(a + 0.45), y2 - h * Math.sin(a + 0.45)); c.closePath(); c.fill(); }
+  /* 비커: (x, y) 왼쪽 위, 바닥 y+h. lev 0~1 액체 높이, inside() 는 액체와 앞유리 사이 */
+  function beaker(c, x, y, w, h, lev, col, al, inside){
+    var ry = Math.max(4, w * 0.07), b = y + h, R = Math.min(12, w * 0.1), ly = b - (h - ry) * lev;
+    shadow(c, x + w / 2, b + 1, w * 0.62, 8);
+    function body(top){ c.beginPath(); c.moveTo(x, top); c.lineTo(x, b - R); c.quadraticCurveTo(x, b, x + R, b); c.lineTo(x + w - R, b); c.quadraticCurveTo(x + w, b, x + w, b - R); c.lineTo(x + w, top); }
+    c.fillStyle = 'rgba(255,255,255,.4)'; body(y); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(92,107,122,.6)'; c.lineWidth = 1.2; c.beginPath(); c.ellipse(x + w / 2, y, w / 2, ry, 0, Math.PI, Math.PI * 2); c.stroke();
+    if (lev > 0){
+      body(ly); c.ellipse(x + w / 2, ly, w / 2, ry, 0, 0, Math.PI); c.closePath();
+      c.fillStyle = lin(c, x, 0, x + w, 0, [[0, css(mix(col, '#0E2A4A', 0.16), al)], [0.22, css(mix(col, '#FFFFFF', 0.12), al * 0.86)], [0.6, css(col, al * 0.86)], [1, css(mix(col, '#0E2A4A', 0.2), al)]]); c.fill();
+      ell(c, x + w / 2, ly, w / 2 - 1, ry); c.fillStyle = css(mix(col, '#FFFFFF', 0.45), Math.min(1, al + 0.15)); c.fill(); c.strokeStyle = css(mix(col, '#0E2A4A', 0.4), 0.5); c.lineWidth = 1; c.stroke();
+    }
+    if (inside) inside(ly, b);
+    c.strokeStyle = 'rgba(92,107,122,.45)'; c.lineWidth = 1.2; for (var i = 1; i < 5; i++){ var gy = b - h * 0.18 * i; c.beginPath(); c.moveTo(x + w - 3, gy); c.lineTo(x + w - (i % 2 ? 11 : 17), gy); c.stroke(); }
+    c.strokeStyle = '#6E7F92'; c.lineWidth = 2; body(y); c.stroke();
+    c.beginPath(); c.ellipse(x + w / 2, y, w / 2, ry, 0, 0, Math.PI); c.stroke(); c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x - 7, y - 4, x - 6, y - 1); c.quadraticCurveTo(x - 2, y + 5, x, y + 8); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 3; c.lineCap = 'round'; c.beginPath(); c.moveTo(x + 7, y + h * 0.2); c.lineTo(x + 7, b - h * 0.2); c.stroke(); c.lineCap = 'butt';
+  }
+  function plate(c, x, y, w, h, col){ c.fillStyle = lin(c, x, 0, x + w, 0, [[0, mix(col, '#0E1A2B', 0.3)], [0.25, mix(col, '#FFFFFF', 0.5)], [0.55, rgb(col)], [1, mix(col, '#0E1A2B', 0.38)]]); rr(c, x, y, w, h, 2); c.fill(); c.strokeStyle = css(mix(col, '#0E1A2B', 0.55)); c.lineWidth = 1; c.stroke(); }
+  function clip(c, x, y, col){ c.fillStyle = lin(c, x - 11, 0, x + 11, 0, [[0, mix(col, '#000000', 0.3)], [0.4, mix(col, '#FFFFFF', 0.4)], [1, mix(col, '#000000', 0.25)]]); rr(c, x - 11, y - 10, 22, 16, 4); c.fill(); }
+  function lcd(c, cx, y, w, h, s, o){
+    o = o || {}; c.fillStyle = lin(c, 0, y, 0, y + h, [[0, '#5B6B7E'], [0.15, '#46566A'], [1, '#2C3947']]); rr(c, cx - w / 2, y, w, h, 8); c.fill(); c.strokeStyle = '#1E2833'; c.lineWidth = 1; c.stroke();
+    var th = o.lab ? 15 : 0; if (o.lab) t(c, o.lab, cx, y + 15, {size:12, color:'#E8EEF5', align:'center', bold:true});
+    c.fillStyle = lin(c, 0, y + 5 + th, 0, y + h - 6, [[0, '#0F1A17'], [1, '#1B2E27']]); rr(c, cx - w / 2 + 7, y + 6 + th, w - 14, h - 12 - th, 4); c.fill();
+    t(c, s, cx, y + 6 + th + (h - 12 - th) / 2, {size:o.size || 17, bold:true, color:'#7CF0B0', align:'center', base:'middle', max:w - 20});
+  }
+  function plot(c, x, y, w, h, xr, yr, xl, yl, o){
+    o = o || {}; var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; }, i, v;
+    c.fillStyle = 'rgba(255,255,255,.94)'; rr(c, x - (o.l || 44), y - 26, w + (o.l || 44) + 21, h + 68, 10); c.fill(); c.strokeStyle = '#C9D4E0'; c.lineWidth = 1; c.stroke();
+    c.fillStyle = '#F7FAFD'; c.fillRect(x, y, w, h); c.strokeStyle = '#E1E7EE';
+    for (i = 0; i <= Math.round((xr[1] - xr[0]) / xr[2]); i++){ v = xr[0] + i * xr[2]; c.strokeStyle = '#E1E7EE'; c.lineWidth = 1; c.beginPath(); c.moveTo(X(v), y); c.lineTo(X(v), y + h); c.stroke(); t(c, f(v, decOf(xr[2])), X(v), y + h + 16, {size:12.5, color:'#4A5868', align:'center'}); }
+    for (i = 0; i <= Math.round((yr[1] - yr[0]) / yr[2]); i++){ v = yr[0] + i * yr[2]; c.strokeStyle = '#E1E7EE'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, Y(v)); c.lineTo(x + w, Y(v)); c.stroke(); t(c, f(v, decOf(yr[2])), x - 6, Y(v), {size:12.5, color:'#4A5868', align:'right', base:'middle'}); }
+    c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h); c.lineTo(x + w, y + h); c.stroke();
+    t(c, xl, x + w / 2, y + h + 35, {size:13, align:'center', bold:true}); t(c, yl, x - (o.l || 44) + 8, y - 11, {size:13, bold:true});
+    return {X:X, Y:Y};
+  }
+  function dotOn(c, x, y, col, hollow){ c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.fillStyle = hollow ? '#FFFFFF' : col; c.fill(); c.strokeStyle = hollow ? col : '#FFFFFF'; c.lineWidth = 2.5; c.stroke(); }
+  /* 온도계: 관 위 y0 ~ 아래 y1, v 는 0~1 */
+  function thermo(c, x, y0, y1, v, col){ var R = 10, w = 9, yb = y1 + 7; c.fillStyle = '#FFFFFF'; c.strokeStyle = '#7B8B9C'; c.lineWidth = 1.6; rr(c, x - w / 2 - 2, y0 - 7, w + 4, yb - y0 + 6, 6); c.fill(); c.stroke(); c.beginPath(); c.arc(x, yb + 4, R + 1.5, 0, Math.PI * 2); c.fill(); c.stroke();
+    var yv = y1 - (y1 - y0) * clamp(v, 0, 1); c.fillStyle = lin(c, x - 4, 0, x + 4, 0, [[0, mix(col, '#FFFFFF', 0.45)], [1, rgb(col)]]); c.fillRect(x - 3, yv, 6, yb - yv); ball(c, x, yb + 4, R - 1, col); return yv; }
+  function rng(seed){ var s = seed >>> 0; return function(){ s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+  /* 겹치지 않게 흩뿌린 점(상자 안, 최소 간격 d) */
+  function scatter(seed, n, x0, y0, x1, y1, d){ var a = [], rn = rng(seed); for (var i = 0; i < n; i++) a.push([x0 + rn() * (x1 - x0), y0 + rn() * (y1 - y0)]); return relax(a, x0, y0, x1, y1, d); }
+  function relax(a, x0, y0, x1, y1, d){ for (var q = 0; q < 60; q++) for (var i = 0; i < a.length; i++){ for (var j = 0; j < i; j++){ var dx = a[i][0] - a[j][0], dy = a[i][1] - a[j][1], r = Math.sqrt(dx * dx + dy * dy) || 0.01; if (r < d){ var m = (d - r) / 2 / r; dx = dx * m + 0.02; dy = dy * m + 0.01; a[i][0] += dx; a[i][1] += dy; a[j][0] -= dx; a[j][1] -= dy; } }
+      } a.forEach(function(p){ p[0] = clamp(p[0], x0, x1); p[1] = clamp(p[1], y0, y1); }); return a; }
+  var MM = {}; function memo(key, fn){ if (!(key in MM)){ if (Object.keys(MM).length > 60) MM = {}; MM[key] = fn(); } return MM[key]; }
+  function short(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+  return {rgb:rgb, css:css, mix:mix, lin:lin, rr:rr, clamp:clamp, frame:frame, t:t, tw:tw, sci:sci, cap:cap, ball:ball, shadow:shadow, ell:ell, stick:stick, wire:wire, arr:arr, beaker:beaker, plate:plate, clip:clip, lcd:lcd, plot:plot, dotOn:dotOn, thermo:thermo, rng:rng, scatter:scatter, relax:relax, memo:memo, short:short};
+})();
+/* 두 반쪽 전지 + 염다리 + 전압계. dir: 전자 이동 방향(+1 왼→오, −1 오→왼, 0 없음) */
+K.MC = {Mg:'#CBD1D8', Zn:'#8FA6BE', Fe:'#7D8289', Ni:'#BDB390', Pb:'#69728A', Cu:'#C8703C', Ag:'#D8DFE7'};
+K.SC = {Cu:['#2F86D0', 0.62], Ni:['#3FAE7C', 0.5], Fe:['#A9CF9A', 0.5]};
+K.cell = function(c, W, o){
+  var bw = o.bw, bh = o.bh, y = o.y, xs = [W * 0.25 - bw / 2, W * 0.75 - bw / 2], b = y + bh, ex = [xs[0] + bw * 0.32, xs[1] + bw * 0.68], ey = y - 24, wy = o.ly + 20, u1 = xs[0] + bw - 24, u2 = xs[1] + 24, uy = y - 13, ub = y + bh * 0.68;
+  K.wire(c, [[ex[0], ey], [ex[0], wy], [W / 2 - 40, wy]], '#C8463D'); K.wire(c, [[ex[1], ey], [ex[1], wy], [W / 2 + 40, wy]], '#33414F');
+  K.lcd(c, W / 2, o.ly, 116, 40, o.v, {size:18});
+  /* 염다리 */
+  function tube(){ c.beginPath(); c.moveTo(u1, ub); c.lineTo(u1, uy + 12); c.quadraticCurveTo(u1, uy, u1 + 12, uy); c.lineTo(u2 - 12, uy); c.quadraticCurveTo(u2, uy, u2, uy + 12); c.lineTo(u2, ub); }
+  c.lineJoin = 'round'; [[19, '#7E8FA2'], [16, '#F3E9CF'], [5, 'rgba(255,255,255,.75)']].forEach(function(q){ c.strokeStyle = q[1]; c.lineWidth = q[0]; tube(); c.stroke(); });
+  [u1, u2].forEach(function(x){ c.fillStyle = '#FFFFFF'; K.rr(c, x - 8, ub - 6, 16, 10, 4); c.fill(); c.strokeStyle = '#A9B4C0'; c.lineWidth = 1; c.stroke(); });
+  var L = u2 - u1, tot = L + 2 * (ub - uy);
+  function on(s){ s = ((s % 1) + 1) % 1 * tot; var h = ub - uy; return s < h ? [u1, ub - s] : s < h + L ? [u1 + s - h, uy] : [u2, uy + s - h - L]; }
+  for (var i = 0; i < 4; i++){ var a = on((i + 0.25) / 4 + o.dir * o.tau * 0.5), d = on((i + 0.75) / 4 - o.dir * o.tau * 0.5); K.ball(c, a[0], a[1], 5, PAL[3]); K.ball(c, d[0], d[1], 5, PAL[1]); }
+  o.half.forEach(function(q, s){
+    var m = K.MC[q.m], X = ex[s], role = o.dir ? (s === 0 ? -o.dir : o.dir) : 0, g = o.grow || 0, yb = b - 14, ys = y + bh * 0.3;   /* role −1 산화, +1 환원 */
+    K.beaker(c, xs[s], y, bw, bh, 0.76, q.sol[0], q.sol[1], function(ly){
+      K.plate(c, X - 9, ey, 18, yb - ey, m);
+      if (role > 0 && g > 0) for (var i = 0; i < 26; i++){ var yy = ly + 8 + (i % 13) * (yb - ly - 8) / 12.5, sd = i < 13 ? -1 : 1; K.ball(c, X + sd * (9 + 2.2 * g), yy, 1.5 + (2.4 + (i * 7 % 5) * 0.35) * g, m); }
+      if (role < 0 && g > 0){ c.fillStyle = K.css(K.mix(q.sol[0], '#FFFFFF', 0.35)); for (i = 0; i < 14; i++){ var y2 = ly + 12 + (i % 7) * (yb - ly - 18) / 6, s2 = i < 7 ? -1 : 1; c.beginPath(); c.arc(X + s2 * 10, y2, (2.2 + (i * 5 % 4) * 0.6) * g + 0.4, 0, Math.PI * 2); c.fill(); } }
+      var pts = K.memo('ion' + s + Math.round(bw), function(){ return K.scatter(31 + s * 9, 16, 11, 0, bw - 12, 100, 20); }), n = 0;
+      pts.forEach(function(p0){ var px = xs[s] + p0[0], py = ly + 12 + p0[1] / 100 * (b - ly - 24), leg = s ? u2 : u1; if (n >= q.n || Math.abs(px - X) < 21 || (Math.abs(px - leg) < 16 && py < ub + 10)) return; n++; K.ball(c, px, py, 5.4, q.ion || m); });
+    });
+    K.clip(c, X, ey + 2, s ? '#46566A' : '#C8463D');
+  });
+  if (o.dir && o.e){ var P = [[ex[0], ey - 8], [ex[0], wy], [ex[1], wy], [ex[1], ey - 8]], l1 = ey - 8 - wy, l2 = ex[1] - ex[0], T = 2 * l1 + l2;
+    for (i = 0; i < 6; i++){ var z = ((o.tau * 1.5 + (i + 0.4) / 6) % 1) * T; if (o.dir < 0) z = T - z; var q = z < l1 ? [ex[0], ey - 8 - z] : z < l1 + l2 ? [ex[0] + z - l1, wy] : [ex[1], wy + z - l1 - l2]; if (Math.abs(q[0] - W / 2) < 66) continue; K.ball(c, q[0], q[1], 6.5, PAL[6]); seg(c, q[0] - 3, q[1], q[0] + 3, q[1], '#FFFFFF', 1.8); }
+    var ax = W / 2 - o.dir * 0; [[(ex[0] + W / 2 - 58) / 2], [(ex[1] + W / 2 + 58) / 2]].forEach(function(q){ K.t(c, o.dir > 0 ? 'e⁻ →' : '← e⁻', q[0], wy - 12, {size:13, bold:true, color:'#A66A00', align:'center', halo:true}); }); }
+  return {ex:ex, xs:xs, ey:ey, b:b, u1:u1, u2:u2};
+};
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var CELL = [{name:'다니엘 전지 Zn | Zn²⁺ ‖ Cu²⁺ | Cu', short:'다니엘', E0:1.10, an:'Zn²⁺', ca:'Cu²⁺', ma:'Zn', mc:'Cu'},
@@ -438,13 +578,13 @@ var LAB = (function(){
       var TS = [273, 298, 310, 350], R = 8.314, F = 96485, n = 2;
       function E(cl, T, lq){ return CELL[cl].E0 - 2.302585 * R * T / (n * F) * lq; }
       return {
-        sceneHeight: 460,
+        sceneHeight: K.short(496),
         idle: '전지, 농도, 온도를 정한 뒤 <b>전압 측정</b>을 누르세요.',
         shortHint: '298 K에서 농도를 바꿔 log Q를 서로 다르게 네 번 이상 기록하세요. 온도도 바꿔 보세요.',
         params: [
           {key:'cl', type:'seg', label:'전지', cols:2, value:0, options:CELL.map(function(x){ return x.name; })},
-          {key:'la', type:'range', label:'왼쪽(산화 전극 쪽) 이온 농도', min:-4, max:0, step:0.5, value:0, fmt:function(v){ return '10^' + f(v, 1) + ' M'; }},
-          {key:'lc', type:'range', label:'오른쪽(환원 전극 쪽) 이온 농도', min:-4, max:0, step:0.5, value:0, fmt:function(v){ return '10^' + f(v, 1) + ' M'; }},
+          {key:'la', type:'range', label:'왼쪽(산화 전극 쪽) 이온 농도', min:-4, max:0, step:0.5, value:0, fmt:function(v){ var w = Math.pow(10, v); return '10' + String(f(v, 1)).replace('.0', '').replace(/[0-9−.]/g, function(ch){ return ch === '−' ? '⁻' : ch === '.' ? '·' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[+ch]; }) + ' M (' + (w >= 0.095 ? f(w, 2) : w >= 0.0095 ? f(w, 3) : w >= 0.00095 ? f(w, 4) : f(w, 5)) + ' M)'; }},
+          {key:'lc', type:'range', label:'오른쪽(환원 전극 쪽) 이온 농도', min:-4, max:0, step:0.5, value:0, fmt:function(v){ var w = Math.pow(10, v); return '10' + String(f(v, 1)).replace('.0', '').replace(/[0-9−.]/g, function(ch){ return ch === '−' ? '⁻' : ch === '.' ? '·' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[+ch]; }) + ' M (' + (w >= 0.095 ? f(w, 2) : w >= 0.0095 ? f(w, 3) : w >= 0.00095 ? f(w, 4) : f(w, 5)) + ' M)'; }},
           {key:'t', type:'seg', label:'온도', cols:4, value:1, options:['273 K', '298 K', '310 K', '350 K']}
         ],
         compute: function(p){
@@ -452,25 +592,21 @@ var LAB = (function(){
           return {lq:lq, T:T, E:e, slope:slope, E0:CELL[p.cl].E0, rev:e < 0};
         },
         draw: function(c, W, H, p, r, tau){
-          var C = CELL[p.cl], bw = Math.min(120, W * 0.28), y = 60, bh = 90, x1 = W * 0.28 - bw / 2, x2 = W * 0.72 - bw / 2;
-          [[x1, p.la, C.an, C.ma], [x2, p.lc, C.ca, C.mc]].forEach(function(o){
-            var blue = o[2] === 'Cu²⁺' ? 0.1 + 0.6 * (o[1] + 4) / 4 : 0.08;
-            c.fillStyle = 'rgba(58,143,183,' + f(blue, 2) + ')'; c.fillRect(o[0] + 3, y + 25, bw - 6, bh - 28);
-            c.strokeStyle = '#5C6B7A'; c.lineWidth = 3; c.beginPath(); c.moveTo(o[0], y); c.lineTo(o[0], y + bh); c.lineTo(o[0] + bw, y + bh); c.lineTo(o[0] + bw, y); c.stroke();
-            c.fillStyle = '#8C99A8'; c.fillRect(o[0] + bw / 2 - 7, y - 20, 14, bh - 10);
-            txt(c, o[2] + ' 10^' + f(o[1], 1), o[0] + bw / 2, y + bh + 22, {align:'center', color:'#4A5868'});
+          K.frame(c, W, H, 176, function(W, H){
+            var C = CELL[p.cl], T = TS[p.t], lq = p.la - p.lc, k = r ? Math.min(tau / 0.8, 1) : 0, dir = r && Math.abs(r.E) > 1e-9 ? (r.E < 0 ? -1 : 1) : 0;
+            function hf(m, lg){ var w = (lg + 4) / 4; return {m:m, n:Math.round(1 + 10 * w), sol:m === 'Cu' ? [K.mix('#CFE2F0', '#1F78CC', 0.12 + 0.88 * w), 0.45 + 0.2 * w] : ['#CFE2F0', 0.55], ion:m === 'Cu' ? '#2A6FB4' : '#6D88A6'}; }
+            var g = K.cell(c, W, {bw:120, bh:96, y:98, ly:8, v:r ? f(r.E * Math.min(tau / 0.6, 1), 3) + ' V' : '— V', dir:dir, e:!!dir, tau:tau, grow:k * 0.7, half:[hf(C.ma, p.la), hf(C.mc, p.lc)]});
+            K.t(c, C.ma, g.ex[0] - 16, 74, {bold:true, size:16, align:'right', halo:true}); K.t(c, C.mc, g.ex[1] + 16, 74, {bold:true, size:16, halo:true}); K.t(c, '염다리', W / 2, 73, {align:'center', size:13, bold:true, color:'#8A6D3B', halo:true});
+            [[C.an, p.la, 0.25], [C.ca, p.lc, 0.75]].forEach(function(q){ K.t(c, q[0] + (q[1] ? ' 10^{' + f(q[1], 1).replace('.0', '') + '} M' : ' 1 M'), W * q[2], 214, {align:'center', size:14, bold:true, halo:true}); });
+            var yr = p.cl === 0 ? [0.95, 1.25, 0.05] : [-0.15, 0.15, 0.05], ax = K.plot(c, 62, 252, W - 96, 116, [-4, 4, 2], yr, 'log Q = log([왼쪽]/[오른쪽])', 'E (V)', {l:52});
+            seg(c, ax.X(0), 252, ax.X(0), 368, '#8C99A8', 1.2); if (p.cl) seg(c, 62, ax.Y(0), W - 34, ax.Y(0), '#8C99A8', 1.2);
+            seg(c, ax.X(-4), ax.Y(E(p.cl, T, -4)), ax.X(4), ax.Y(E(p.cl, T, 4)), PAL[0], 2.8);
+            if (r) K.dotOn(c, ax.X(lq * k), ax.Y(E(p.cl, T, lq * k)), PAL[4]); c.fillStyle = PAL[6]; c.beginPath(); c.moveTo(ax.X(lq), 357); c.lineTo(ax.X(lq) - 6, 368); c.lineTo(ax.X(lq) + 6, 368); c.closePath(); c.fill();
+            K.cap(c, W, H, 68, [{s:'T = ' + T + ' K · 기울기 −' + f(2.302585 * R * T / (n * F) * 1000, 1) + ' mV', bold:true}, r ? {s:k < 1 ? '측정 중…' : dir === 0 ? '전위차가 0이라 전자가 흐르지 않아요.' : dir > 0 ? '전자: 왼쪽 → 오른쪽 (왼쪽이 산화 전극)' : '전자: 오른쪽 → 왼쪽 (오른쪽이 산화 전극)', bold:true, color:dir < 0 ? PAL[4] : PAL[0]} : {s:'지금 log Q = ' + f(lq, 1) + ' (주황 세모)', color:'#4A5868'}]);
           });
-          var eT = r ? r.E : E(p.cl, TS[p.t], p.la - p.lc);
-          meter(c, W / 2 - 60, 8, 120, r ? f(eT * Math.min(tau / 0.6, 1), 3) + ' V' : '— V');
-          var yr = p.cl === 0 ? [0.95, 1.25, 0.05] : [-0.15, 0.15, 0.05];
-          var ax = plotBox(c, 78, 205, W - 100, H - 285, [-4, 4, 2], yr, 'log Q = log([왼쪽]/[오른쪽])', 'E (V)');
-          seg(c, ax.X(-4), ax.Y(E(p.cl, TS[p.t], -4)), ax.X(4), ax.Y(E(p.cl, TS[p.t], 4)), PAL[0], 2.5);
-          var lq = p.la - p.lc, k = r ? Math.min(tau / 0.8, 1) : 1;
-          c.fillStyle = PAL[4]; c.beginPath(); c.arc(ax.X(lq * k), ax.Y(E(p.cl, TS[p.t], lq * k)), 7, 0, Math.PI * 2); c.fill();
-          txt(c, 'T = ' + TS[p.t] + ' K,  기울기 −' + f(2.302585 * R * TS[p.t] / (n * F) * 1000, 1) + ' mV', 20, H - 10, {bold:true});
         },
         stats: function(p, r){
-          return [['반응 지수 Q', '10^' + f(r.lq, 1)], ['E°', f(r.E0, 2) + ' V'], ['기울기 2.303RT/nF', f(r.slope * 1000, 2) + ' mV (n = 2)'],
+          return [['반응 지수 Q', '10<sup>' + f(r.lq, 1) + '</sup>'], ['E°', f(r.E0, 2) + ' V'], ['기울기 2.303RT/nF', f(r.slope * 1000, 2) + ' mV (n = 2)'],
             ['E = E° − (2.303RT/nF) log Q', f(r.E, 3) + ' V', r.rev ? PAL[4] : PAL[0]],
             ['전류 방향', r.E === 0 ? '전위차 0 — 전류 없음(평형 또는 같은 농도)' : r.rev ? '표시와 반대 — 오른쪽 전극이 산화됨' : '왼쪽 → 오른쪽으로 전자 이동(표시대로)', r.rev ? PAL[4] : PAL[1]]];
         },

@@ -435,6 +435,116 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면 전용) ================= */
+var K = (function(){
+  var SP = {};
+  function rgb(s){ if (typeof s !== 'string') return s; s = s.replace('#', ''); return [0, 2, 4].map(function(i){ return parseInt(s.substr(i, 2), 16); }); }
+  function css(a, al){ a = rgb(a); return 'rgba(' + Math.round(a[0]) + ',' + Math.round(a[1]) + ',' + Math.round(a[2]) + ',' + (al == null ? 1 : al) + ')'; }
+  function mix(a, b, t){ a = rgb(a); b = rgb(b); return [0, 1, 2].map(function(i){ return a[i] + (b[i] - a[i]) * t; }); }
+  function lin(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); st.forEach(function(s){ g.addColorStop(s[0], typeof s[1] === 'string' ? s[1] : css(s[1])); }); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+  /* 좁은 화면(330 미만)은 통째로 줄여 그린다. 배경: 벽 + 실험대(fy) */
+  function frame(c, W, H, fy, fn){
+    var k = W < 330 ? W / 330 : 1, w = W / k, h = H / k; c.save(); c.scale(k, k);
+    c.fillStyle = lin(c, 0, 0, 0, h, [[0, '#F6F9FD'], [1, '#E3EBF4']]); c.fillRect(0, 0, w, h);
+    if (fy != null){
+      c.strokeStyle = 'rgba(120,145,175,.13)'; c.lineWidth = 1;
+      for (var y = fy - 34; y > 0; y -= 34){ c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+      for (var x = 28; x < w; x += 56){ c.beginPath(); c.moveTo(x, 0); c.lineTo(x, fy); c.stroke(); }
+      c.fillStyle = lin(c, 0, fy, 0, h, [[0, '#D8C7AE'], [0.12, '#CDB998'], [1, '#BFA988']]); c.fillRect(0, fy, w, h - fy);
+      c.fillStyle = 'rgba(255,255,255,.55)'; c.fillRect(0, fy, w, 2); c.fillStyle = 'rgba(90,65,35,.16)'; c.fillRect(0, fy + 7, w, 2);
+    }
+    fn(w, h); c.restore(); c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.globalAlpha = 1; c.setLineDash([]);
+  }
+  /* 위·아래 첨자: a^{b} a_{b} */
+  function parts(s){ return String(s).split(/(\^\{[^}]*\}|_\{[^}]*\})/).filter(function(q){ return q; }).map(function(q){ var m = /^([\^_])\{(.*)\}$/.exec(q); return m ? {s:m[2], m:m[1]} : {s:q, m:''}; }); }
+  function fnt(sz, b){ return (b ? '700 ' : '') + sz + 'px ' + FONT; }
+  function tw(c, s, sz, b){ var w = 0; parts(s).forEach(function(q){ c.font = fnt(q.m ? sz * 0.74 : sz, b); w += c.measureText(q.s).width; }); return w; }
+  function t(c, s, x, y, o){
+    o = o || {}; var sz = o.size || 14, w = tw(c, s, sz, o.bold); if (o.max && w > o.max){ sz = Math.max(11.5, sz * o.max / w); w = tw(c, s, sz, o.bold); }
+    var x0 = o.align === 'center' ? x - w / 2 : o.align === 'right' ? x - w : x; if (o.base === 'middle') y += sz * 0.36;
+    c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.lineJoin = 'round';
+    for (var pass = o.halo ? 0 : 1; pass < 2; pass++){ var q0 = x0; parts(s).forEach(function(q){
+      c.font = fnt(q.m ? sz * 0.74 : sz, o.bold); var yy = y + (q.m === '^' ? -sz * 0.36 : q.m === '_' ? sz * 0.2 : 0);
+      if (pass){ c.fillStyle = o.color || '#1E2833'; c.fillText(q.s, q0, yy); } else { c.strokeStyle = o.halo === true ? 'rgba(255,255,255,.92)' : o.halo; c.lineWidth = 4; c.strokeText(q.s, q0, yy); }
+      q0 += c.measureText(q.s).width; }); }
+    return w;
+  }
+  function sci(lg, d){ var e = Math.floor(lg), m = Math.pow(10, lg - e), dd = d == null ? 1 : d; if (m >= 10 - 0.5 * Math.pow(10, -dd)){ m = 1; e++; } return e === 0 ? f(m, dd) : f(m, dd) + ' × 10^{' + (e < 0 ? '−' + (-e) : e) + '}'; }
+  /* 아래 설명판: 높이 ph 안에 줄을 고르게 */
+  function cap(c, W, H, ph, lines){
+    c.fillStyle = 'rgba(255,255,255,.95)'; rr(c, 8, H - ph - 8, W - 16, ph, 10); c.fill(); c.strokeStyle = '#C9D4E0'; c.lineWidth = 1; c.stroke();
+    var out = [], mw = W - 40; lines.forEach(function(l){
+      if (typeof l === 'string') l = {s:l}; var sz = l.size || 15; if (tw(c, l.s, sz, l.bold) > mw) sz = Math.max(13, sz * mw / tw(c, l.s, sz, l.bold));
+      if (tw(c, l.s, sz, l.bold) <= mw + 1){ out.push([l.s, l, sz]); return; }
+      var cur = ''; l.s.split(' ').forEach(function(q){ var n = cur ? cur + ' ' + q : q; if (cur && tw(c, n, sz, l.bold) > mw){ out.push([cur, l, sz]); cur = q; } else cur = n; }); out.push([cur, l, sz]); });
+    var gap = Math.min(23, (ph - 10) / out.length), y = H - 8 - ph / 2 - gap * out.length / 2 + gap * 0.5;
+    out.forEach(function(q, i){ t(c, q[0], 20, y + i * gap, {size:q[2], bold:q[1].bold, color:q[1].color, base:'middle'}); });
+  }
+  /* 공(원자·이온): 한 번 그려 두고 찍어 쓴다 */
+  function ball(c, x, y, r, col, al){
+    var key = String(col) + '|' + Math.round(r * 4), s = SP[key];
+    if (!s){ var q = 4, n = Math.ceil((r + 1.5) * 2 * q); s = SP[key] = document.createElement('canvas'); s.width = s.height = n; var d = s.getContext('2d'), m = n / 2, R = r * q;
+      var g = d.createRadialGradient(m - R * 0.35, m - R * 0.4, R * 0.05, m, m, R); g.addColorStop(0, css(mix(col, '#FFFFFF', 0.82))); g.addColorStop(0.38, css(mix(col, '#FFFFFF', 0.18))); g.addColorStop(0.8, css(col)); g.addColorStop(1, css(mix(col, '#0E1A2B', 0.38)));
+      d.fillStyle = g; d.beginPath(); d.arc(m, m, R, 0, Math.PI * 2); d.fill(); d.strokeStyle = css(mix(col, '#0E1A2B', 0.5), 0.7); d.lineWidth = 2; d.stroke(); }
+    var w = (r + 1.5) * 2; if (al != null) c.globalAlpha = al; c.drawImage(s, x - w / 2, y - w / 2, w, w); if (al != null) c.globalAlpha = 1;
+  }
+  function shadow(c, x, y, rx, ry, a){ c.save(); c.translate(x, y); c.scale(1, ry / rx); var g = c.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, 'rgba(40,30,15,' + (a || 0.32) + ')'); g.addColorStop(1, 'rgba(40,30,15,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, Math.PI * 2); c.fill(); c.restore(); }
+  function ell(c, x, y, rx, ry){ c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); }
+  function stick(c, x1, y1, x2, y2, w, col){ c.lineCap = 'round'; [[w + 1.6, mix(col, '#0E1A2B', 0.5)], [w, col], [w * 0.35, mix(col, '#FFFFFF', 0.6)]].forEach(function(q){ c.strokeStyle = css(q[1]); c.lineWidth = q[0]; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }); c.lineCap = 'butt'; }
+  function wire(c, pts, col){ c.lineJoin = 'round'; [[5, mix(col, '#0E1A2B', 0.45)], [3.4, col], [1, mix(col, '#FFFFFF', 0.55)]].forEach(function(q){ c.strokeStyle = css(q[1]); c.lineWidth = q[0]; c.beginPath(); pts.forEach(function(p, i){ if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }); c.stroke(); }); }
+  function arr(c, x1, y1, x2, y2, col, w){ var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + (w || 2) * 2; c.strokeStyle = c.fillStyle = col; c.lineWidth = w || 2; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a)); c.stroke(); c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - 0.45), y2 - h * Math.sin(a - 0.45)); c.lineTo(x2 - h * Math.cos(a + 0.45), y2 - h * Math.sin(a + 0.45)); c.closePath(); c.fill(); }
+  /* 비커: (x, y) 왼쪽 위, 바닥 y+h. lev 0~1 액체 높이, inside() 는 액체와 앞유리 사이 */
+  function beaker(c, x, y, w, h, lev, col, al, inside){
+    var ry = Math.max(4, w * 0.07), b = y + h, R = Math.min(12, w * 0.1), ly = b - (h - ry) * lev;
+    shadow(c, x + w / 2, b + 1, w * 0.62, 8);
+    function body(top){ c.beginPath(); c.moveTo(x, top); c.lineTo(x, b - R); c.quadraticCurveTo(x, b, x + R, b); c.lineTo(x + w - R, b); c.quadraticCurveTo(x + w, b, x + w, b - R); c.lineTo(x + w, top); }
+    c.fillStyle = 'rgba(255,255,255,.4)'; body(y); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(92,107,122,.6)'; c.lineWidth = 1.2; c.beginPath(); c.ellipse(x + w / 2, y, w / 2, ry, 0, Math.PI, Math.PI * 2); c.stroke();
+    if (lev > 0){
+      body(ly); c.ellipse(x + w / 2, ly, w / 2, ry, 0, 0, Math.PI); c.closePath();
+      c.fillStyle = lin(c, x, 0, x + w, 0, [[0, css(mix(col, '#0E2A4A', 0.16), al)], [0.22, css(mix(col, '#FFFFFF', 0.12), al * 0.86)], [0.6, css(col, al * 0.86)], [1, css(mix(col, '#0E2A4A', 0.2), al)]]); c.fill();
+      ell(c, x + w / 2, ly, w / 2 - 1, ry); c.fillStyle = css(mix(col, '#FFFFFF', 0.45), Math.min(1, al + 0.15)); c.fill(); c.strokeStyle = css(mix(col, '#0E2A4A', 0.4), 0.5); c.lineWidth = 1; c.stroke();
+    }
+    if (inside) inside(ly, b);
+    c.strokeStyle = 'rgba(92,107,122,.45)'; c.lineWidth = 1.2; for (var i = 1; i < 5; i++){ var gy = b - h * 0.18 * i; c.beginPath(); c.moveTo(x + w - 3, gy); c.lineTo(x + w - (i % 2 ? 11 : 17), gy); c.stroke(); }
+    c.strokeStyle = '#6E7F92'; c.lineWidth = 2; body(y); c.stroke();
+    c.beginPath(); c.ellipse(x + w / 2, y, w / 2, ry, 0, 0, Math.PI); c.stroke(); c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x - 7, y - 4, x - 6, y - 1); c.quadraticCurveTo(x - 2, y + 5, x, y + 8); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 3; c.lineCap = 'round'; c.beginPath(); c.moveTo(x + 7, y + h * 0.2); c.lineTo(x + 7, b - h * 0.2); c.stroke(); c.lineCap = 'butt';
+  }
+  function plate(c, x, y, w, h, col){ c.fillStyle = lin(c, x, 0, x + w, 0, [[0, mix(col, '#0E1A2B', 0.3)], [0.25, mix(col, '#FFFFFF', 0.5)], [0.55, rgb(col)], [1, mix(col, '#0E1A2B', 0.38)]]); rr(c, x, y, w, h, 2); c.fill(); c.strokeStyle = css(mix(col, '#0E1A2B', 0.55)); c.lineWidth = 1; c.stroke(); }
+  function clip(c, x, y, col){ c.fillStyle = lin(c, x - 11, 0, x + 11, 0, [[0, mix(col, '#000000', 0.3)], [0.4, mix(col, '#FFFFFF', 0.4)], [1, mix(col, '#000000', 0.25)]]); rr(c, x - 11, y - 10, 22, 16, 4); c.fill(); }
+  function lcd(c, cx, y, w, h, s, o){
+    o = o || {}; c.fillStyle = lin(c, 0, y, 0, y + h, [[0, '#5B6B7E'], [0.15, '#46566A'], [1, '#2C3947']]); rr(c, cx - w / 2, y, w, h, 8); c.fill(); c.strokeStyle = '#1E2833'; c.lineWidth = 1; c.stroke();
+    var th = o.lab ? 15 : 0; if (o.lab) t(c, o.lab, cx, y + 15, {size:12, color:'#E8EEF5', align:'center', bold:true});
+    c.fillStyle = lin(c, 0, y + 5 + th, 0, y + h - 6, [[0, '#0F1A17'], [1, '#1B2E27']]); rr(c, cx - w / 2 + 7, y + 6 + th, w - 14, h - 12 - th, 4); c.fill();
+    t(c, s, cx, y + 6 + th + (h - 12 - th) / 2, {size:o.size || 17, bold:true, color:'#7CF0B0', align:'center', base:'middle', max:w - 20});
+  }
+  function plot(c, x, y, w, h, xr, yr, xl, yl, o){
+    o = o || {}; var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; }, i, v;
+    c.fillStyle = 'rgba(255,255,255,.94)'; rr(c, x - (o.l || 44), y - 26, w + (o.l || 44) + 21, h + 68, 10); c.fill(); c.strokeStyle = '#C9D4E0'; c.lineWidth = 1; c.stroke();
+    c.fillStyle = '#F7FAFD'; c.fillRect(x, y, w, h); c.strokeStyle = '#E1E7EE';
+    for (i = 0; i <= Math.round((xr[1] - xr[0]) / xr[2]); i++){ v = xr[0] + i * xr[2]; c.strokeStyle = '#E1E7EE'; c.lineWidth = 1; c.beginPath(); c.moveTo(X(v), y); c.lineTo(X(v), y + h); c.stroke(); t(c, f(v, decOf(xr[2])), X(v), y + h + 16, {size:12.5, color:'#4A5868', align:'center'}); }
+    for (i = 0; i <= Math.round((yr[1] - yr[0]) / yr[2]); i++){ v = yr[0] + i * yr[2]; c.strokeStyle = '#E1E7EE'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, Y(v)); c.lineTo(x + w, Y(v)); c.stroke(); t(c, f(v, decOf(yr[2])), x - 6, Y(v), {size:12.5, color:'#4A5868', align:'right', base:'middle'}); }
+    c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h); c.lineTo(x + w, y + h); c.stroke();
+    t(c, xl, x + w / 2, y + h + 35, {size:13, align:'center', bold:true}); t(c, yl, x - (o.l || 44) + 8, y - 11, {size:13, bold:true});
+    return {X:X, Y:Y};
+  }
+  function dotOn(c, x, y, col, hollow){ c.beginPath(); c.arc(x, y, 7, 0, Math.PI * 2); c.fillStyle = hollow ? '#FFFFFF' : col; c.fill(); c.strokeStyle = hollow ? col : '#FFFFFF'; c.lineWidth = 2.5; c.stroke(); }
+  /* 온도계: 관 위 y0 ~ 아래 y1, v 는 0~1 */
+  function thermo(c, x, y0, y1, v, col){ var R = 10, w = 9, yb = y1 + 7; c.fillStyle = '#FFFFFF'; c.strokeStyle = '#7B8B9C'; c.lineWidth = 1.6; rr(c, x - w / 2 - 2, y0 - 7, w + 4, yb - y0 + 6, 6); c.fill(); c.stroke(); c.beginPath(); c.arc(x, yb + 4, R + 1.5, 0, Math.PI * 2); c.fill(); c.stroke();
+    var yv = y1 - (y1 - y0) * clamp(v, 0, 1); c.fillStyle = lin(c, x - 4, 0, x + 4, 0, [[0, mix(col, '#FFFFFF', 0.45)], [1, rgb(col)]]); c.fillRect(x - 3, yv, 6, yb - yv); ball(c, x, yb + 4, R - 1, col); return yv; }
+  function rng(seed){ var s = seed >>> 0; return function(){ s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+  /* 겹치지 않게 흩뿌린 점(상자 안, 최소 간격 d) */
+  function scatter(seed, n, x0, y0, x1, y1, d){ var a = [], rn = rng(seed); for (var i = 0; i < n; i++) a.push([x0 + rn() * (x1 - x0), y0 + rn() * (y1 - y0)]); return relax(a, x0, y0, x1, y1, d); }
+  function relax(a, x0, y0, x1, y1, d){ for (var q = 0; q < 60; q++) for (var i = 0; i < a.length; i++){ for (var j = 0; j < i; j++){ var dx = a[i][0] - a[j][0], dy = a[i][1] - a[j][1], r = Math.sqrt(dx * dx + dy * dy) || 0.01; if (r < d){ var m = (d - r) / 2 / r; dx = dx * m + 0.02; dy = dy * m + 0.01; a[i][0] += dx; a[i][1] += dy; a[j][0] -= dx; a[j][1] -= dy; } }
+      } a.forEach(function(p){ p[0] = clamp(p[0], x0, x1); p[1] = clamp(p[1], y0, y1); }); return a; }
+  var MM = {}; function memo(key, fn){ if (!(key in MM)){ if (Object.keys(MM).length > 60) MM = {}; MM[key] = fn(); } return MM[key]; }
+  function short(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+  return {rgb:rgb, css:css, mix:mix, lin:lin, rr:rr, clamp:clamp, frame:frame, t:t, tw:tw, sci:sci, cap:cap, ball:ball, shadow:shadow, ell:ell, stick:stick, wire:wire, arr:arr, beaker:beaker, plate:plate, clip:clip, lcd:lcd, plot:plot, dotOn:dotOn, thermo:thermo, rng:rng, scatter:scatter, relax:relax, memo:memo, short:short};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var RX = [
@@ -447,7 +557,7 @@ var LAB = (function(){
       function dG(x, T){ return x.dH - T * x.dS / 1000; }
       function sci(lg){ if (lg > 300) return '10<sup>' + f(lg, 0) + '</sup> 이상'; if (lg < -300) return '10<sup>' + f(lg, 0) + '</sup> 이하'; var e = Math.floor(lg), m = Math.pow(10, lg - e); if (m >= 9.995){ m = 1; e++; } return f(m, 2) + ' × 10<sup>' + (e < 0 ? '−' + (-e) : e) + '</sup>'; }
       return {
-        sceneHeight: 430,
+        sceneHeight: K.short(512),
         idle: '반응과 온도를 고른 뒤 <b>이 온도에서 계산</b>을 누르세요.',
         shortHint: '같은 반응에서 온도를 서너 가지로 바꿔 기록하세요. 다른 반응도 기록하면 비교가 됩니다.',
         params: [
@@ -460,22 +570,41 @@ var LAB = (function(){
           return {x:x, T:p.T, dG:g, lnK:lnK, lgK:lnK / Math.LN10, Tc:Tc, sp:g < 0};
         },
         draw: function(c, W, H, p, r, tau){
-          var x = RX[p.x], lo = Math.min(dG(x, 200), dG(x, 1200), 0), hi = Math.max(dG(x, 200), dG(x, 1200), 0);
-          var ay = axisFrom(lo, hi), px = 78, py = 24, pw = W - px - 22, ph = H - py - 110;
-          var ax = plotBox(c, px, py, pw, ph, [200, 1200, 200], [ay.lo, ay.hi, ay.step], '온도 T (K)', 'ΔG° (kJ)');
-          c.fillStyle = 'rgba(46,158,120,.08)'; c.fillRect(px, ax.Y(0), pw, py + ph - ax.Y(0));
-          seg(c, px, ax.Y(0), px + pw, ax.Y(0), '#26313D', 2);
-          seg(c, ax.X(200), ax.Y(dG(x, 200)), ax.X(1200), ax.Y(dG(x, 1200)), PAL[0], 3);
-          txt(c, '자발적 (ΔG° < 0)', px + 8, py + ph - 10, {color:PAL[1], bold:true});
-          var Tc = x.dH * x.dS > 0 ? x.dH * 1000 / x.dS : null;
-          if (Tc && Tc > 200 && Tc < 1200){ seg(c, ax.X(Tc), py, ax.X(Tc), py + ph, PAL[6], 1.5, [6, 4]); txt(c, 'T = ' + f(Tc, 0) + ' K', ax.X(Tc) + 6, py + 20, {color:PAL[6], bold:true}); }
-          var T = r ? 200 + (p.T - 200) * Math.min(tau / 0.8, 1) : p.T, g = dG(x, T);
-          c.fillStyle = g < 0 ? PAL[1] : PAL[4]; c.beginPath(); c.arc(ax.X(T), ax.Y(g), 8, 0, Math.PI * 2); c.fill();
-          var hs = 'ΔH° = ' + sgn(x.dH, 1) + ' kJ,  ΔS° = ' + sgn(x.dS, 1) + ' J/K', hz = 18;
-          c.font = '18px ' + FONT; var hw = c.measureText(hs).width, room = W - (px - 60) - 4;
-          if (hw > room) hz = Math.max(11, Math.floor(18 * room / hw));
-          txt(c, hs, px - 60, H - 40, {color:'#4A5868', size:hz});
-          txt(c, r ? 'ΔG°(' + f(T, 0) + ' K) = ' + sgn(g, 1) + ' kJ' : x.name, px - 60, H - 12, {bold:true, color:r ? (g < 0 ? PAL[1] : PAL[4]) : '#1E2833'});
+          K.frame(c, W, H, null, function(W, H){
+            var x = RX[p.x], k = r ? Math.min(tau / 0.8, 1) : 1, T = r ? 200 + (p.T - 200) * k : p.T, g = dG(x, T), done = r && k >= 1, sp = g < 0;
+            var ww = (W - 118) / 2, wh = 122, wy = 32, x1 = 12, x2 = x1 + ww + 44, tx = W - 26, HC = '#EDF1F6', OC = '#D8574C', NC = PAL[0], CC = '#4A5563', CA = PAL[1];
+            var hot = K.clamp((T - 200) / 1000, 0, 1);
+            function win(X, lab, on){ c.fillStyle = 'rgba(255,255,255,.96)'; K.rr(c, X, wy, ww, wh, 14); c.fill(); c.fillStyle = K.lin(c, 0, wy + wh, 0, wy, [[0, 'rgba(224,138,46,' + (0.05 + 0.4 * hot).toFixed(3) + ')'], [0.7, 'rgba(224,138,46,0)'], [1, 'rgba(224,138,46,0)']]); c.fill();
+              c.strokeStyle = on || '#9FB0C2'; c.lineWidth = on ? 4 : 2; c.stroke(); K.t(c, lab, X + ww / 2, 21, {align:'center', bold:true, color:on || '#4A5868'}); }
+            win(x1, '반응물', done && !sp ? PAL[4] : null); win(x2, '생성물', done && sp ? PAL[1] : null);
+            function mol(X, Y, a, kind){ c.save(); c.translate(X, Y); c.rotate(a + (r && k < 1 ? Math.sin(tau * 30 + X) * 0.12 : 0)); var B = {
+              N2:function(){ K.ball(c, -6, 0, 9, NC); K.ball(c, 6, 0, 9, NC); }, H2:function(){ K.ball(c, -4, 0, 5.5, HC); K.ball(c, 4, 0, 5.5, HC); }, O2:function(){ K.ball(c, -6, 0, 8.5, OC); K.ball(c, 6, 0, 8.5, OC); },
+              NH3:function(){ K.ball(c, 0, -9, 5.5, HC); K.ball(c, -10, 5, 5.5, HC); K.ball(c, 10, 5, 5.5, HC); K.ball(c, 0, 0, 9.5, NC); },
+              H2O:function(){ K.ball(c, -8, 5, 5, HC); K.ball(c, 8, 5, 5, HC); K.ball(c, 0, 0, 8.5, OC); }, H2O2:function(){ K.ball(c, -13, -6, 5, HC); K.ball(c, 13, 6, 5, HC); K.ball(c, -6, 0, 8.5, OC); K.ball(c, 6, 0, 8.5, OC); },
+              CO2:function(){ K.ball(c, -10, 0, 7, OC); K.ball(c, 10, 0, 7, OC); K.ball(c, 0, 0, 7, CC); }, CO3:function(){ K.ball(c, 0, -9, 6, OC); K.ball(c, -8, 5, 6, OC); K.ball(c, 8, 5, 6, OC); K.ball(c, 0, 0, 6, CC); }, Ca:function(){ K.ball(c, 0, 0, 10, CA); }, O:function(){ K.ball(c, 0, 0, 9, OC); } };
+              B[kind](); c.restore(); }
+            function put(X, L){ L.forEach(function(q){ mol(X + ww * q[0], wy + wh * q[1], q[2] || 0, q[3]); }); }
+            if (p.x === 0){ put(x1, [[0.3, 0.27, 0.4, 'N2'], [0.74, 0.3, -0.7, 'H2'], [0.3, 0.72, 0.9, 'H2'], [0.72, 0.7, 0.2, 'H2']]); put(x2, [[0.32, 0.32, 0.2, 'NH3'], [0.68, 0.68, -0.5, 'NH3']]); }
+            else if (p.x === 1){ var u = 25 / ww, v = 24 / wh, L = [], M = []; for (var i = 0; i < 6; i++){ var col = i % 3, row = Math.floor(i / 3), a = (col + row) % 2; L.push([0.5 + (col - 1) * u, 0.84 - row * v, 0, a ? 'CO3' : 'Ca']); M.push([0.5 + (col - 1) * 20 / ww, 0.87 - row * 19 / wh, 0, a ? 'O' : 'Ca']); }
+              put(x1, L); put(x2, M.concat([[0.24, 0.2, 0.3, 'CO2'], [0.72, 0.16, -0.4, 'CO2'], [0.55, 0.42, 0.1, 'CO2']])); }
+            else if (p.x === 2){ put(x1, [[0.17, 0.86, 0, 'H2O'], [0.42, 0.88, 0.5, 'H2O'], [0.68, 0.86, -0.3, 'H2O'], [0.3, 0.7, 2.6, 'H2O'], [0.56, 0.7, 0.2, 'H2O'], [0.84, 0.72, 1, 'H2O']]); put(x2, [[0.2, 0.2, 0.3, 'H2O'], [0.72, 0.16, 2, 'H2O'], [0.48, 0.42, 1, 'H2O'], [0.84, 0.55, 3, 'H2O'], [0.22, 0.7, 2.4, 'H2O'], [0.62, 0.85, 0, 'H2O']]); }
+            else { put(x1, [[0.42, 0.3, 0.3, 'H2O2'], [0.58, 0.7, -0.5, 'H2O2']]); put(x2, [[0.28, 0.3, 0.3, 'H2O'], [0.7, 0.36, -0.4, 'O2'], [0.45, 0.76, 0.1, 'H2O']]); }
+            var am = x1 + ww + 22, ay0 = wy + wh / 2;
+            if (!done){ K.t(c, '?', am, ay0 - 12, {align:'center', bold:true, size:20, color:'#6B7785'}); K.arr(c, am - 13, ay0, am + 15, ay0, '#8C99A8', 2.5); K.arr(c, am + 13, ay0 + 13, am - 15, ay0 + 13, '#8C99A8', 2.5); }
+            else if (sp) K.arr(c, am - 16, ay0, am + 17, ay0, PAL[1], 5); else K.arr(c, am + 16, ay0, am - 17, ay0, PAL[4], 5);
+            K.thermo(c, tx, 26, 118, 0.06 + 0.92 * hot, '#C8463D'); K.t(c, f(T, 0) + ' K', tx - 2, 153, {align:'center', bold:true, size:13, color:PAL[4]});
+            /* ΔG° 그래프 */
+            var lo = Math.min(dG(x, 200), dG(x, 1200), 0), hi = Math.max(dG(x, 200), dG(x, 1200), 0), ay = axisFrom(lo, hi), px = 62, py = 200, pw = W - px - 32, ph = 158;
+            var ax = K.plot(c, px, py, pw, ph, [200, 1200, 200], [ay.lo, ay.hi, ay.step], '온도 T (K)', 'ΔG° (kJ)', {l:52});
+            c.fillStyle = 'rgba(46,158,120,.13)'; c.fillRect(px, ax.Y(0), pw, py + ph - ax.Y(0)); seg(c, px, ax.Y(0), px + pw, ax.Y(0), '#26313D', 2);
+            var Tc = x.dH * x.dS > 0 ? x.dH * 1000 / x.dS : null, rt = Tc > 800;
+            if (Tc && Tc > 200 && Tc < 1200){ seg(c, ax.X(Tc), py, ax.X(Tc), py + ph, PAL[6], 1.5, [6, 4]); K.t(c, '전환 ' + f(Tc, 0) + ' K', ax.X(Tc) + (rt ? -6 : 6), py + 15, {color:'#A66A00', bold:true, size:13, align:rt ? 'right' : 'left', halo:true}); }
+            seg(c, ax.X(200), ax.Y(dG(x, 200)), ax.X(1200), ax.Y(dG(x, 1200)), PAL[0], 3);
+            K.t(c, '자발적 (ΔG° < 0)', px + 8, py + ph - 8, {color:'#1F7A5C', bold:true, size:13, halo:true});
+            seg(c, ax.X(T), ax.Y(g), ax.X(T), py + ph, '#6B7785', 1.2, [3, 3]); K.dotOn(c, ax.X(T), ax.Y(g), r ? (sp ? PAL[1] : PAL[4]) : '#6B7785', !r);
+            K.cap(c, W, H, 92, [{s:x.name, bold:true}, {s:'ΔH° = ' + sgn(x.dH, 1) + ' kJ,  ΔS° = ' + sgn(x.dS, 1) + ' J/K', color:'#4A5868'},
+              r ? {s:'ΔG°(' + f(T, 0) + ' K) = ' + sgn(g, 1) + ' kJ' + (done ? sp ? ' → 정반응 자발적' : ' → 역반응 자발적' : ''), bold:true, color:sp ? '#1F7A5C' : PAL[4]} : {s:'이 온도에서 어느 쪽으로 진행할까요?', color:'#4A5868'}]);
+          });
         },
         stats: function(p, r){
           return [['반응', r.x.name], ['온도', r.T + ' K'], ['ΔH° · ΔS°', sgn(r.x.dH, 1) + ' kJ · ' + sgn(r.x.dS, 1) + ' J/K'],
