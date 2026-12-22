@@ -437,6 +437,44 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p);
+  w = Math.min(W, 440); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+function KBGPAPER(c, W, H){
+  c.fillStyle = '#FBFCF8'; c.fillRect(0, 0, W, H); c.strokeStyle = '#E6EEF0'; c.lineWidth = 1; c.beginPath();
+  for (var x = 10.5; x < W; x += 20){ c.moveTo(x, 0); c.lineTo(x, H); } for (var y = 10.5; y < H; y += 20){ c.moveTo(0, y); c.lineTo(W, y); } c.stroke();
+}
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var SH = [
@@ -456,7 +494,7 @@ var LAB = (function(){
       ];
       var PR = ['붙는다', '안 붙는다'];
       return {
-        sceneHeight: function(w){ return w < 480 ? 450 : 420; },
+        sceneHeight: KH(420),
         idle: '사각형과 이름표를 고르고, 붙을지 예상한 뒤 <b>이름표 붙여 보기</b>를 누르세요.',
         shortHint: '정사각형에 이름표 다섯 장을 모두 붙여 보세요.',
         params: [
@@ -469,40 +507,43 @@ var LAB = (function(){
           var fit = res.every(function(q){ return q[1]; });
           return {res:res, fit:fit, ok:(fit ? 0 : 1) === p.g};
         },
-        draw: function(c, W, H, p, r, tau){
-          var s = SH[p.s], xs = s.v.map(function(v){ return v[0]; }), mx = Math.max.apply(null, xs);
-          var sc = Math.min((W - 80) / mx, 150), ox = (W - mx * sc) / 2, oy = 70 + 1.1 * sc;
-          var P = s.v.map(function(v){ return [ox + v[0] * sc, oy - v[1] * sc]; });
-          c.fillStyle = r && tau >= 1 ? (r.fit ? '#E4F4EC' : '#FBE9E7') : '#EEF2F6';
-          c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.fill();
-          c.strokeStyle = '#26313D'; c.lineWidth = 3; c.stroke();
-          for (var i = 0; i < 4; i++){
-            var a = P[i], b = P[(i + 1) % 4], mxp = (a[0] + b[0]) / 2, myp = (a[1] + b[1]) / 2, dx = b[0] - a[0], dy = b[1] - a[1], l = Math.sqrt(dx * dx + dy * dy);
-            if (s.eq) seg(c, mxp - dy / l * 8, myp + dx / l * 8, mxp + dy / l * 8, myp - dx / l * 8, PAL[3], 2.5);
-            if (s.ra){ var n = P[(i + 3) % 4], ux = (b[0] - a[0]) / l * 12, uy = (b[1] - a[1]) / l * 12, vx = n[0] - a[0], vy = n[1] - a[1], vl = Math.sqrt(vx * vx + vy * vy); vx = vx / vl * 12; vy = vy / vl * 12;
-              c.strokeStyle = PAL[0]; c.lineWidth = 2; c.beginPath(); c.moveTo(a[0] + ux, a[1] + uy); c.lineTo(a[0] + ux + vx, a[1] + uy + vy); c.lineTo(a[0] + vx, a[1] + vy); c.stroke(); }
-            if ((s.pp >= 1 && (i === 0 || i === 2)) || (s.pp === 2 && (i === 1 || i === 3))){
-              var k = s.pp === 2 && (i === 1 || i === 3) ? 2 : 1;
-              for (var j = 0; j < k; j++){ var tx = mxp + dx / l * (j * 9 - 4), ty = myp + dy / l * (j * 9 - 4);
-                seg(c, tx - dx / l * 7 + dy / l * 6, ty - dy / l * 7 - dx / l * 6, tx, ty, PAL[2], 2); seg(c, tx - dx / l * 7 - dy / l * 6, ty - dy / l * 7 + dx / l * 6, tx, ty, PAL[2], 2); }
-            }
+        draw: KDRAW(KBGPAPER, function(c, W, H, p, r, tau){
+          var s = SH[p.s], done = r && tau >= 1, V = s.v.map(function(v){ return [v[0], Math.abs(v[1] - 0.87) < 1e-9 ? Math.sqrt(3) / 2 : v[1]]; });   // 마름모는 네 변이 꼭 같게
+          var mx = Math.max.apply(null, V.map(function(v){ return v[0]; })), my = Math.max.apply(null, V.map(function(v){ return v[1]; }));
+          var sc = Math.min((W - 90) / mx, 148), ox = (W - mx * sc) / 2, oy = 166 + my * sc / 2, i;
+          var P = V.map(function(v){ return [ox + v[0] * sc, oy - v[1] * sc]; });
+          c.save(); c.translate(3, 5); KPOLY(c, P, 'rgba(40,50,65,.15)'); c.restore();
+          KPOLY(c, P, KG(c, 0, oy - my * sc, 0, oy, done ? (r.fit ? ['#DDF3E8', '#B6E0CD'] : ['#FBE7E4', '#F3C6C0']) : ['#E4EEFA', '#C3D7EF']), '#26313D', 2.8);
+          for (i = 0; i < 4; i++){
+            var a = P[i], b = P[(i + 1) % 4], n = P[(i + 3) % 4], l = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l, hx = (a[0] + b[0]) / 2, hy = (a[1] + b[1]) / 2;
+            if (s.eq) seg(c, hx - uy * 8, hy + ux * 8, hx + uy * 8, hy - ux * 8, PAL[3], 3);
+            if (s.ra){ var nl = Math.hypot(n[0] - a[0], n[1] - a[1]), vx = (n[0] - a[0]) / nl * 14, vy = (n[1] - a[1]) / nl * 14; KPOLY(c, [a, [a[0] + ux * 14, a[1] + uy * 14], [a[0] + ux * 14 + vx, a[1] + uy * 14 + vy], [a[0] + vx, a[1] + vy]], 'rgba(43,95,163,.18)', PAL[0], 2); }
+            var pair = i % 2; if (!(s.pp === 2 || (s.pp === 1 && !pair))) continue;
+            /* 평행한 두 변의 화살표는 같은 쪽을 본다 */
+            var d = i >= 2 ? -1 : 1, off = l * (s.eq ? 0.2 : 0) * (i >= 2 ? -1 : 1);
+            for (var j = 0; j <= pair; j++){ var tx = hx + ux * (off + d * (j * 8 + 3)), ty = hy + uy * (off + d * (j * 8 + 3)); c.lineCap = 'round'; seg(c, tx - d * ux * 8 + uy * 6, ty - d * uy * 8 - ux * 6, tx, ty, '#A8552F', 2.6); seg(c, tx - d * ux * 8 - uy * 6, ty - d * uy * 8 + ux * 6, tx, ty, '#A8552F', 2.6); c.lineCap = 'butt'; }
           }
-          txt(c, s.name, 14, 32, {bold:true});
-          var narrow = W < 560;
-          c.font = '700 18px ' + FONT; var nmw = c.measureText(s.name).width;
-          var tw = narrow ? Math.max(90, W - 34 - nmw) : 150, tx0 = W - tw - 12, ty0 = 12;
-          c.fillStyle = '#FFF6E5'; c.fillRect(tx0, ty0, tw, 34); c.strokeStyle = PAL[6]; c.lineWidth = 2; c.strokeRect(tx0, ty0, tw, 34);
-          tagLabel(c, '이름표: ' + TG[p.t].name, tx0 + tw / 2, ty0 + 24, tw);
-          var ly = oy + 50;
-          TG[p.t].cond.forEach(function(q, k){
-            var show = r && tau > (k + 1) / (TG[p.t].cond.length + 1);
-            txt(c, (show ? (r.res[k][1] ? '✓ ' : '✗ ') : '· ') + q[0], 20, ly + k * 28, {bold:show, color:show ? (r.res[k][1] ? PAL[1] : PAL[4]) : '#4A5868'});
-          });
-          if (r && tau >= 1){ var fm = r.fit ? '이름표가 붙었어요! 이 도형은 ' + TG[p.t].name + '이에요' : '조건이 맞지 않아 붙지 않아요', fy = ly + TG[p.t].cond.length * 28 + 14, fo = {bold:true, color:r.fit ? PAL[1] : PAL[4]};
-            c.font = '700 18px ' + FONT;
-            if (r.fit && 20 + c.measureText(fm).width > W - 6){ txt(c, '이름표가 붙었어요!', 20, fy, fo); txt(c, '이 도형은 ' + TG[p.t].name + '이에요', 20, fy + 24, fo); }   /* 좁은 화면: 두 줄 */
-            else txt(c, fm, 20, fy, fo); }
-        },
+          P.forEach(function(v){ KE(c, v[0], v[1], 3.4, 3.4, '#26313D'); });
+          /* 도형 이름 + 이름표 */
+          KB(c, 10, 12, KW(c, s.name, 16, true) + 22, 30, 8, '#fff', '#8C99A8', 1.2); KT(c, s.name, 21, 33, 16, '#1E2833', 'left', true);
+          var nm = TG[p.t].name, tw = KW(c, nm, 17, true) + 40, k = r ? Math.min(1, tau / 0.55) : 0; k = k * k * (3 - 2 * k);
+          var hxm = W - 14 - tw / 2, hym = 31, gx = P.reduce(function(q, v){ return q + v[0] / 4; }, 0), gy = P.reduce(function(q, v){ return q + v[1] / 4; }, 0), drop = r && !r.fit && tau > 0.6 ? Math.min(1, (tau - 0.6) / 0.35) : 0;
+          if (drop) k = 1 - drop; var lx = hxm + (gx - hxm) * k, ly = hym + (gy - hym) * k;
+          c.save(); c.translate(lx, ly); c.rotate(done && !r.fit ? 0.05 : 0);
+          c.strokeStyle = '#A86B00'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(-tw / 2 + 11, 0); c.bezierCurveTo(-tw / 2 - 2, -14, -tw / 2 - 10, -4, -tw / 2 - 7, -15); c.stroke();
+          c.save(); c.translate(2, 3); KPOLY(c, [[-tw / 2, 0], [-tw / 2 + 13, -16], [tw / 2, -16], [tw / 2, 16], [-tw / 2 + 13, 16]], 'rgba(40,50,65,.18)'); c.restore();
+          KPOLY(c, [[-tw / 2, 0], [-tw / 2 + 13, -16], [tw / 2, -16], [tw / 2, 16], [-tw / 2 + 13, 16]], KG(c, 0, -16, 0, 16, ['#FFF6DA', '#FFDF93']), done ? (r.fit ? PAL[1] : PAL[4]) : PAL[6], 2);
+          KE(c, -tw / 2 + 11, 0, 3.4, 3.4, '#fff', '#A86B00', 1.3); KT(c, nm, 9, 6, 17, '#7A4A00', 'center', true); c.restore();
+          /* 조건 확인표 */
+          var cond = TG[p.t].cond, cy = 262, ch = cond.length * 26 + 32;
+          KB(c, 13, cy + 2, W - 24, ch, 10, 'rgba(40,50,65,.12)'); KB(c, 12, cy, W - 24, ch, 10, '#FFFDF4', '#E2CE98', 1.2); KT(c, nm + (nm === '마름모' ? '가' : '이') + ' 되는 조건', 24, cy + 21, 13, '#8A6410', 'left', true);
+          cond.forEach(function(q, m){ var show = r && tau > (m + 1) / (cond.length + 1), y = cy + 32 + m * 26, ok = show && r.res[m][1];
+            KB(c, 24, y, 18, 18, 4, '#fff', show ? (ok ? PAL[1] : PAL[4]) : '#8C99A8', 1.6);
+            if (show){ c.lineCap = 'round'; if (ok){ seg(c, 28, y + 9, 32, y + 14, PAL[1], 3); seg(c, 32, y + 14, 39, y + 4, PAL[1], 3); } else { seg(c, 28.5, y + 4.5, 37.5, y + 13.5, PAL[4], 3); seg(c, 37.5, y + 4.5, 28.5, y + 13.5, PAL[4], 3); } c.lineCap = 'butt'; }
+            KT(c, q[0], 50, y + 15, 15, show ? (ok ? '#1F7A5B' : PAL[4]) : '#4A5868', 'left', show); });
+          KCAP(c, 12, 354, W - 24, 58, done ? (r.fit ? [['이름표가 붙었어요!', '#1F7A5B', true, 16], ['이 도형은 ' + nm + (nm === '마름모' ? '예요' : '이에요'), '#1F7A5B', true, 14]] : [['이름표가 붙지 않아요', PAL[4], true, 16], ['조건이 맞지 않아요', PAL[4], false, 14]])
+            : [['이름표를 붙이면 붙을까요?', '#1E2833', true, 15], ['나의 예상: ' + PR[p.g], PAL[0], false, 14]], done ? (r.fit ? PAL[1] : PAL[4]) : null);
+        }),
         stats: function(p, r){
           var s = SH[p.s];
           return [['사각형의 성질', '평행한 변 ' + s.pp + '쌍 · 네 각 직각 ' + (s.ra ? 'O' : 'X') + ' · 네 변 같음 ' + (s.eq ? 'O' : 'X')],

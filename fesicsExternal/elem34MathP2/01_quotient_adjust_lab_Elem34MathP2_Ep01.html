@@ -433,6 +433,44 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p);
+  w = Math.min(W, 440); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+function KBGPAPER(c, W, H){
+  c.fillStyle = '#FBFCF8'; c.fillRect(0, 0, W, H); c.strokeStyle = '#E6EEF0'; c.lineWidth = 1; c.beginPath();
+  for (var x = 10.5; x < W; x += 20){ c.moveTo(x, 0); c.lineTo(x, H); } for (var y = 10.5; y < H; y += 20){ c.moveTo(0, y); c.lineTo(W, y); } c.stroke();
+}
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var PR = [{n:192, d:24}, {n:136, d:17}, {n:200, d:24}, {n:156, d:12}, {n:184, d:23}];
@@ -458,7 +496,7 @@ var LAB = (function(){
       }
       var COL = {big:PAL[4], small:PAL[2], ok:PAL[1]};
       return {
-        sceneHeight: function(w){ return w < 560 ? 520 : 480; },
+        sceneHeight: KH(484),
         minRec: 3,
         idle: '나눗셈과 방법, 예측을 고른 뒤 <b>몫 찾기</b>를 누르세요.',
         shortHint: '같은 나눗셈을 두 방법으로 해 보고, 다른 나눗셈도 해 보세요.',
@@ -472,36 +510,54 @@ var LAB = (function(){
           var P = PR[p.pi], start = p.w === 0 ? est(P) : 1, st = solve(P, start), last = st[st.length - 1];
           return {P:P, start:start, st:st, q:last.q, rem:last.rem, tries:st.length, ok:p.g === 3};
         },
-        draw: function(c, W, H, p, r, tau){
-          var nar = W < 560, P = PR[p.pi], fs = nar ? 12 : 15, e = est(P);
-          T(c, P.n + ' ÷ ' + P.d, 20, 32, nar ? 22 : 26, '#1E2833', 'left', true);
-          T(c, '어림: ' + r10(P.n) + ' ÷ ' + r10(P.d) + ' → 몫은 ' + e + '쯤', nar ? 20 : 170, nar ? 56 : 30, fs, '#4A5868');
-          if (!r){ T(c, WAY[p.w] + ' — 몫 찾기를 누르세요', 20, nar ? 86 : 70, fs, '#7A8794'); return; }
-          var y0 = nar ? 84 : 66, rh = nar ? 21 : 22, n = r.st.length, show = Math.min(n, Math.ceil(tau * 1.15 * n + 0.001));
-          T(c, (r.start === 1 ? '1부터 다시 세기: 몫 1부터 하나씩' : '어림한 몫 ' + r.start + '부터 고쳐 가기'), 20, y0, fs, '#1E2833', 'left', true);
-          for (var i = 0; i < show; i++){
-            var s = r.st[i], y = y0 + 8 + (i + 1) * rh;
-            c.fillStyle = COL[s.k]; c.fillRect(20, y - 13, 5, 16);
-            T(c, (i + 1) + '번 · ' + line(P, s, nar), 32, y, nar ? 11 : 14, COL[s.k], 'left', s.k === 'ok');
+        draw: KDRAW(KBGPAPER, function(c, W, H, p, r, tau){
+          var P = PR[p.pi], e = est(P), done = r && tau >= 0.95, i, j, n = r ? r.st.length : 0, show = r ? Math.min(n, Math.ceil(tau * 1.15 * n + 0.001)) : 0, cur = show ? r.st[show - 1] : null;
+          var LT = {big:['#F0A09A', '#C8463D'], small:['#D9AF7C', '#A8702F'], ok:['#8AD3B6', '#2E9E78']};
+          function ball(x, y, rad, col, hollow){ if (hollow){ KE(c, x, y, rad - 0.3, rad - 0.3, '#fff', PAL[4], 0.9); return; } KE(c, x, y, rad, rad, col); KE(c, x - rad * 0.3, y - rad * 0.35, rad * 0.32, rad * 0.32, 'rgba(255,255,255,.75)'); }
+          KT(c, P.n + ' ÷ ' + P.d, 14, 32, 23, '#1E2833', 'left', true, true); KT(c, '어림: ' + r10(P.n) + ' ÷ ' + r10(P.d) + ' → 몫은 ' + e + '쯤', W - 14, 30, 13, '#4A5868', 'right', true, true);
+          /* 구슬 상자 그림 */
+          var by = 44, bh = 128; KB(c, 11, by + 2, W - 20, bh, 10, 'rgba(40,50,65,.12)'); KB(c, 10, by, W - 20, bh, 10, KG(c, 0, by, 0, by + bh, ['#F3E3C6', '#E6CB9C']), '#C9A468', 1.2);
+          var cols = P.d % 6 === 0 ? 6 : P.d === 23 ? 6 : 5, br = P.d / cols;
+          function box(x, y, w, h, have, col, ghost){
+            KB(c, x + 1, y + 2, w, h, 4, 'rgba(90,60,20,.22)'); KB(c, x, y, w, h, 4, '#FFFDF6', ghost ? PAL[4] : '#A07840', ghost ? 2 : 1.4);
+            var rw = Math.ceil(P.d / cols), sx = (w - 4) / cols, sy = (h - 4) / rw, rad = Math.min(sx, sy) * 0.43;
+            for (var b = 0; b < P.d; b++){ var row = Math.floor(b / cols); if (b < have || ghost) ball(x + 2 + (b % cols + 0.5) * sx, y + 2 + (row + 0.5) * sy, rad, col, b >= have); }
           }
-          // 수직선
-          var ny = H - (nar ? 112 : 96), x0 = 30, x1 = W - 30, mx = P.n * 1.3;
-          r.st.forEach(function(s){ if (s.pr > mx) mx = s.pr * 1.05; });
-          var X = function(v){ return x0 + (x1 - x0) * v / mx; };
-          seg(c, x0, ny, x1, ny, '#8C99A8', 2);
-          c.fillStyle = '#1E2833'; c.fillRect(X(P.n) - 1.5, ny - 16, 3, 32);
-          T(c, P.n, X(P.n), ny - 20, 13, '#1E2833', 'center', true);
-          T(c, '0', x0, ny + 18, 12, '#7A8794', 'center');
+          if (!r){
+            KT(c, '구슬 ' + P.n + '개', 22, by + 19, 13, '#5A3F12', 'left', true); KB(c, 20, by + 25, 158, 95, 6, '#B98A4C', '#8A5E25', 1.2); KB(c, 24, by + 29, 150, 87, 4, '#FFF8E8');
+            for (i = 0; i < P.n; i++) ball(30.5 + (i % 20) * 7.2, by + 35 + Math.floor(i / 20) * 8.3, 3.1, ['#5C8FD0', '#E0785C', '#6DB88F', '#E0A93A'][(i * 7 + (i >> 3)) % 4]);
+            KT(c, '한 상자에 ' + P.d + '개씩', 188 + (W - 208) / 2, by + 19, 13, '#5A3F12', 'center', true); box(188 + (W - 208) / 2 - 33, by + 28, 66, 50, P.d, '#5C8FD0', false);
+            KT(c, '몇 상자일까요?', 188 + (W - 208) / 2, by + 102, 14, PAL[4], 'center', true);
+          } else {
+            var q = cur.q, per = Math.max.apply(null, r.st.map(function(s){ return s.q; })) > 10 ? 8 : 5, pw = (W - 31) / per, bw = pw - 5, bhh = 40;
+            for (i = 0; i < q; i++){ var have = Math.max(0, Math.min(P.d, P.n - i * P.d)); box(18 + (i % per) * pw, by + 27 + Math.floor(i / per) * 47, bw, bhh, have, LT[cur.k][1], have < P.d); }
+            var left = P.n - cur.pr, msg = '상자 ' + q + '개에 ' + P.d + '개씩' + (left < 0 ? ' → ' + (-left) + '개 모자라요' : left ? ' → ' + left + '개 남아요' : ' → 딱 맞아요');
+            KT(c, msg, 20, by + 19, 13, LT[cur.k][1], 'left', true, '#FFF6E2');
+            if (left > 0){ /* 남은 구슬 */
+              var rx = q % per ? 20 + (q % per) * pw : 20, ry = by + 28 + Math.floor(q / per) * 47, av = Math.floor((W - 16 - rx) / 7.4);
+              for (i = 0; i < left; i++) ball(rx + 3 + (i % av) * 7.4, ry + 4 + Math.floor(i / av) * 7.8, 3.2, '#D98E04');
+            }
+          }
+          /* 시도 기록 */
+          var ly = 184; KT(c, p.w ? '1부터 다시 세기' : '어림한 몫 ' + e + '부터 고쳐 가기', 14, ly + 6, 14, '#1E2833', 'left', true, true);
+          if (!r) KT(c, '1번 · 몫 ' + (p.w ? 1 : e) + ': ' + P.d + ' × ' + (p.w ? 1 : e) + ' = ?', 24, ly + 32, 14, '#5C6B7A', 'left', true, true);
+          var two = n > 5, rows = Math.ceil(n / 2);
           for (i = 0; i < show; i++){
-            var sx = X(r.st[i].pr); c.fillStyle = COL[r.st[i].k]; c.beginPath(); c.arc(sx, ny, 5, 0, 7); c.fill();
-            if (i === show - 1 || n <= 4) T(c, P.d + '×' + r.st[i].q, sx, ny + 20 + (i % 2) * 14, 11, COL[r.st[i].k], 'center');
+            var s = r.st[i], cx = two ? 12 + Math.floor(i / rows) * (W - 20) / 2 : 12, yy = ly + 28 + (two ? i % rows : i) * (two ? 17.5 : 21), t = two ? (i + 1) + '번 ' + P.d + '×' + s.q + '=' + s.pr + (s.k === 'big' ? ' 큼' : s.k === 'small' ? ' 작음' : ' ✓') : (i + 1) + '번 · ' + line(P, s, true);
+            KB(c, cx, yy - 11.5, 4, 14, 1.5, LT[s.k][1]); KT(c, t, cx + 9, yy, two ? 12.5 : 14, LT[s.k][1], 'left', s.k === 'ok' || !two, true);
           }
-          if (tau >= 0.95){
-            var yy = H - (nar ? 40 : 30);
-            T(c, '검산: ' + P.d + ' × ' + r.q + ' + ' + r.rem + ' = ' + (P.d * r.q + r.rem) + ' ✓ · 시도 ' + r.tries + '번', 20, yy - (nar ? 18 : 0), nar ? 13 : 16, '#1E2833', 'left', true);
-            T(c, r.ok ? '○ 예측이 맞았어요 — 크면 줄이고, 작으면 늘려요' : '✕ 예측과 달라요 — 처음부터가 아니라 한 칸씩 고쳐요', nar ? 20 : W / 2 + 40, yy + (nar ? 6 : 0), nar ? 12 : 14, r.ok ? PAL[1] : PAL[4], 'left', true);
-          }
-        },
+          /* 수직선: 나누는 수만큼씩 뛰어 간다 */
+          var ny = 372, x0 = 24, x1 = W - 24, mx = P.n * 1.3; if (r) r.st.forEach(function(s){ if (s.pr > mx) mx = s.pr * 1.05; }); else mx = Math.max(mx, P.d * e * 1.05);
+          var X = function(v){ return x0 + (x1 - x0) * v / mx; };
+          seg(c, x0, ny, x1 + 6, ny, '#5C6B7A', 2.2); KPOLY(c, [[x1 + 12, ny], [x1 + 3, ny - 5], [x1 + 3, ny + 5]], '#5C6B7A');
+          for (i = 0; i * P.d <= mx; i++) seg(c, X(i * P.d), ny - 4, X(i * P.d), ny + 4, '#5C6B7A', 1.2);
+          if (cur){ c.strokeStyle = LT[cur.k][1]; c.lineWidth = 1.6; for (i = 0; i < cur.q; i++){ var a = X(i * P.d), b = X((i + 1) * P.d); c.beginPath(); c.moveTo(a, ny - 2); c.quadraticCurveTo((a + b) / 2, ny - 17, b, ny - 2); c.stroke(); } }
+          seg(c, X(P.n), ny - 28, X(P.n), ny + 8, '#1E2833', 2.4); KB(c, X(P.n) - 19, ny - 45, 38, 19, 5, '#1E2833'); KT(c, P.n, X(P.n), ny - 31, 13, '#fff', 'center', true); KT(c, '0', x0, ny + 19, 12, '#4A5868', 'center', true, true);
+          for (i = 0; i < show; i++) KE(c, X(r.st[i].pr), ny, i === show - 1 ? 5.5 : 3.4, i === show - 1 ? 5.5 : 3.4, LT[r.st[i].k][1], '#fff', 1.2);
+          if (cur) KT(c, P.d + '×' + cur.q + '=' + cur.pr, X(cur.pr), ny + 21, 13, LT[cur.k][1], X(cur.pr) < 60 ? 'left' : X(cur.pr) > W - 52 ? 'right' : 'center', true, true); else KT(c, P.d + '씩 뛰어 세는 수직선', W / 2, ny + 21, 12, '#4A5868', 'center', false, true);
+          KCAP(c, 10, 402, W - 20, 74, done ? [['검산: ' + P.d + ' × ' + r.q + ' + ' + r.rem + ' = ' + (P.d * r.q + r.rem) + ' ✓', '#1E2833', true, 15], ['시도 ' + r.tries + '번 만에 찾았어요', PAL[0], true, 13], [r.ok ? '○ 예측이 맞았어요. 크면 줄이고, 작으면 늘려요' : '✕ 예측과 달라요. 한 칸씩 고쳐 가면 돼요', r.ok ? '#1F7A5B' : PAL[4], true, 13]]
+            : r ? [['몫을 찾는 중…', '#1E2833', true, 15]] : [[WAY[p.w], '#1E2833', true, 15], ['몫 찾기를 누르면 상자에 담아 봐요.', '#4A5868', false, 13]], done ? PAL[1] : null);
+        }),
         stats: function(p, r){
           var P = r.P;
           return [['나눗셈', P.n + ' ÷ ' + P.d], ['방법', WAY[p.w] + (p.w === 0 ? ' (처음 몫 ' + r.start + ')' : '')],
