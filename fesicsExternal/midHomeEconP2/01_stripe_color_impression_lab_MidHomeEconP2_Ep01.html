@@ -260,7 +260,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="유행하는 옷이면 나에게도 어울리나 실험 장면"></canvas>
-          <p class="note">왼쪽 = 마네킹에 입힌 티셔츠, 오른쪽 = 연구원 20명(색칠된 점 = 그 인상을 고른 사람)입니다.</p>
+          <p class="note">왼쪽 = 마네킹에 입힌 티셔츠, 오른쪽 = 연구원 20명입니다. 점선 테 = 내가 예상한 명수, 색 칸과 ✓ = 그 인상을 고른 사람이에요.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -438,10 +438,113 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1.26, w / 340)); }; }
+/* 장면은 340 너비로 그리고 화면 너비에 맞춰 그림째 줄이거나 키운다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1.26, W / 340); c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p, r);
+  c.translate((W - 340) / 2, 0); fn(c, 340, H, p, r, tau); c.restore();
+}; }
+/* 두 마디 팔다리의 가운데 관절 자리 */
+function KIK(a, b, l, sd){ var dx = b[0] - a[0], dy = b[1] - a[1], d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy)); if (d > 2 * l) l = d / 2 + 0.01; var t = Math.atan2(dy, dx) + sd * Math.acos(Math.min(1, d / 2 / l)); return [a[0] + l * Math.cos(t), a[1] + l * Math.sin(t)]; }
+function KLIMB(c, P, w, col, ln){ c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(P[0][0], P[0][1]); c.quadraticCurveTo(P[1][0], P[1][1], (P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2); c.lineTo(P[2][0], P[2][1]); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.6; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.lineCap = 'butt'; }
+/* 사람: (x, y) = 두 발 사이 바닥, h = 키. 중학생·어른 몸(키 100: 발 0, 허리 -47, 어깨 -75, 머리 가운데 -90).
+   o: i 살빛·머리빛, hair 0 짧은 1 단발 2 양갈래 3 쪽머리 4 곱슬 5 묶음, shirt, pants, skirt, lh·rh 손 자리, lf·rf 발 자리,
+   lean 어깨 기울기, dn 몸 낮춤, look 보는 쪽(-1~1), mood 표정, bk 몸 뒤로 가는 팔, bust 다리 안 그림, bare 맨발, sit 앉음, hs 머리 크기 */
+function KMAN(c, x, y, h, o){
+  var s = h / 100, i = o.i || 0, SK = ['#F8D8BC', '#F3CDA9', '#EABF98', '#FBE0CA', '#E0B088'][i % 5], HR = o.hcol || ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'][i % 5], ln = 'rgba(110,70,45,.45)', cl = 'rgba(40,50,70,.35)';
+  var le = o.lean || 0, dn = o.dn || 0, lk = o.look || 0, hs = (o.hs || 1) * 0.74, sy = -75 + dn, hy = -47 + dn, hipx = o.hip || 0, shirt = o.shirt || '#4F86C6', pants = o.pants || '#46597A';
+  c.save(); c.translate(x, y); c.scale(s, s); c.lineJoin = 'round';
+  function leg(sd){ if (o.sit){ KLIMB(c, [[sd * 6.4, hy + 10], [sd * 6.8, hy + 18], [sd * 7, -5]], 7.6, pants, cl); KB(c, sd * 7 - 5, -5, 10, 5, 2.4, o.shoe || '#C9584E', 'rgba(60,30,30,.4)', 0.7); c.fillStyle = '#fff'; c.fillRect(sd * 7 - 4.6, -1.4, 9.2, 1.2); KB(c, sd * 6.2 - 5.6, hy - 2, 11.2, 14.5, 5.4, pants, cl, 0.9); return; } var ft = (sd < 0 ? o.lf : o.rf) || [sd * 6, 0], a = [hipx + sd * 4.6, hy], b = [ft[0], ft[1] - 4], k = KIK(a, b, 21.8, o.kn ? o.kn : -sd);
+    if (o.skirt || o.shorts){ KLIMB(c, [a, k, b], 6, SK, ln); if (!o.bare) KLIMB(c, [[(k[0] + b[0] * 2) / 3, (k[1] + b[1] * 2) / 3], [b[0], b[1] - 2], b], 6.4, '#FFFFFF', cl); if (!o.skirt) KLIMB(c, [a, [(a[0] + k[0]) / 2, (a[1] + k[1]) / 2], [(a[0] + k[0] * 2) / 3, (a[1] + k[1] * 2) / 3]], 9.5, pants, cl); }
+    else KLIMB(c, [a, k, b], 8.4, pants, cl);
+    if (o.bare){ var bd = lk ? (lk > 0 ? 1 : -1) : sd; KE(c, ft[0] + bd * 1.6, ft[1] - 2.3, 5.4, 2.5, SK, ln, 0.7); [2.6, 4, 5.2].forEach(function(t){ KE(c, ft[0] + bd * (1.2 + t), ft[1] - 1.6, 0.9, 1, SK, ln, 0.4); }); return; } var dir = lk ? (lk > 0 ? 1 : -1) : sd; KB(c, ft[0] - 5 + dir * 1.6, ft[1] - 5, 11, 5, 2.4, o.shoe || '#C9584E', 'rgba(60,30,30,.4)', 0.7); c.fillStyle = '#fff'; c.fillRect(ft[0] - 4.4 + dir * 1.6, ft[1] - 1.4, 9.8, 1.2); }
+  function arm(sd){ var hd = (sd < 0 ? o.lh : o.rh) || [le * 0.6 + sd * 15, sy + 31], a = [le + sd * 9.4, sy + 3.5], up = hd[1] < a[1] - 3 ? -1 : 1, k = KIK(a, hd, 15.6, (sd < 0 ? o.le : o.re) || (sd < 0 ? up : -up));
+    KLIMB(c, [a, k, hd], 5.6, SK, ln); var m = o.long ? [(k[0] + hd[0] * 2) / 3, (k[1] + hd[1] * 2) / 3] : [(a[0] + k[0] * 2.4) / 3.4, (a[1] + k[1] * 2.4) / 3.4];
+    if (o.long) KLIMB(c, [a, k, m], 7, shirt, cl); else KLIMB(c, [a, [(a[0] + m[0]) / 2, (a[1] + m[1]) / 2], m], 8, shirt, cl);
+    var t = Math.atan2(hd[1] - k[1], hd[0] - k[0]); c.save(); c.translate(hd[0], hd[1]); c.rotate(t); KE(c, 1.3, -3 * sd * up, 2.6, 1.3, SK, ln, 0.6, -0.5 * sd * up); KE(c, 1, 0, 4, 3.4, SK, ln, 0.7); c.strokeStyle = ln; c.lineWidth = 0.6; c.beginPath(); c.moveTo(2.4, -1.1); c.lineTo(4.8, -1.1); c.moveTo(2.4, 1.1); c.lineTo(4.8, 1.1); c.stroke(); c.restore(); }
+  if (!o.bust){ leg(-1); leg(1); }
+  var bk = o.bk || ''; if (bk.indexOf('l') >= 0) arm(-1); if (bk.indexOf('r') >= 0) arm(1);
+  c.fillStyle = SK; c.fillRect(le - 3, sy - 6, 6, 8);
+  c.beginPath(); c.moveTo(le - 5, sy - 1.5); c.quadraticCurveTo(le - 12.4, sy, le - 12.4, sy + 6); c.lineTo(hipx - 10, hy + 3); c.quadraticCurveTo(hipx, hy + 5, hipx + 10, hy + 3); c.lineTo(le + 12.4, sy + 6); c.quadraticCurveTo(le + 12.4, sy, le + 5, sy - 1.5); c.quadraticCurveTo(le, sy + 3, le - 5, sy - 1.5); c.closePath(); KP(c, shirt, cl, 0.9);
+  c.save(); c.clip(); c.fillStyle = 'rgba(255,255,255,.2)'; c.fillRect(le - 12, sy - 4, 6, 40); c.fillStyle = 'rgba(30,40,70,.1)'; c.fillRect(le + 6, sy - 4, 8, 40); if (o.stripe){ c.fillStyle = o.stripe; for (var q = 0; q < 3; q++) c.fillRect(le - 14, sy + 7 + q * 7, 30, 2.6); } c.restore();
+  if (o.skirt) KPOLY(c, [[hipx - 9.6, hy - 1], [hipx + 9.6, hy - 1], [hipx + 15, hy + 17], [hipx - 15, hy + 17]], o.skirt, cl, 0.9);
+  if (o.apron){ KPOLY(c, [[le - 6, sy + 7], [le + 6, sy + 7], [hipx + 9, hy - 9], [hipx + 10, hy + 17], [hipx - 10, hy + 17], [hipx - 9, hy - 9]], o.apron, cl, 0.8); c.strokeStyle = o.apron; c.lineWidth = 1.6; c.beginPath(); c.moveTo(le - 6, sy + 6); c.lineTo(le - 5, sy); c.moveTo(le + 6, sy + 6); c.lineTo(le + 5, sy); c.stroke(); }
+  if (o.vest){ KPOLY(c, [[le - 10, sy + 1], [le - 4, sy + 1], [le - 2, sy + 12], [le + 2, sy + 12], [le + 4, sy + 1], [le + 10, sy + 1], [hipx + 9.5, hy + 1], [hipx - 9.5, hy + 1]], o.vest, cl, 0.8); }
+  /* 머리 */
+  c.save(); c.translate(le * 1.3 + (o.hx || 0), sy - 3.2); c.rotate(o.tilt || 0); c.scale(hs, hs); c.translate(0, -15.5);
+  var hair = o.hair || 0, fx = lk * 4;
+  if (hair === 1) KB(c, -16 - lk, -13, 32, 29, 11, HR); if (hair === 2){ KE(c, -17 - lk, 5, 4.6, 9, HR, null, 0, 0.25); KE(c, 17 - lk, 5, 4.6, 9, HR, null, 0, -0.25); KE(c, -15 - lk, -3, 2, 2, '#E5677A'); KE(c, 15 - lk, -3, 2, 2, '#E5677A'); }
+  if (hair === 3) KE(c, -lk * 6, -17, 7, 6, HR, 'rgba(90,90,100,.4)', 0.8); if (hair === 5) KE(c, -(lk || 1) * 16, 0, 4.4, 11, HR, null, 0, (lk || 1) * 0.35);
+  if (lk < 0.6) KE(c, 13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6); if (lk > -0.6) KE(c, -13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6);
+  KE(c, 0, 0, 13.6, 14.6, SK, ln, 0.7);
+  if (hair === 4){ for (var g = 0; g < 9; g++){ var ga = Math.PI * (1 + g / 8); KE(c, 12.6 * Math.cos(ga), -2 + 12.6 * Math.sin(ga), 4.6, 4.6, HR); } KE(c, 0, -10, 11, 5, HR); }
+  else { var hR = lk >= 0.6 ? [13, -5.4] : [14.6, 1], hL = lk <= -0.6 ? [-13, -5.4] : [-14.6, 1]; c.beginPath(); c.moveTo(hL[0], hL[1]); c.bezierCurveTo(-17, -19, 17, -19, hR[0], hR[1]); c.quadraticCurveTo(Math.min(13 + fx * 0.3, 12.6), -6, Math.min(9 + fx, 11), -8); if (hair === 3){ c.quadraticCurveTo(fx, -13, -9 + fx, -8); } else { c.quadraticCurveTo(4 + fx, -5, 1 + fx, -8.6); c.quadraticCurveTo(-4 + fx, -4.6, -9 + fx, -7); } c.quadraticCurveTo(Math.max(-13 + fx * 0.3, -12.6), -6, hL[0], hL[1]); c.closePath(); KP(c, HR); c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 1.6; c.beginPath(); c.arc(-1, -1, 12, -2.3, -1.5); c.stroke(); }
+  var m = o.mood || 'smile', E = '#2A2F3A', ey = 1.2, a1 = fx - 5.2, a2 = fx + 5.2;
+  c.lineCap = 'round'; c.strokeStyle = E; c.lineWidth = 1.3;
+  if (m === 'laugh' || m === 'sleep'){ var u = m === 'laugh'; [a1, a2].forEach(function(e){ c.beginPath(); if (u) c.arc(e, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); else c.arc(e, ey - 1, 2.3, 0.3, Math.PI - 0.3); c.stroke(); }); }
+  else if (m === 'wink'){ KE(c, a1, ey, 1.9, 2.5, E); KE(c, a1 + 0.6, ey - 0.9, 0.7, 0.7, '#fff'); c.beginPath(); c.arc(a2, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); }
+  else { var es = m === 'shock' ? 1.25 : 1; [a1, a2].forEach(function(e){ KE(c, e, ey, 1.9 * es, 2.5 * es, E); KE(c, e + 0.6 + lk * 0.4, ey - 0.9, 0.75, 0.75, '#fff'); }); }
+  c.strokeStyle = o.hair === 3 ? '#8B8F98' : HR; c.lineWidth = 1.1; var b1 = m === 'sad' || m === 'tired' ? 1.4 : m === 'cross' ? -1.4 : 0; c.beginPath(); c.moveTo(a1 - 2.4, ey - 5.2 + b1); c.lineTo(a1 + 2, ey - 5.2 - b1); c.moveTo(a2 + 2.4, ey - 5.2 + b1); c.lineTo(a2 - 2, ey - 5.2 - b1); c.stroke();
+  c.save(); c.beginPath(); c.ellipse(0, 0, 13.4, 14.4, 0, 0, Math.PI * 2); c.clip(); KE(c, fx - 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); KE(c, fx + 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); c.restore();
+  c.strokeStyle = 'rgba(160,95,60,.6)'; c.lineWidth = 0.9; c.beginPath(); c.arc(fx + lk * 0.8, 3.6, 1.1, 0.2, Math.PI - 0.2); c.stroke();
+  c.strokeStyle = '#A8453A'; c.lineWidth = 1.3; c.beginPath();
+  if (m === 'laugh'){ c.arc(fx, 6.8, 3.9, 0, Math.PI); c.closePath(); c.fillStyle = '#B9483F'; c.fill(); KE(c, fx, 9.4, 1.9, 1, '#EE8D86'); }
+  else if (m === 'talk') KE(c, fx, 8.4, 2.6, 2.3, '#A8403A'); else if (m === 'shock') KE(c, fx, 8.8, 2.6, 3.4, '#A8403A');
+  else { if (m === 'sad' || m === 'cross' || m === 'tired') c.arc(fx, 11.4, 3.2, Math.PI * 1.2, Math.PI * 1.8); else if (m === 'flat') { c.moveTo(fx - 2.6, 8.4); c.lineTo(fx + 2.6, 8.4); } else c.arc(fx, 5.6, 3.9, 0.35, Math.PI - 0.35); c.stroke(); }
+  if (m === 'tired'){ c.beginPath(); c.moveTo(fx + 12, -7); c.quadraticCurveTo(fx + 15.5, -1.5, fx + 12, -1); c.quadraticCurveTo(fx + 8.8, -1.5, fx + 12, -7); KP(c, '#7CC1EA', '#4A8FBF', 0.6); }
+  if (o.hair === 3){ c.strokeStyle = 'rgba(150,95,70,.5)'; c.lineWidth = 0.7; c.beginPath(); c.arc(a1 - 2.5, 3, 3.4, 0.4, 1.3); c.moveTo(a2 + 3, 6); c.arc(a2 + 2.5, 3, 3.4, 1.8, 2.7); c.stroke(); }
+  if (o.glass){ c.strokeStyle = '#5A6478'; c.lineWidth = 1; c.beginPath(); c.arc(a1, ey, 4.1, 0, 7); c.moveTo(a2 + 4.1, ey); c.arc(a2, ey, 4.1, 0, 7); c.moveTo(a1 + 4.1, ey - 0.6); c.lineTo(a2 - 4.1, ey - 0.6); c.stroke(); }
+  c.lineCap = 'butt'; c.restore();
+  if (bk.indexOf('l') < 0) arm(-1); if (bk.indexOf('r') < 0) arm(1);
+  c.restore();
+}
+/* 흰 종이 칸 */
+function KCARD(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 11, 'rgba(60,50,35,.15)'); KB(c, x, y, w, h, 11, 'rgba(255,255,255,.97)', '#DCD5C8', 1); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KCHECK(c, x, y, s, col, no){ c.strokeStyle = col; c.lineWidth = s * 0.26; c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); if (no){ c.moveTo(x - s * 0.36, y - s * 0.36); c.lineTo(x + s * 0.36, y + s * 0.36); c.moveTo(x + s * 0.36, y - s * 0.36); c.lineTo(x - s * 0.36, y + s * 0.36); } else { c.moveTo(x - s * 0.45, y); c.lineTo(x - s * 0.1, y + s * 0.36); c.lineTo(x + s * 0.5, y - s * 0.4); } c.stroke(); c.lineCap = 'butt'; }
+/* 이름표 */
+function KTAG(c, s, x, y, o){ o = o || {}; var sz = o.sz || 12.5, w = o.w || KW(c, s, sz, true) + 14, h = o.h || sz + 8, l = o.al === 'left' ? x : o.al === 'right' ? x - w : x - w / 2; l = Math.max(3, Math.min(337 - w, l)); KB(c, l, y - h / 2, w, h, Math.min(h / 2, o.r || 6), o.fill || '#FFFFFF', o.line || '#B9C5D1', o.lw || 1.1); KT(c, s, l + w / 2, y + sz * 0.35, sz, o.col || '#1E2833', 'center', true); return w; }
+function KDASH(c, x, y, w, h, r, col, fill){ c.setLineDash([5, 4]); KB(c, x, y, w, h, r, fill, col || '#B4BFCB', 1.3); c.setLineDash([]); }
+/* 상체만: 허리 아래를 잘라 (x, y) 에 맞춘다 */
+function KHALF(c, x, y, h, o){ c.save(); c.beginPath(); c.rect(x - h, y - h * 1.2, h * 2, h * 1.2); c.clip(); var q = {}, a; for (a in o) q[a] = o[a]; q.bust = 1; KMAN(c, x, y + h * 0.46, h, q); c.restore(); }
+function KROOM(c, W, H, fy, wall, fl){ c.fillStyle = KG(c, 0, 0, 0, fy, wall || ['#FFF6E6', '#FCEBD0']); c.fillRect(0, 0, W, fy); c.fillStyle = 'rgba(255,255,255,.4)'; for (var x = 14; x < W; x += 34) c.fillRect(x, 0, 12, fy); c.fillStyle = KG(c, 0, fy, 0, H, fl || ['#E4C296', '#F1DDBE']); c.fillRect(0, fy, W, H - fy); c.fillStyle = '#FFFDF8'; c.fillRect(0, fy - 7, W, 7); c.fillStyle = 'rgba(120,85,45,.25)'; c.fillRect(0, fy, W, 1.4);
+  c.strokeStyle = 'rgba(140,95,50,.2)'; c.lineWidth = 1; for (var y = fy + 12, j = 0; y < H; y += 14, j++){ c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); for (x = (j % 2) * 40 + 20; x < W; x += 80){ c.moveTo(x, y); c.lineTo(x, y + 14); } c.stroke(); } }
+/* 연구원 n명: 얼굴 칸을 cols 줄로. on(i) 이면 색 칸 + 표정 바뀜, ring(i) 이면 점선 테 */
+function KPEEP(c, n, cols, x, y, cw, ch, o){ for (var i = 0; i < n; i++){ var X = x + (i % cols) * cw, Y = y + Math.floor(i / cols) * ch, on = o.on(i), w = cw - 4, h = ch - 4; KB(c, X + 2, Y + 2, w, h, 7, on ? o.col : '#EDF1F5', on ? o.col : '#CFD8E1', 1.2);
+  c.save(); KRR(c, X + 2.6, Y + 2.6, w - 1.2, h - 1.2, 6.5); c.clip(); if (on){ c.fillStyle = 'rgba(255,255,255,.68)'; c.fillRect(X, Y, cw, ch); } var S = ['#6F8FB8', '#8AA37B', '#C08A6B', '#8C7FB0', '#5F9EA0'];
+  KHALF(c, X + cw / 2, Y + ch - 2, (h - 3) / 0.565, {i:(i * 3 + 1) % 5, hair:[0, 1, 5, 4, 2, 0, 3, 1, 4, 5][i % 10] === 3 ? 0 : [0, 1, 5, 4, 2, 0, 3, 1, 4, 5][i % 10], glass:i % 7 === 3, shirt:S[i % 5], mood:on ? (o.mood || 'laugh') : (o.off || 'flat')}); c.restore();
+  if (o.ring && o.ring(i)){ c.setLineDash([3, 2.5]); KB(c, X + 1, Y + 1, cw - 2, ch - 2, 8, null, '#D9861B', 1.8); c.setLineDash([]); }
+  if (on){ KE(c, X + cw - 8, Y + 8, 6, 6, o.col, '#fff', 1.2); KCHECK(c, X + cw - 8, Y + 8, 6.5, '#fff'); } } }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       function uniq(a){ var o = []; a.forEach(function(v){ if (o.indexOf(v) < 0) o.push(v); }); return o; }
-      var CW = 900; function tfit(c, s, x, y, o){ o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; var w = c.measureText(String(s)).width, al = o.align || 'left', mw = al === 'center' ? 2 * Math.min(x, CW - x) - 8 : al === 'right' ? x - 8 : CW - x - 8; if (mw > 40 && w > mw){ c.save(); c.translate(x, y); c.scale(mw / w, 1); txt(c, s, 0, 0, o); c.restore(); } else txt(c, s, x, y, o); }
       var DIR = ['가로줄', '세로줄'], COL = ['밝은 색', '어두운 색'];
       var WS = [{k:'아주 가는 줄', w:0.25, lw:2, gap:40}, {k:'가는 줄', w:0.5, lw:4, gap:30}, {k:'굵고 촘촘한 줄', w:1, lw:7, gap:22}];
       /* 교육용 모형 — 미리 적힌 표를 읽는 것이 아니라, 고른 값으로 명수를 계산한다
@@ -457,8 +560,27 @@ var LAB = (function(){
         return Math.max(0, Math.min(20, Math.round(m.b + m.dd * d * w + m.cc * c + m.x * d * c)));
       }
       function phr(a, b){ return a === b ? '그대로 ' + a + '명이에요' : a + '명 → ' + b + '명으로 ' + (b > a ? '늘어요' : '줄어요'); }
+      function BG(c, W, H){ KROOM(c, W, H, 330, ['#F7F3EC', '#EFE7DA']); }
+      function SCENE(c, W, H, p, r, tau){
+        var i = p.d * 2 + p.c, ws = WS[p.w], im = IM[p.k], body = p.c === 0 ? '#F6C85F' : '#34405A', st = p.c === 0 ? '#E0873C' : '#7F95C2', cx = 82, sy = 84, sh = 160, done = r && tau >= 1, n = r ? Math.round(r.v * Math.min(1, tau / 0.85)) : 0, x, y;
+        /* 옷걸이 봉 */
+        /* 마네킹: 머리·목·받침 */
+        KE(c, cx, 352, 42, 7, 'rgba(60,45,25,.2)'); KE(c, cx, 348, 36, 6.5, KG(c, cx - 36, 0, cx + 36, 0, ['#8C99A8', '#DDE4EB', '#8C99A8']), '#6B7787', 1); KB(c, cx - 3.5, 268, 7, 78, 2, KG(c, cx - 4, 0, cx + 4, 0, ['#8C99A8', '#EEF2F6', '#8C99A8']), '#6B7787', 0.8);
+        var sk = KG(c, cx - 26, 0, cx + 26, 0, ['#E9DDCB', '#FBF5EA', '#D9CAB2']); c.beginPath(); c.moveTo(cx - 10, 62); c.lineTo(cx - 11, 88); c.lineTo(cx + 11, 88); c.lineTo(cx + 10, 62); c.closePath(); KP(c, sk, '#B9A78B', 1); c.beginPath(); c.moveTo(cx, 14); c.bezierCurveTo(cx + 25, 14, cx + 25, 44, cx + 14, 64); c.quadraticCurveTo(cx, 76, cx - 14, 64); c.bezierCurveTo(cx - 25, 44, cx - 25, 14, cx, 14); KP(c, sk, '#B9A78B', 1.1); c.strokeStyle = 'rgba(150,130,100,.5)'; c.lineWidth = 1; c.beginPath(); c.moveTo(cx - 13, 42); c.quadraticCurveTo(cx - 7, 39, cx - 4, 42); c.moveTo(cx + 4, 42); c.quadraticCurveTo(cx + 7, 39, cx + 13, 42); c.moveTo(cx, 44); c.lineTo(cx - 2, 53); c.lineTo(cx + 1, 54); c.stroke();
+        /* 티셔츠 */
+        function shirt(){ c.beginPath(); c.moveTo(cx - 17, sy - 4); c.quadraticCurveTo(cx - 32, sy + 1, cx - 40, sy + 5); c.quadraticCurveTo(cx - 52, sy + 12, cx - 68, sy + 52); c.lineTo(cx - 47, sy + 64); c.lineTo(cx - 40, sy + 48); c.quadraticCurveTo(cx - 37, sy + 110, cx - 41, sy + sh); c.quadraticCurveTo(cx, sy + sh + 8, cx + 41, sy + sh); c.quadraticCurveTo(cx + 37, sy + 110, cx + 40, sy + 48); c.lineTo(cx + 47, sy + 64); c.lineTo(cx + 68, sy + 52); c.quadraticCurveTo(cx + 52, sy + 12, cx + 40, sy + 5); c.quadraticCurveTo(cx + 32, sy + 1, cx + 17, sy - 4); c.quadraticCurveTo(cx, sy + 18, cx - 17, sy - 4); c.closePath(); }
+        shirt(); c.fillStyle = body; c.fill(); c.save(); c.clip(); c.strokeStyle = st; c.lineWidth = ws.lw;
+        if (p.d === 0) for (y = sy + 12; y < sy + sh + 8; y += ws.gap){ c.beginPath(); c.moveTo(cx - 72, y); c.quadraticCurveTo(cx, y + 6, cx + 72, y); c.stroke(); } else for (x = cx - Math.ceil(70 / ws.gap) * ws.gap; x < cx + 72; x += ws.gap){ c.beginPath(); c.moveTo(x, sy - 6); c.lineTo(x, sy + sh + 8); c.stroke(); }
+        c.fillStyle = KG(c, cx - 45, 0, cx + 45, 0, ['rgba(20,25,45,.24)', 'rgba(255,255,255,.16)', 'rgba(255,255,255,0)', 'rgba(20,25,45,.24)']); c.fillRect(cx - 70, sy - 6, 140, sh + 16); c.strokeStyle = 'rgba(20,25,45,.2)'; c.lineWidth = 1.6; [[-34, 70, -20, 78], [34, 74, 18, 84], [-30, 150, -18, 166], [28, 146, 20, 168]].forEach(function(q){ c.beginPath(); c.moveTo(cx + q[0], sy + q[1]); c.quadraticCurveTo(cx + q[0] * 0.7, sy + q[1] + 6, cx + q[2], sy + q[3]); c.stroke(); }); c.restore();
+        shirt(); c.strokeStyle = 'rgba(40,35,40,.55)'; c.lineWidth = 1.4; c.stroke(); c.strokeStyle = 'rgba(40,35,40,.35)'; c.beginPath(); c.moveTo(cx - 40, sy + 6); c.quadraticCurveTo(cx - 36, sy + 30, cx - 40, sy + 48); c.moveTo(cx + 40, sy + 6); c.quadraticCurveTo(cx + 36, sy + 30, cx + 40, sy + 48); c.stroke(); c.strokeStyle = p.c ? '#26304A' : '#E0A93A'; c.lineWidth = 4; c.beginPath(); c.moveTo(cx - 17, sy - 3); c.quadraticCurveTo(cx, sy + 18, cx + 17, sy - 3); c.stroke();
+        KTAG(c, nm(i), cx, 288, {sz:13, h:22}); KTAG(c, ws.k, cx, 312, {sz:12.5, h:21, col:'#4A5868'});
+        /* 연구원 */
+        KCARD(c, 160, 8, 172, 348); KTAG(c, "'" + im.s + "'", 246, 28, {sz:14, h:26, w:152, fill:im.col, line:im.col, col:'#fff'}); KPEEP(c, 20, 4, 165, 48, 40.6, 53, {on:function(j){ return j < n; }, col:im.col, mood:'smile', ring:function(j){ return j < p.e; }});
+        KDASH(c, 172, 326, 18, 16, 4, '#D9861B', '#fff'); KT(c, '내 예상 ' + p.e + '명', 197, 339, 13.5, '#A86208', 'left', true);
+        if (done) KCAP(c, 8, 366, 324, 72, [[r.v + '명 / 20명이 골랐어요', im.col, true, 16], ['내 예상 ' + p.e + '명 · 차이 ' + r.err + '명', '#4A5868', false, 13.5]], im.col); else KCAP(c, 8, 366, 324, 72, [['몇 명이 이 인상을 고를까요?', '#1E2833', true, 15], ['같은 티셔츠에 줄과 색만 바꿔요', '#4A5868', false, 13]], PAL[0]);
+      }
       return {
-        sceneHeight: 400,
+        sceneHeight: KH(446),
         idle: '줄무늬 방향·색·줄 굵기·볼 인상을 고르고 몇 명일지 예상한 뒤 <b>연구원 20명에게 묻기</b>를 누르세요.',
         shortHint: '같은 인상으로 네 가지 티셔츠를 모두 물어보세요. 그다음 줄 굵기를 ‘아주 가는 줄’로 바꿔 다시 해 보면, 줄 방향과 색 가운데 어느 쪽이 더 크게 바꾸는지가 뒤집힐 수 있어요.',
         params: [
@@ -476,27 +598,7 @@ var LAB = (function(){
           var why = dch > cch ? '줄 방향이 색보다 인상을 더 크게 바꿨다' : (dch < cch ? '색이 줄 방향보다 인상을 더 크게 바꿨다' : '줄 방향과 색이 비슷하게 바꿨다');
           return {i:i, v:v, vd:vd, vc:vc, best:best, max:V[best], dch:dch, cch:cch, why:why, err:Math.abs(p.e - v)};
         },
-        draw: function(c, W, H, p, r, tau){ CW = W;
-          var i = p.d * 2 + p.c, sw = Math.min(200, W * 0.4), sx = 20, sy = 70, sh = 220, cx = sx + sw / 2;
-          var body = p.c === 0 ? '#F6C85F' : '#34405A', st = p.c === 0 ? '#E0873C' : '#6B7FA8', ws = WS[p.w];
-          c.fillStyle = '#C9D3DE'; c.beginPath(); c.arc(cx, sy - 26, 22, 0, Math.PI * 2); c.fill();
-          c.fillRect(cx - 6, sy - 8, 12, 12);
-          c.save(); c.beginPath(); c.moveTo(cx - sw * 0.3, sy); c.lineTo(cx - sw * 0.5, sy + 40); c.lineTo(cx - sw * 0.38, sy + 62); c.lineTo(cx - sw * 0.3, sy + 50);
-          c.lineTo(cx - sw * 0.3, sy + sh); c.lineTo(cx + sw * 0.3, sy + sh); c.lineTo(cx + sw * 0.3, sy + 50); c.lineTo(cx + sw * 0.38, sy + 62); c.lineTo(cx + sw * 0.5, sy + 40); c.lineTo(cx + sw * 0.3, sy); c.closePath();
-          c.fillStyle = body; c.fill(); c.clip();
-          c.strokeStyle = st; c.lineWidth = ws.lw;
-          if (p.d === 0){ for (var y = sy + 12; y < sy + sh; y += ws.gap){ c.beginPath(); c.moveTo(sx - 10, y); c.lineTo(sx + sw + 10, y); c.stroke(); } }
-          else { for (var x = sx; x < sx + sw + 10; x += ws.gap){ c.beginPath(); c.moveTo(x, sy - 5); c.lineTo(x, sy + sh + 5); c.stroke(); } }
-          c.restore();
-          tfit(c, nm(i), cx, sy + sh + 30, {align:'center', bold:true});
-          tfit(c, ws.k, cx, sy + sh + 54, {align:'center', color:'#4A5868'});
-          var gx = sx + sw + 30, gw = W - gx - 16, step = Math.min(44, gw / 5), rad = Math.min(15, step * 0.38), n = r ? Math.round(r.v * Math.min(1, tau / 0.85)) : 0;
-          tfit(c, "'" + IM[p.k].s + "'", gx, 40, {bold:true, color:IM[p.k].col});
-          for (var j = 0; j < 20; j++){ var xx = gx + (j % 5) * step + step / 2, yy = 80 + Math.floor(j / 5) * step + step / 2;
-            c.fillStyle = j < n ? IM[p.k].col : '#E2E8EF'; c.beginPath(); c.arc(xx, yy, rad, 0, Math.PI * 2); c.fill(); }
-          if (r && tau >= 1) tfit(c, r.v + '명 / 20명 (내 예상 ' + p.e + '명)', gx, 80 + 4 * step + 34, {bold:true, color:IM[p.k].col});
-          else if (!r) tfit(c, '내 예상 ' + p.e + '명', gx, 80 + 4 * step + 34, {bold:true, color:'#4A5868'});
-        },
+        draw: KDRAW(BG, SCENE),
         stats: function(p, r){
           var interp = '줄 방향만 ' + DIR[1 - p.d] + '로 바꾸면 ' + phr(r.v, r.vd) + '. 색만 ' + COL[1 - p.c] + '으로 바꾸면 ' + phr(r.v, r.vc) + '. ' +
             (r.i === r.best ? '지금 줄 굵기에서는 네 가지 티셔츠 가운데 이 인상이 가장 강한 티셔츠예요.' : '이 인상을 원한다면 ' + nm(r.best) + '(' + r.max + '명)이 더 알맞아요.') + ' 어떤 모습으로 보이고 싶은지에 따라 고를 옷이 달라져요.';
@@ -621,7 +723,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }
