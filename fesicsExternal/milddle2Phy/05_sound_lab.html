@@ -204,7 +204,7 @@ input[type=range]{cursor:pointer;height:24px;}
 <main class="layout">
   <section class="card">
     <h2>소리굽쇠 (공기 중 소리 속력 340m/s)</h2>
-    <canvas id="soundCanvas" width="500" height="220" role="img" aria-label="소리 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas>
+    <canvas id="soundCanvas" width="400" height="330" role="img" aria-label="소리 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas>
     <div class="control-row">
       <label>진동수 (음높이) <b id="freqVal">340 Hz</b></label>
       <input type="range" id="freqSlider" min="100" max="1000" step="20" value="340" aria-label="진동수 (음높이)">
@@ -362,23 +362,77 @@ function renderTable(){
 }
 
 let phase=0;
-const canvas=document.getElementById('soundCanvas'), ctx=canvas.getContext('2d');
+/* ===== 장면 그리기 도구 (그림용 — 계산에는 쓰지 않는다) =====
+   논리 좌표 W×H 로 그리고 2.5배 해상도로 렌더해 휴대폰에서도 글자가 또렷하다. */
+function sceneKit(cv,W,H){
+  var D=2.5, c=cv.getContext('2d'), k={c:c,W:W,H:H}, bgs={}, P2=Math.PI*2;
+  cv.width=W*D; cv.height=H*D;
+  k.begin=function(key,paint){
+    c.setTransform(D,0,0,D,0,0); c.clearRect(0,0,W,H);
+    if(!bgs[key]){
+      var o=document.createElement('canvas'); o.width=W*D; o.height=H*D;
+      k.c=o.getContext('2d'); k.c.setTransform(D,0,0,D,0,0); paint(); k.c=c; bgs[key]=o;
+    }
+    c.drawImage(bgs[key],0,0,W,H); c.lineCap='butt'; c.lineJoin='round'; c.setLineDash([]); c.globalAlpha=1;
+  };
+  k.lin=function(x0,y0,x1,y1){ var g=k.c.createLinearGradient(x0,y0,x1,y1),n=arguments.length-4; for(var i=0;i<n;i++) g.addColorStop(n<2?0:i/(n-1),arguments[4+i]); return g; };
+  k.rad=function(x,y,r0,r1){ var g=k.c.createRadialGradient(x,y,r0,x,y,r1),n=arguments.length-4; for(var i=0;i<n;i++) g.addColorStop(i/(n-1),arguments[4+i]); return g; };
+  k.rr=function(x,y,w,h,r,fill,stroke,lw){ var c=k.c; c.beginPath(); if(c.roundRect) c.roundRect(x,y,w,h,r); else c.rect(x,y,w,h); if(fill){c.fillStyle=fill;c.fill();} if(stroke){c.strokeStyle=stroke;c.lineWidth=lw||1.2;c.stroke();} };
+  k.el=function(x,y,rx,ry,fill,stroke,lw,rot){ var c=k.c; c.beginPath(); c.ellipse(x,y,Math.max(0.1,rx),Math.max(0.1,ry),rot||0,0,P2); if(fill){c.fillStyle=fill;c.fill();} if(stroke){c.strokeStyle=stroke;c.lineWidth=lw||1.2;c.stroke();} };
+  k.poly=function(p,fill,stroke,lw,close){ var c=k.c; c.beginPath(); c.moveTo(p[0][0],p[0][1]); for(var i=1;i<p.length;i++) c.lineTo(p[i][0],p[i][1]); if(close!==false) c.closePath(); if(fill){c.fillStyle=fill;c.fill();} if(stroke){c.strokeStyle=stroke;c.lineWidth=lw||1.2;c.stroke();} };
+  k.line=function(x0,y0,x1,y1,col,w,dash){ var c=k.c; c.strokeStyle=col; c.lineWidth=w||1.5; c.setLineDash(dash||[]); c.beginPath(); c.moveTo(x0,y0); c.lineTo(x1,y1); c.stroke(); c.setLineDash([]); };
+  k.arrow=function(x0,y0,x1,y1,col,w){ var c=k.c,a=Math.atan2(y1-y0,x1-x0),L=Math.hypot(x1-x0,y1-y0),hl=Math.min(w*3.2+3,L*0.9),hw=hl*0.55;
+    c.lineCap='round'; if(L>hl) k.line(x0,y0,x1-Math.cos(a)*hl*0.8,y1-Math.sin(a)*hl*0.8,col,w); c.lineCap='butt';
+    k.poly([[x1,y1],[x1-Math.cos(a)*hl+Math.sin(a)*hw,y1-Math.sin(a)*hl-Math.cos(a)*hw],[x1-Math.cos(a)*hl-Math.sin(a)*hw,y1-Math.sin(a)*hl+Math.cos(a)*hw]],col); };
+  k.head=function(x,y,a,s,col){ var C=Math.cos(a),S=Math.sin(a); k.poly([[x+C*s,y+S*s],[x-C*s*0.8+S*s*0.8,y-S*s*0.8-C*s*0.8],[x-C*s*0.8-S*s*0.8,y-S*s*0.8+C*s*0.8]],col); };
+  k.txt=function(s,x,y,col,size,al,halo){ var c=k.c; c.font="700 "+(size||16)+"px 'Noto Sans KR', sans-serif"; c.textAlign=al||'center'; c.textBaseline='middle';
+    if(halo!==false){ c.strokeStyle=halo||'rgba(255,255,255,0.92)'; c.lineWidth=4; c.lineJoin='round'; c.strokeText(s,x,y); } c.fillStyle=col; c.fillText(s,x,y); c.textAlign='left'; c.textBaseline='alphabetic'; };
+  /* 글상자: 캔버스 밖으로 나가지 않게 안쪽으로 민다. \n 으로 두 줄 */
+  k.cap=function(x,y,s,bg,fg,size){ var c=k.c,L=String(s).split('\n'),w=0; size=size||16; c.font="700 "+size+"px 'Noto Sans KR', sans-serif";
+    L.forEach(function(t){ w=Math.max(w,c.measureText(t).width); }); w+=14; var lh=size+5,h=lh*L.length+5; x=Math.max(w/2+3,Math.min(W-w/2-3,x));
+    k.rr(x-w/2,y-h/2,w,h,7,bg||'rgba(255,255,255,0.94)',(!bg||/^rgba\(255,255,255/.test(bg))?'rgba(23,50,56,0.14)':null,1);
+    c.textAlign='center'; c.textBaseline='middle'; c.fillStyle=fg||'#173238'; L.forEach(function(t,i){ c.fillText(t,x,y+1+(i-(L.length-1)/2)*lh); }); c.textAlign='left'; c.textBaseline='alphabetic'; };
+  k.shade=function(x,y,rx,ry,a){ var c=k.c; c.save(); c.translate(x,y); c.scale(1,ry/rx); c.fillStyle=k.rad(0,0,0,rx,'rgba(23,50,56,'+(a||0.28)+')','rgba(23,50,56,0)'); c.beginPath(); c.arc(0,0,rx,0,P2); c.fill(); c.restore(); };
+  /* 실험실 배경: 벽 + 나무 실험대(윗면 ty 부터) */
+  k.lab=function(ty){ var c=k.c,i; c.fillStyle=k.lin(0,0,0,ty,'#f3f8f8','#e3eeee'); c.fillRect(0,0,W,ty);
+    c.strokeStyle='rgba(47,143,157,0.07)'; c.lineWidth=1; for(i=40;i<W;i+=40){ c.beginPath(); c.moveTo(i,0); c.lineTo(i,ty); c.stroke(); } for(i=ty-40;i>0;i-=40){ c.beginPath(); c.moveTo(0,i); c.lineTo(W,i); c.stroke(); }
+    c.fillStyle=k.lin(0,ty,0,H,'#ead7b9','#f4e8d3'); c.fillRect(0,ty,W,H-ty); c.fillStyle='#d3b78e'; c.fillRect(0,ty,W,2);
+    c.strokeStyle='rgba(168,104,37,0.13)'; for(i=ty+10;i<H;i+=13){ c.beginPath(); c.moveTo(0,i); c.bezierCurveTo(W*0.3,i-4,W*0.6,i+5,W,i-1); c.stroke(); } };
+  return k;
+}
+const canvas=document.getElementById('soundCanvas'), K39=sceneKit(canvas,400,330), ctx=K39.c;
+/* 공기 알갱이의 빽빽한 곳(밀)·성긴 곳(소). 알갱이는 제자리에서 앞뒤로만 떨린다 */
+const AIR39=[]; for(let i=0;i<420;i++){ const h=q=>{ const t=Math.sin(q)*43758.5453; return t-Math.floor(t); }, u=(i%60+h(i*12.9898+1))/60, v=(Math.floor(i/60)+h(i*78.233+2))/7; AIR39.push([u,v]); }
+function airWave(k,x0,x1,y0,y1,kk,ph,A){
+  const c=k.c; c.fillStyle='#2f7f8c'; c.beginPath();
+  AIR39.forEach(p=>{ const x=x0+p[0]*(x1-x0), X=x+A*Math.sin(kk*(x-x0)-ph), y=y0+p[1]*(y1-y0); if(X<x0||X>x1) return; c.moveTo(X+2,y); c.arc(X,y,2,0,Math.PI*2); }); c.fill();
+}
 function draw(){
-  const CW=canvas.width, CH=canvas.height, midY=CH/2;
-  ctx.clearRect(0,0,CW,CH);
+  const k=K39, CW=k.W, X0=104, X1=392, midY=232;
+  k.begin('bg',()=>{ const g=k.c; k.lab(286);
+    k.rr(X0-4,44,X1-X0+8,104,6,'rgba(255,255,255,0.75)','#c9d6d2',1); k.rr(X0-4,166,X1-X0+8,132,6,'rgba(255,255,255,0.92)','#c9d6d2',1); });
   phase += (curFreq/340)*0.35;
-  const amp=(curAmp/100)*70;
-  /* 하한이 20 px 이면 680 Hz 넘는 소리가 모두 같은 파장으로 보였다 → 1000 Hz(13.6 px)까지 비례하게 */
-  const wavelength=Math.max(12,curWavelen*40);
-  ctx.strokeStyle='#c1443c'; ctx.lineWidth=3;
-  ctx.beginPath();
-  for(let x=0;x<=CW;x+=1){
-    const y=midY+amp*Math.sin((x/wavelength)*2*Math.PI - phase);
-    if(x===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-  }
-  ctx.stroke();
-  ctx.strokeStyle='#cddad6'; ctx.lineWidth=1;
-  ctx.beginPath(); ctx.moveTo(0,midY); ctx.lineTo(CW,midY); ctx.stroke();
+  const A=curAmp/100, lam=curWavelen*88, kk=2*Math.PI/lam;   /* 1 m = 88 px */
+  /* 소리굽쇠 + 공명 상자 */
+  const v=Math.sin(-phase)*(1+5*A), L=36, R=66, g=k.lin(24,0,78,0,'#7d8f96','#f2f6f6','#8a9ca2','#5c6f75');
+  k.shade(51,292,48,7,0.3);
+  k.rr(8,246,86,44,3,k.lin(0,246,0,290,'#d9a566','#b0713a','#8a5527'),'#6d3f17',1.2); k.rr(14,253,74,30,2,'rgba(60,30,8,0.35)'); for(let i=0;i<3;i++) k.line(12,250+i*13,90,249+i*13,'rgba(80,40,10,0.25)',1);
+  k.rr(47,196,8,52,2,g,'#4a5d63',1);
+  ctx.lineCap='round'; [['#4a5d63',11],[g,8.5]].forEach(s=>{ ctx.strokeStyle=s[0]; ctx.lineWidth=s[1]; ctx.beginPath(); ctx.moveTo(L-v,62); ctx.quadraticCurveTo(L-v*0.3,130,L,176); ctx.bezierCurveTo(L,202,R,202,R,176); ctx.quadraticCurveTo(R+v*0.3,130,R+v,62); ctx.stroke(); }); ctx.lineCap='butt';
+  ctx.strokeStyle='rgba(193,68,60,0.75)'; ctx.lineWidth=1.8; for(let i=0;i<1+Math.round(A*2);i++){ ctx.beginPath(); ctx.arc(L-6,78,14+i*7,Math.PI*0.86,Math.PI*1.14); ctx.stroke(); ctx.beginPath(); ctx.arc(R+6,78,14+i*7,-Math.PI*0.14,Math.PI*0.14); ctx.stroke(); }
+  /* 공기의 밀·소 */
+  airWave(k,X0,X1,50,142,kk,phase,Math.min(lam*0.13,16)*(0.25+0.75*A));
+  /* 공기 압력의 파형: 빽빽한 곳이 마루 */
+  const amp=8+A*30;
+  k.line(X0,midY,X1,midY,'#8fa2a8',1.2,[5,4]);
+  ctx.strokeStyle='#c1443c'; ctx.lineWidth=3; ctx.lineJoin='round'; ctx.beginPath();
+  for(let x=X0;x<=X1;x+=1){ const y=midY+amp*Math.cos(kk*(x-X0)-phase); if(x===X0) ctx.moveTo(x,y); else ctx.lineTo(x,y); } ctx.stroke();
+  const n0=Math.ceil((kk*8-phase-Math.PI)/(2*Math.PI)), p1=X0+(Math.PI+2*Math.PI*n0+phase)/kk, p2=p1+lam;
+  if(p2<X1-2){ [p1,p2].forEach(x=>k.line(x,48,x,midY-amp,'rgba(168,93,20,0.75)',1.3,[4,4])); k.line(p1,midY+48,p2,midY+48,'#c9761f',2.6); [p1,p2].forEach(x=>k.line(x,midY+42,x,midY+54,'#c9761f',2)); }
+  if(lam>=70) for(let q=p1-lam;q<X1+lam;q+=lam/2){ const dense=Math.round((q-p1)/(lam/2))%2===0; if(q>X0+12&&q<X1-12) k.txt(dense?'밀':'소',q,157,dense?'#a85d14':'#6d8086',16); }
+  k.cap(52,20,'소리굽쇠',null,'#173238',16); k.cap(172,20,curFreq+' Hz','rgba(23,50,56,0.92)','#fff',16); k.cap(268,20,'진폭 '+curAmp+'%','rgba(193,68,60,0.95)','#fff',16);
+  k.txt('공기',368,20,'#2f7f8c',16);
+  k.cap(248,313,'파장 '+curWavelen.toFixed(2)+' m = 340 ÷ '+curFreq,'rgba(184,104,24,0.95)','#fff',16);
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
