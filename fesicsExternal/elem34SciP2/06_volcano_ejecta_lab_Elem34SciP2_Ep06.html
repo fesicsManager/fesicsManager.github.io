@@ -463,16 +463,55 @@ var LAB = (function(){
       /* 식는 빠르기 → 알갱이 크기: 교육용 모형값 (알갱이 mm = 0.05 × 식는 햇수의 세제곱근) */
       var COOL = [{n:'아주 빠름 (며칠)', t:0.01}, {n:'빠름 (몇 달)', t:0.3}, {n:'느림 (수천 년)', t:3000}, {n:'아주 느림 (수십만 년)', t:300000}];
       function grain(t){ var d = 0.05 * Math.pow(Math.max(t, 1e-6), 1 / 3); return isFinite(d) ? Math.round(d * 1000) / 1000 : 0; }
+      function mmOf(d){ return f(d, d < 0.1 ? 2 : 1) + 'mm'; }
       function rockOf(d){ return d < 0.1 ? 1 : d >= 1 ? 2 : 3; }
       function rockName(rk){ return rk === 1 ? '현무암 같은 돌 (알갱이 아주 작음)' : rk === 2 ? '화강암 같은 돌 (알갱이 큼)' : '알갱이가 중간인 돌'; }
-      function T(c, s, x, y, sz, col, al, b, mw){
-        c.font = (b ? '700 ' : '') + sz + 'px ' + FONT;
-        if (mw){ while (sz > 9 && c.measureText(s).width > mw){ sz--; c.font = (b ? '700 ' : '') + sz + 'px ' + FONT; } }
+      /* ── 그림 도구 ── */
+      function skT(c, s, x, y, sz, col, al, b){
+        c.font = (b ? '700 ' : '') + sz + 'px Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
         c.fillStyle = col || '#1E2833'; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic'; c.fillText(s, x, y);
       }
-      function rng(seed){ var s = seed >>> 0; return function(){ s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+      function skRR(c, x, y, w, h, r){
+        r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+        c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+      }
+      /* 흰 바탕 이름표: x 는 al 에 따라 왼쪽·가운데·오른쪽 */
+      function skPill(c, s, x, y, sz, col, al){
+        c.font = '700 ' + sz + 'px Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
+        var w = c.measureText(s).width + 12, h = sz + 8, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
+        skRR(c, L, y - h / 2, w, h, h / 2); c.fillStyle = 'rgba(255,255,255,.92)'; c.fill(); c.strokeStyle = 'rgba(70,90,110,.28)'; c.lineWidth = 1; c.stroke();
+        skT(c, s, L + 6, y + sz * 0.36, sz, col, 'left', true);
+      }
+      function skLG(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); st.forEach(function(s, i){ g.addColorStop(st.length < 2 ? 0 : i / (st.length - 1), s); }); return g; }
+      function skRG(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); st.forEach(function(s, i){ g.addColorStop(i / (st.length - 1), s); }); return g; }
+      function skOval(c, x, y, rx, ry, fill, line, lw, rot){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), rot || 0, 0, Math.PI * 2); if (fill){ c.fillStyle = fill; c.fill(); } if (line){ c.strokeStyle = line; c.lineWidth = lw || 1.5; c.stroke(); } }
+      function skLine(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w; c.setLineDash(dash || []); c.lineCap = dash ? 'butt' : 'round'; c.lineJoin = 'round'; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.setLineDash([]); c.lineCap = 'butt'; }
+      function skArrow(c, x1, y1, x2, y2, col, w){
+        var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + w * 1.7; skLine(c, [[x1, y1], [x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a)]], col, w);
+        c.fillStyle = col; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)); c.lineTo(x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5)); c.closePath(); c.fill();
+      }
+      function skRnd(seed){ var s = seed >>> 0; return function(){ s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+      /* 설명 줄: [글, 색, 굵게] 를 폭에 맞춰 낱말에서 줄 바꿈 */
+      function skLines(c, L, x, y, w, sz, dry){
+        L.forEach(function(q){
+          c.font = (q[2] ? '700 ' : '') + sz + 'px Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
+          var cur = ''; String(q[0]).split(' ').forEach(function(k){ var n = cur ? cur + ' ' + k : k; if (cur && c.measureText(n).width > w){ if (!dry) skT(c, cur, x, y, sz, q[1], 'left', q[2]); y += sz * 1.36; cur = k; } else cur = n; });
+          if (!dry) skT(c, cur, x, y, sz, q[1], 'left', q[2]); y += sz * 1.36 + 3;
+        });
+        return y;
+      }
+      /* 장면(340 × SH)을 폭에 맞춰 통째로 늘이고 줄인다. 넓은 화면은 설명을 오른쪽에 둔다 */
+      function skHeight(w, SH, CAP){ return Math.round(w < 425 ? (SH + CAP) * w / 340 : Math.max(SH * w * 0.6 / 340, 300)); }
+      function skFrame(c, W, H, SH, scene, L){
+        var side = W >= 425, s = side ? Math.min(W * 0.6 / 340, H / SH) : W / 340, sz = side ? 13 : 14;
+        c.save(); c.scale(s, s); skRR(c, 0, 0, 340, SH, 10); c.clip(); scene(c); c.restore();
+        c.save(); var x, y, w;
+        if (side){ x = 340 * s + 10; y = 22; w = W - x - 8; } else { c.scale(s, s); x = 12; y = SH + 22; w = 316; }
+        var lim = side ? H - 4 : H / s - 4; while (sz > 11 && skLines(c, L, x, y, w, sz, true) - sz > lim) sz -= 0.5;
+        skLines(c, L, x, y, w, sz); c.restore();
+      }
       return {
-        sceneHeight: function(w){ return w < 560 ? 490 : 480; },
+        sceneHeight: function(w){ return skHeight(w, 400, 150); },
         minRec: 4,
         idle: '살펴볼 것, 지진 때 행동, 예측을 고른 뒤 <b>분출 살펴보기</b>를 누르세요.',
         shortHint: '분출물 네 가지를 모두 살펴보고, 현무암·화강암은 식는 빠르기를 바꿔 가며 견주어 보세요.',
@@ -487,58 +526,69 @@ var LAB = (function(){
         compute: function(p){ var d = grain(COOL[p.v].t), rk = rockOf(d);
           return {k:p.k, q:p.q, v:p.v, d:d, rk:rk, match:IT[p.k].rock ? IT[p.k].rock === rk : null, eq:EQ[p.q].ok, ok:p.g === 1}; },
         draw: function(c, W, H, p, r, tau){
-          var nar = W < 560, I = IT[p.k], e = r ? Math.min(1, tau * 1.2) : 0;
-          T(c, '화산 개략도 · 살펴볼 것: ' + I.n, 20, 24, nar ? 13 : 16, '#1E2833', 'left', true, W - 40);
-          var vx = nar ? W / 2 : W * 0.34, gy = nar ? 230 : 235, vh = nar ? 120 : 140, vw = nar ? 130 : 170;
-          // 땅속
-          c.fillStyle = '#D9C9AE'; c.fillRect(0, gy, W, (nar ? 70 : 80));
-          c.beginPath(); c.ellipse(vx, gy + (nar ? 52 : 60), nar ? 50 : 70, 16, 0, 0, 7); c.fillStyle = '#C8463D'; c.fill();
-          seg(c, vx, gy + 40, vx, gy - vh + 8, '#C8463D', 8);
-          T(c, '마그마', vx + (nar ? 56 : 76), gy + (nar ? 58 : 66), 11, '#8B2A22', 'left', true);
-          // 산
-          c.beginPath(); c.moveTo(vx - vw, gy); c.lineTo(vx - 16, gy - vh); c.lineTo(vx + 16, gy - vh); c.lineTo(vx + vw, gy); c.closePath(); c.fillStyle = '#8A7560'; c.fill();
-          seg(c, vx, gy, vx, gy - vh + 4, '#C8463D', 6);
-          var hi = function(j){ return p.k === j ? 1 : 0.45; };
-          if (r){
-            // 가스·재 구름
-            c.globalAlpha = hi(0) * e; for (var i = 0; i < 6; i++){ c.beginPath(); c.arc(vx + (i - 2.5) * 12, gy - vh - 20 - e * 40 - i % 2 * 12, 16 + e * 6, 0, 7); c.fillStyle = '#E3E8ED'; c.fill(); } c.globalAlpha = 1;
-            var rn = rng(4); c.globalAlpha = hi(1);
-            for (var j = 0; j < 60; j++){ var t2 = rn(); c.fillStyle = '#6B7682'; c.fillRect(vx + t2 * e * (W * 0.5) + rn() * 20 - 10, gy - vh - 30 - rn() * 50 - t2 * e * 20, 2, 2); }
-            c.globalAlpha = hi(2);
-            for (var m = 0; m < 6; m++){ var dir = m % 2 ? 1 : -1, sp2 = 30 + m * 14, tt = e, bx = vx + dir * sp2 * tt * 1.4, by = gy - vh - (60 + m * 6) * tt + 90 * tt * tt * (m % 3 ? 1 : 0.6); c.beginPath(); c.arc(bx, by, 3 + m % 3 * 2, 0, 7); c.fillStyle = '#4A3B30'; c.fill(); }
-            c.globalAlpha = hi(3);
-            c.beginPath(); c.moveTo(vx + 10, gy - vh); c.lineTo(vx + 10 + (vw - 30) * e, gy - vh + vh * e - 4); c.lineTo(vx + 4 + (vw - 34) * e, gy - vh + vh * e); c.lineTo(vx, gy - vh + 4); c.closePath(); c.fillStyle = '#F07A3A'; c.fill();
-            c.globalAlpha = 1;
-          }
-          if (I.rock && r){
-            var mx = I.rock === 1 ? vx + vw * 0.6 : vx - (nar ? 62 : 84), my = I.rock === 1 ? gy - 20 : gy + (nar ? 52 : 60);
-            c.beginPath(); c.arc(mx, my, 8, 0, 7); c.strokeStyle = PAL[3]; c.lineWidth = 3; c.stroke();
-            var gx = nar ? W - 70 : W * 0.78, gyy = nar ? 80 : 110, R = nar ? 44 : 60;
-            seg(c, mx, my, gx, gyy, PAL[3], 1.5, [4, 3]);
-            c.save(); c.beginPath(); c.arc(gx, gyy, R, 0, 7); c.clip();
-            var rn2 = rng(9 + I.rock);
-            var dmm = r.d, rkv = r.rk;
-            if (rkv === 1){ c.fillStyle = '#3B3F45'; c.fillRect(gx - R, gyy - R, 2 * R, 2 * R); for (var a1 = 0; a1 < 160; a1++){ c.fillStyle = a1 % 2 ? '#2A2D31' : '#55595F'; c.fillRect(gx - R + rn2() * 2 * R, gyy - R + rn2() * 2 * R, 2, 2); } for (var h1 = 0; h1 < 6; h1++){ c.beginPath(); c.arc(gx - R + 12 + rn2() * (2 * R - 24), gyy - R + 12 + rn2() * (2 * R - 24), 3 + rn2() * 4, 0, 7); c.fillStyle = '#16181B'; c.fill(); } }
-            else { var cs = rkv === 2 ? 1 : 0.5, cn = rkv === 2 ? 22 : 60;
-              c.fillStyle = rkv === 2 ? '#E9E2D8' : '#CFC8BE'; c.fillRect(gx - R, gyy - R, 2 * R, 2 * R);
-              for (var a2 = 0; a2 < cn; a2++){ var cc = a2 % 4 === 0 ? '#2B2B2B' : a2 % 4 === 1 ? '#E7B8A8' : a2 % 4 === 2 ? '#F7F4EE' : '#B9B2A8'; c.fillStyle = cc; c.fillRect(gx - R + rn2() * 2 * R - 6 * cs, gyy - R + rn2() * 2 * R - 6 * cs, (9 + rn2() * 8) * cs, (8 + rn2() * 8) * cs); } }
-            c.restore(); c.beginPath(); c.arc(gx, gyy, R, 0, 7); c.strokeStyle = '#26313D'; c.lineWidth = 4; c.stroke();
-            T(c, '돋보기로 본 알갱이', gx, gyy + R + 16, 11, '#26313D', 'center', true);
-          }
-          if (r && tau >= 0.95){
-            var yy = gy + (nar ? 96 : 100), fs = nar ? 13 : 15;
-            T(c, I.n + ': ' + I.st, 20, yy, fs, PAL[3], 'left', true, W - 40);
-            T(c, I.rock ? ('식는 빠르기 ' + COOL[p.v].n + ' → 알갱이 ' + f(r.d, 3) + 'mm') : I.ft, 20, yy + 22, nar ? 12 : 14, '#1E2833', 'left', false, W - 40);
-            if (I.rock) T(c, (r.match ? '○ 고른 ' + I.n + '이 돼요 — ' : '✕ 이 빠르기로는 ' + I.n + '이 안 돼요 — ') + rockName(r.rk), 20, yy + 44, nar ? 12 : 14, r.match ? PAL[1] : PAL[4], 'left', true, W - 40);
-            else T(c, '용암·화산재·암석 조각·화산 가스가 함께 나와요', 20, yy + 44, nar ? 12 : 14, '#1E2833', 'left', false, W - 40);
-            T(c, '지진 때: ' + EQ[p.q].n, 20, yy + 68, nar ? 12 : 14, '#1E2833', 'left', true, W - 40);
-            T(c, r.eq ? '→ ○ 몸을 지켜요' : '→ ✕ ' + EQW[p.q], 20, yy + 90, nar ? 12 : 14, r.eq ? PAL[1] : PAL[4], 'left', true, W - 40);
-            T(c, r.ok ? '○ 예측이 맞았어요 — 네 가지가 함께 나와요' : '✕ 예측과 달라요 — 네 가지가 함께 나와요', 20, yy + 114, nar ? 12 : 14, r.ok ? PAL[1] : PAL[4], 'left', true, W - 40);
-          }
+          var I = IT[p.k], e = r ? Math.min(1, tau * 1.2) : 0, done = r && tau >= 0.95;
+          var L = [['예측: ' + PG[p.g], '#4A5868', true], [I.rock ? '마그마가 ' + COOL[p.v].n + ' 식으면 어떤 돌이 될까요?' : '단추를 누르면 화산이 분출해요.', '#4A5868']];
+          if (done){ L = [[I.n + ': ' + I.st + (I.rock ? '' : ' — ' + I.ft), PAL[3], true]];
+            if (I.rock) L.push(['알갱이 ' + mmOf(r.d) + ' → ' + (r.match ? '○ 고른 ' + I.n + (p.k === 4 ? '이' : '이') + ' 돼요 — ' : '✕ 이 빠르기로는 ' + I.n + '이 안 돼요 — ') + rockName(r.rk), r.match ? PAL[1] : PAL[4], true]);
+            L.push(['지진 때: ' + (r.eq ? '○ 몸을 지켜요' : '✕ ' + EQW[p.q]), r.eq ? PAL[1] : PAL[4], true], [(r.ok ? '○ 예측이 맞았어요' : '✕ 예측과 달라요') + ' — 용암·화산재·암석 조각·화산 가스가 함께 나와요', r.ok ? PAL[1] : PAL[4], true]); }
+          skFrame(c, W, H, 400, function(c){
+            var vx = 132, gy = 216, vt = 112, vw = 118, i, q;
+            c.fillStyle = skLG(c, 0, 0, 0, gy, ['#BBDCF1', '#F3F6EE']); c.fillRect(0, 0, 340, gy);
+            c.beginPath(); c.moveTo(200, gy); c.lineTo(262, 178); c.lineTo(300, 192); c.lineTo(340, 172); c.lineTo(340, gy); c.closePath(); c.fillStyle = '#B9D0C2'; c.fill();
+            // 땅속 층
+            [['#C9AE82', 0], ['#B99A70', 18], ['#A9865F', 40], ['#94724F', 62]].forEach(function(l, k){ c.fillStyle = l[0]; c.beginPath(); c.moveTo(0, 312); c.lineTo(0, gy + l[1]); for (i = 0; i <= 17; i++) c.lineTo(i * 20, gy + l[1] + (k ? Math.sin(i * 0.7 + k) * 2.5 : 0)); c.lineTo(340, 312); c.closePath(); c.fill(); });
+            c.fillStyle = '#7FB069'; c.fillRect(0, gy, 340, 4); q = skRnd(2); for (i = 0; i < 60; i++) skOval(c, q() * 340, gy + 8 + q() * 82, 1.6, 1.1, i % 2 ? 'rgba(80,55,30,.35)' : 'rgba(255,240,210,.35)');
+            // 마그마 방
+            skOval(c, vx, 284, 66, 26, skRG(c, vx, 284, 30, 66, ['rgba(255,150,60,.55)', 'rgba(255,150,60,0)'])); skOval(c, vx, 284, 54, 17, skRG(c, vx - 8, 280, 4, 54, ['#FFE08A', '#F58A33', '#C8402B']), '#8E2A1E', 1.5);
+            // 산: 용암과 화산재가 번갈아 쌓인 단면
+            function cone(){ c.beginPath(); c.moveTo(vx - vw, gy + 2); c.quadraticCurveTo(vx - 48, gy - 30, vx - 17, vt); c.lineTo(vx - 9, vt + 7); c.lineTo(vx + 9, vt + 7); c.lineTo(vx + 17, vt); c.quadraticCurveTo(vx + 48, gy - 30, vx + vw, gy + 2); c.closePath(); }
+            cone(); c.fillStyle = skLG(c, vx - vw, 0, vx + vw, 0, ['#A58E77', '#8A7560', '#5F4D3D']); c.fill(); c.save(); c.clip(); for (i = 1; i < 6; i++){ c.strokeStyle = i % 2 ? 'rgba(70,50,35,.45)' : 'rgba(215,195,170,.5)'; c.lineWidth = 3; c.beginPath(); c.moveTo(vx - vw, gy + i * 13 + 2); c.quadraticCurveTo(vx - 48, gy - 30 + i * 13, vx, vt - 8 + i * 13); c.quadraticCurveTo(vx + 48, gy - 30 + i * 13, vx + vw, gy + i * 13 + 2); c.stroke(); } c.restore(); cone(); c.strokeStyle = '#4F3E30'; c.lineWidth = 1.4; c.stroke();
+            c.beginPath(); c.moveTo(vx - 8, 274); c.quadraticCurveTo(vx - 4, 200, vx - 7, vt + 6); c.lineTo(vx + 7, vt + 6); c.quadraticCurveTo(vx + 4, 200, vx + 8, 274); c.closePath(); c.fillStyle = skLG(c, vx - 8, 0, vx + 8, 0, ['#C8402B', '#FFB04D', '#C8402B']); c.fill();
+            function hi(j){ return I.rock || p.k === j ? 1 : 0.5; }
+            if (r){
+              // 가스: 흰 뭉게구름
+              c.globalAlpha = hi(0) * e; q = skRnd(3); for (i = 0; i < 9; i++){ var a = i * 2.4, R0 = 8 + e * 11; skOval(c, vx - 16 + Math.cos(a) * 17 * e, vt - 14 - e * 26 - Math.abs(Math.sin(a)) * 24 * e, R0, R0 * 0.85, skRG(c, vx - 19 + Math.cos(a) * 17 * e, vt - 18 - e * 26 - Math.abs(Math.sin(a)) * 24 * e, 1, R0 * 1.4, ['#FFFFFF', '#DCE4EA'])); }
+              // 화산재: 바람을 타고 멀리
+              c.globalAlpha = hi(1); q = skRnd(4); for (i = 0; i < 10; i++){ var s = i / 9; skOval(c, vx + 8 + s * e * 104, vt - 38 - 16 * Math.sin(s * 2.6) * e, (10 + s * 9) * e, (8 + s * 5) * e, 'rgba(110,120,132,.42)'); } for (i = 0; i < 130; i++){ s = q(); skOval(c, vx + 6 + s * e * 124, vt - 30 - 18 * Math.sin(s * 2.6) * e - (q() - 0.35) * 30 * e, 1.1, 1.1, '#4F5964'); }
+              // 암석 조각
+              c.globalAlpha = hi(2); for (i = 0; i < 8; i++){ var dir = I.rock ? -1 : i % 2 ? 1 : -1, tt = Math.min(1, e * (0.8 + i * 0.05)), bx = vx + dir * (24 + i * 9) * tt, by = vt - 6 - (74 - i * 4) * tt + 88 * tt * tt, sz = 3 + (i % 4) * 1.7; c.save(); c.translate(bx, by); c.rotate(i + e * 3); c.beginPath(); for (var k = 0; k < 6; k++) c.lineTo(sz * (k % 2 ? 1 : 1.35) * Math.cos(k * 1.05), sz * Math.sin(k * 1.05)); c.closePath(); c.fillStyle = '#6B5646'; c.fill(); c.strokeStyle = '#2F231A'; c.lineWidth = 1; c.stroke(); c.restore(); }
+              // 용암: 비탈을 따라 흐른다
+              c.globalAlpha = hi(3); var P = function(t){ var m = 1 - t, X = m * m * (vx + 15) + 2 * m * t * (vx + 48) + t * t * (vx + vw), Yy = m * m * vt + 2 * m * t * (gy - 30) + t * t * (gy + 2); return [X, Yy]; }; c.beginPath(); c.moveTo(vx + 4, vt + 5); for (i = 0; i <= 20; i++){ var g = P(0.88 * e * i / 20); c.lineTo(g[0], g[1] - 2); } g = P(0.88 * e); c.quadraticCurveTo(g[0] + 9, g[1] + 2, g[0] + 1, g[1] + 7); for (i = 20; i >= 0; i--){ g = P(0.88 * e * i / 20); c.lineTo(g[0] - 3, g[1] + 6 + Math.sin(i) * 1.5); } c.closePath(); c.fillStyle = skLG(c, vx, vt, vx + vw, gy, ['#FFD36B', '#F58A33', '#D24A2A']); c.fill(); c.strokeStyle = '#A8331F'; c.lineWidth = 1; c.stroke();
+              c.globalAlpha = 1;
+            } else { c.globalAlpha = 0.6; for (i = 0; i < 4; i++) skOval(c, vx + Math.sin(i * 2) * 5, vt - 8 - i * 9, 6 + i * 2, 5 + i, 'rgba(255,255,255,.85)'); c.globalAlpha = 1; }
+            // 살펴볼 것 가리키기
+            if (I.rock){
+              var mx = p.k === 4 ? vx + 72 : vx - 62, my = p.k === 4 ? 185 : 284, gx = 284, gz = 92, R = 44; skLine(c, [[mx, my], [gx - 26, gz + 36]], PAL[3], 1.6, [4, 3]); skOval(c, mx, my, 9, 9, 'rgba(255,255,255,.35)', PAL[3], 2.6);
+              c.save(); c.beginPath(); c.arc(gx, gz, R, 0, 7); c.fillStyle = '#F2F5F8'; c.fill(); c.clip();
+              if (r){ // 돋보기 속은 지름 10mm 만큼: 알갱이 크기를 그 비율로
+                var cs = Math.max(3, r.d * 8.8), pal = r.rk === 1 ? ['#3B3F45', '#44494F', '#34383D'] : r.rk === 2 ? ['#F4EFE6', '#E7B8A8', '#CFC9C0', '#F7F4EE', '#E9C4B4', '#D9D3CA', '#F1EADF', '#3A3A3C'] : ['#A39C93', '#8A847C', '#C2BBB1', '#55524E'], nn = Math.ceil(2 * R / cs) + 1, V = {}; q = skRnd(9 + r.rk);
+                c.fillStyle = pal[0]; c.fillRect(gx - R, gz - R, 2 * R, 2 * R);
+                function pt(a, b){ var z = a + '_' + b; return V[z] || (V[z] = [gx - R + (a - 0.3 + q() * 0.6) * cs, gz - R + (b - 0.3 + q() * 0.6) * cs]); }
+                for (var b1 = 0; b1 < nn; b1++) for (var a1 = 0; a1 < nn; a1++){ var A = pt(a1, b1), B = pt(a1 + 1, b1), C = pt(a1 + 1, b1 + 1), D = pt(a1, b1 + 1); c.beginPath(); c.moveTo(A[0], A[1]); c.lineTo(B[0], B[1]); c.lineTo(C[0], C[1]); c.lineTo(D[0], D[1]); c.closePath(); c.fillStyle = pal[Math.floor(q() * pal.length)]; c.fill(); if (cs > 5){ c.strokeStyle = 'rgba(60,50,45,.35)'; c.lineWidth = 0.8; c.stroke(); } }
+                if (r.rk === 1) [[-20, -14, 6], [12, -22, 4], [20, 8, 7], [-10, 18, 5], [-28, 10, 3], [2, -2, 4]].forEach(function(h){ skOval(c, gx + h[0], gz + h[1], h[2], h[2] * 0.8, '#17191C', '#5B6168', 1); });
+              } else skT(c, '?', gx, gz + 13, 38, '#8FA0B0', 'center', true);
+              c.restore(); c.beginPath(); c.arc(gx, gz, R, 0, 7); c.strokeStyle = '#3B4B5B'; c.lineWidth = 5; c.stroke();
+              skPill(c, '식는 빠르기: ' + COOL[p.v].n, 332, gz + R + 16, 13, PAL[3], 'right');
+            } else {
+              var tg = [[vx - 32, vt - 44], [vx + 96, vt - 44], [vx + 44, vt - 6], [vx + 58, 176]][p.k], lb = [[50, 48], [270, 42], [274, 92], [262, 152]][p.k];
+              skLine(c, [lb, tg], PAL[3], 1.6, [4, 3]); if (!r) skOval(c, tg[0], tg[1], 9, 9, 'rgba(255,255,255,.3)', PAL[3], 2.2); skPill(c, I.n + (r ? ' (' + I.st + ')' : '?'), lb[0], lb[1], 13, PAL[3], 'center');
+            }
+            skPill(c, '마그마', vx + 62, 284, 13, '#8B2A22', 'left'); skPill(c, '살펴볼 것: ' + I.n, 10, 18, 14, '#1E2833', 'left');
+            // ── 지진 때 행동
+            c.fillStyle = '#FFFFFF'; c.fillRect(0, 312, 340, 5); c.fillStyle = skLG(c, 0, 317, 0, 400, ['#EEF3F7', '#E0E8EE']); c.fillRect(0, 317, 340, 83); c.fillStyle = '#C9B08A'; c.fillRect(0, 390, 340, 10);
+            function kid(x, y, s, pose){ c.save(); c.translate(x, y); c.scale(s, s);
+              if (pose === 'crouch'){ skOval(c, 2, -9, 12, 9, '#4F8FD0', '#2F659E', 1); skOval(c, -6, -3, 9, 4, '#3F4E63'); skOval(c, -10, -19, 8, 8, '#F6CDAA', '#B97F5D', 1); c.beginPath(); c.arc(-10, -20, 8.6, 2.9, 6.6); c.fillStyle = '#4A3426'; c.fill(); skOval(c, -14, -18, 1, 1.2, '#26313D'); skLine(c, [[-4, -12], [-18, -9]], '#F0BC96', 4); }
+              else { skLine(c, [[-3, -13], [pose === 'walk' ? -8 : -3, -1]], '#3F4E63', 5); skLine(c, [[3, -13], [pose === 'walk' ? 7 : 3, -1]], '#3F4E63', 5); skRR(c, -7, -30, 14, 18, 5); c.fillStyle = '#4F8FD0'; c.fill(); skLine(c, [[6, -26], [12, -18]], '#F0BC96', 4); skLine(c, [[-6, -26], [-11, -18]], '#F0BC96', 4); skOval(c, 0, -38, 8, 8.4, '#F6CDAA', '#B97F5D', 1); c.beginPath(); c.arc(0, -39.5, 8.6, 3.0, 6.4); c.fillStyle = '#4A3426'; c.fill(); skOval(c, -3, -37, 1, 1.3, '#26313D'); skOval(c, 3, -37, 1, 1.3, '#26313D'); skLine(c, [[-2, -33.5], [2, -33.5]], '#A8543F', 1.2); } c.restore(); }
+            var qx = 62; if (p.q === 0){ kid(qx + 6, 390, 1.05, 'crouch'); c.fillStyle = skLG(c, 0, 346, 0, 354, ['#D9A662', '#A8702F']); skRR(c, qx - 44, 346, 88, 8, 2); c.fill(); c.fillRect(qx - 40, 354, 6, 36); c.fillRect(qx + 34, 354, 6, 36); skRR(c, qx - 20, 338, 26, 8, 1); c.fillStyle = '#5C8FC8'; c.fill(); }
+            else if (p.q === 1){ c.fillStyle = '#8C9BA9'; c.fillRect(qx - 30, 330, 60, 60); c.fillStyle = skLG(c, qx - 24, 0, qx + 24, 0, ['#DCE4EA', '#F7FAFB', '#C4D0D9']); c.fillRect(qx - 24, 336, 48, 54); skLine(c, [[qx, 336], [qx, 390]], '#8C9BA9', 1.6); kid(qx, 390, 0.98, ''); skRR(c, qx + 34, 352, 10, 16, 2); c.fillStyle = '#5C6B7A'; c.fill(); skOval(c, qx + 39, 360, 2.4, 2.4, '#F2C230'); }
+            else if (p.q === 2){ c.fillStyle = skLG(c, 0, 340, 0, 390, ['#C7D0D8', '#A5B1BC']); for (i = 0; i < 4; i++) c.fillRect(qx - 46 + i * 22, 372 - (3 - i) * 0 + i * 4.5 - 0, 22, 18 - i * 4.5); kid(qx - 6, 376, 0.95, 'walk'); skArrow(c, qx + 18, 356, qx + 46, 366, PAL[1], 3.4); }
+            else { c.fillStyle = '#C98A6B'; c.fillRect(qx - 44, 330, 42, 60); c.strokeStyle = 'rgba(255,240,225,.7)'; c.lineWidth = 1; for (i = 0; i < 5; i++){ c.beginPath(); c.moveTo(qx - 44, 342 + i * 11); c.lineTo(qx - 2, 342 + i * 11); for (k = 0; k < 3; k++){ c.moveTo(qx - 38 + k * 14 + (i % 2) * 6, 331 + i * 11); c.lineTo(qx - 38 + k * 14 + (i % 2) * 6, 342 + i * 11); } c.stroke(); } skLine(c, [[qx - 14, 330], [qx - 20, 346], [qx - 12, 356]], '#5C3A28', 1.8); kid(qx + 14, 390, 0.98, ''); }
+            skT(c, '지진이 났을 때', 126, 340, 14, '#1E2833', 'left', true); skLines(c, [[EQ[p.q].n, '#4A5868']], 126, 360, 206, 13.5);
+          }, L);
         },
         stats: function(p, r){
           var I = IT[r.k], L = [['살펴본 것', I.n, PAL[3]], ['상태', I.st], ['특징', I.ft]];
-          if (I.rock) L.push(['식는 빠르기', COOL[r.v].n], ['알갱이 크기 (모형값)', f(r.d, 3) + 'mm', PAL[2]],
+          if (I.rock) L.push(['식는 빠르기', COOL[r.v].n], ['알갱이 크기 (모형값)', mmOf(r.d), PAL[2]],
             ['이 빠르기로 만들어지는 돌', rockName(r.rk)],
             ['고른 돌과 들어맞나', r.match ? '○ 들어맞아요' : '✕ 안 들어맞아요', r.match ? PAL[1] : PAL[4]],
             ['실제로 식은 곳', I.where], ['예', I.ex]);
@@ -549,7 +599,7 @@ var LAB = (function(){
         columns: ['살펴본 것', '상태', '식는 빠르기 · 알갱이', '지진 때 행동'],
         record: function(p, r){ return {k:p.k, q:p.q, g:p.g, v:p.v}; },
         row: function(d){ var I = IT[d.k], vv = d.v == null ? 0 : d.v, dm = grain(COOL[vv].t);
-          return [I.n, I.st, I.rock ? (COOL[vv].n + ' · ' + f(dm, 3) + 'mm' + (I.rock === rockOf(dm) ? ' ○' : ' ✕')) : I.ft, (EQ[d.q].ok ? '○ ' : '✕ ') + EQ[d.q].n]; },
+          return [I.n, I.st, I.rock ? (COOL[vv].n + ' · ' + mmOf(dm) + (I.rock === rockOf(dm) ? ' ○' : ' ✕')) : I.ft, (EQ[d.q].ok ? '○ ' : '✕ ') + EQ[d.q].n]; },
         verify: function(rec, box){
           box.innerHTML = '<div class="vgrid">' +
             card('화산 분출물', '<div id="vc1"></div><p class="ask">용암만 나왔나요? 고체·액체·기체 가운데 어느 상태가 나왔는지 모두 말해 보세요.</p>') +
@@ -563,7 +613,7 @@ var LAB = (function(){
           var sv = {};
           rec.forEach(function(d){ if (IT[d.k].rock) sv[d.k + '/' + (d.v == null ? 0 : d.v)] = 1; });
           var rk = Object.keys(sv).map(function(s){ var t = s.split('/'); return {k:+t[0], v:+t[1]}; }).sort(function(x, y){ return x.k - y.k || x.v - y.v; });
-          $('vc2').innerHTML = rk.length ? tableHTML(['고른 돌', '식는 빠르기', '알갱이 크기', '만들어지는 돌', '들어맞나'], rk.map(function(q){ var dm = grain(COOL[q.v].t); return [IT[q.k].n, COOL[q.v].n, f(dm, 3) + 'mm', rockName(rockOf(dm)), IT[q.k].rock === rockOf(dm) ? '○' : '✕']; })) +
+          $('vc2').innerHTML = rk.length ? tableHTML(['고른 돌', '식는 빠르기', '알갱이 크기', '만들어지는 돌', '들어맞나'], rk.map(function(q){ var dm = grain(COOL[q.v].t); return [IT[q.k].n, COOL[q.v].n, mmOf(dm), rockName(rockOf(dm)), IT[q.k].rock === rockOf(dm) ? '○' : '✕']; })) +
             '<p class="msg">돌 이름이 먼저 정해져 있는 게 아니에요. <b>빨리 식으면 알갱이가 자랄 틈이 없어 작고(현무암 쪽), 천천히 식으면 크게 자라요(화강암 쪽)</b>. 그래서 현무암을 골라도 아주 느리게 식히면 현무암이 되지 않아요. (알갱이 크기 = 0.05 × 식는 햇수의 세제곱근 — <b>교육용 모형값</b>)</p>' : '<p class="msg">아직 현무암·화강암을 살펴보지 않았어요. 돌을 고르고 식는 빠르기도 바꿔 보세요.</p>';
           var qs = {};
           rec.forEach(function(d){ qs[d.q] = 1; });
