@@ -637,6 +637,8 @@ function nearest(km){
   COMPARE.forEach(c=>{ if(Math.abs(Math.log10(c.km/km))<Math.abs(Math.log10(best.km/km))) best=c; });
   return best;
 }
+/* 견줄 거리의 몇 배인지 — 2~3배 차이를 '비슷하다'고 적지 않는다 */
+function timesOf(a,b){ const r=a/b; return (r>=10 ? r.toFixed(0) : r.toFixed(1))+'배'; }
 function fmtKm(km){
   if(km<1) return (km*1000).toFixed(0)+' m';
   if(km<10000) return km.toFixed(0)+' km';
@@ -646,46 +648,80 @@ let sizeMm=1, scaleRecs=[];
 const scC=document.getElementById('scaleCanvas'), sc=scC.getContext('2d');
 const SIZE_LABEL={1:'1 mm', 10:'1 cm', 100:'10 cm', 1000:'1 m'};
 
+/* 밤하늘 바탕과 나선은하 그림(한 번만 그려 두고 크기만 바꿔 씀) */
+function spaceBg(W,H,seed){
+  const cv=document.createElement('canvas'); cv.width=W; cv.height=H; const c=cv.getContext('2d');
+  const g=c.createLinearGradient(0,0,0,H); g.addColorStop(0,'#060b14'); g.addColorStop(1,'#111b26');
+  c.fillStyle=g; c.fillRect(0,0,W,H);
+  [[W*0.15,H*0.2,70,'rgba(170,90,170,0.09)'],[W*0.85,H*0.8,80,'rgba(80,140,210,0.09)']].forEach(n=>{
+    const ng=c.createRadialGradient(n[0],n[1],2,n[0],n[1],n[2]); ng.addColorStop(0,n[3]); ng.addColorStop(1,'rgba(0,0,0,0)'); c.fillStyle=ng; c.fillRect(n[0]-n[2],n[1]-n[2],2*n[2],2*n[2]); });
+  let sd=seed; const rn=()=>{ sd=(sd*9301+49297)%233280; return sd/233280; };
+  const cols=['#ffffff','#cfe0ff','#ffe9c4','#ffc9a8','#bcd2ff'];
+  for(let i=0;i<110;i++){ c.fillStyle=cols[i%5]; c.globalAlpha=0.2+rn()*0.5; c.beginPath(); c.arc(rn()*W, rn()*H, 0.4+rn()*0.9, 0, Math.PI*2); c.fill(); }
+  c.globalAlpha=1; return cv;
+}
+let GAL_SPRITE=null;
+function galSprite(){
+  if(GAL_SPRITE) return GAL_SPRITE;
+  const S=300, cv=document.createElement('canvas'); cv.width=S; cv.height=S; const c=cv.getContext('2d'), h=S/2;
+  const halo=c.createRadialGradient(h,h,0,h,h,h); halo.addColorStop(0,'rgba(255,240,210,0.9)'); halo.addColorStop(0.15,'rgba(240,215,175,0.45)'); halo.addColorStop(0.5,'rgba(120,150,220,0.16)'); halo.addColorStop(1,'rgba(60,90,160,0)');
+  c.fillStyle=halo; c.fillRect(0,0,S,S);
+  let sd=3; const rn=()=>{ sd=(sd*9301+49297)%233280; return sd/233280; };
+  /* 나선팔 두 개: 별 구름 + 검은 먼지띠 + 분홍 별 탄생 지역 */
+  for(let arm=0;arm<2;arm++){
+    for(let i=0;i<520;i++){
+      const t=rn(), th=arm*Math.PI+t*4.6+(rn()-0.5)*0.55, rr=h*(0.1+0.88*t)+(rn()-0.5)*10;
+      const x=h+Math.cos(th)*rr, y=h+Math.sin(th)*rr;
+      c.fillStyle= rn()<0.75 ? 'rgba(200,220,255,'+(0.25+0.5*(1-t)).toFixed(2)+')' : 'rgba(255,235,200,0.6)';
+      c.beginPath(); c.arc(x,y,0.6+rn()*1.3,0,Math.PI*2); c.fill();
+    }
+    c.strokeStyle='rgba(30,20,20,0.35)'; c.lineWidth=3;
+    c.beginPath(); for(let t=0.12;t<=0.95;t+=0.02){ const th=arm*Math.PI+t*4.6-0.18, rr=h*(0.1+0.88*t)-4; const x=h+Math.cos(th)*rr, y=h+Math.sin(th)*rr; if(t<0.13) c.moveTo(x,y); else c.lineTo(x,y);} c.stroke();
+    for(let k=0;k<9;k++){ const t=0.25+k*0.08, th=arm*Math.PI+t*4.6+0.1, rr=h*(0.1+0.88*t); c.fillStyle='rgba(255,140,190,0.55)'; c.beginPath(); c.arc(h+Math.cos(th)*rr, h+Math.sin(th)*rr, 2.2, 0, Math.PI*2); c.fill(); }
+  }
+  const core=c.createRadialGradient(h,h,0,h,h,h*0.18); core.addColorStop(0,'rgba(255,250,235,1)'); core.addColorStop(1,'rgba(255,230,180,0)');
+  c.fillStyle=core; c.beginPath(); c.arc(h,h,h*0.18,0,Math.PI*2); c.fill();
+  GAL_SPRITE=cv; return cv;
+}
+let SCALE_BG=null;
 function drawScale(p){
   const now=performance.now(), W=400,H=300;
   const galKm=sizeMm/1e6*RATIO;                 /* mm → km */
   sc.clearRect(0,0,W,H);
-  sc.fillStyle='#0e1418'; sc.fillRect(0,0,W,H);
+  if(!SCALE_BG) SCALE_BG=spaceBg(W,H,5);
+  sc.drawImage(SCALE_BG,0,0);
 
   /* 왼쪽: 줄인 태양계 */
   label(sc, 92, 34, '줄인 태양계', '#c9d6d2', 20);
   const r=Math.max(2.5, 2.5+Math.log10(sizeMm)*5);
-  sc.fillStyle='#f2c14e';
+  /* 태양 + 행성 궤도(기울여 본 모습) — 고른 크기가 클수록 크게 */
+  const sgl=sc.createRadialGradient(92,108,0,92,108,r*2.2); sgl.addColorStop(0,'rgba(255,220,120,0.6)'); sgl.addColorStop(1,'rgba(255,200,90,0)');
+  sc.fillStyle=sgl; sc.beginPath(); sc.arc(92,108,r*2.2,0,Math.PI*2); sc.fill();
+  [1.5,2.4,3.4].forEach((k,i)=>{
+    if(r*k>52) return;
+    sc.strokeStyle='rgba(242,193,78,'+(0.45-i*0.1).toFixed(2)+')'; sc.lineWidth=1.1;
+    sc.beginPath(); sc.ellipse(92,108,r*k,r*k*0.42,-0.25,0,Math.PI*2); sc.stroke();
+    const a=now/(1500+i*900)+i*2, px=92+Math.cos(a)*r*k*Math.cos(-0.25)-Math.sin(a)*r*k*0.42*Math.sin(-0.25), py=108+Math.cos(a)*r*k*Math.sin(-0.25)+Math.sin(a)*r*k*0.42*Math.cos(-0.25);
+    sc.fillStyle=['#c9b49a','#7fb3e0','#d98e5b'][i]; sc.beginPath(); sc.arc(px,py,Math.max(1.2,r*0.18),0,Math.PI*2); sc.fill();
+  });
+  const sg2=sc.createRadialGradient(92-r*0.3,108-r*0.3,0,92,108,r); sg2.addColorStop(0,'#fff6c8'); sg2.addColorStop(1,'#f2a93e');
+  sc.fillStyle=sg2;
   sc.beginPath(); sc.arc(92, 108, r, 0, Math.PI*2); sc.fill();
-  sc.strokeStyle='rgba(242,193,78,0.4)'; sc.lineWidth=1.2;
-  sc.beginPath(); sc.arc(92, 108, r*2.4, 0, Math.PI*2); sc.stroke();
   capsule(sc, 92, 156, SIZE_LABEL[sizeMm], 'rgba(242,193,78,0.95)', '#3a2c08', 20);
 
   /* 오른쪽: 같은 비율의 은하 */
   label(sc, 288, 34, '같은 비율의 은하', '#c9d6d2', 20);
   const R=26+66*p;
   sc.save(); sc.translate(288,112);
-  const gg=sc.createRadialGradient(0,0,0,0,0,R);
-  gg.addColorStop(0,'rgba(255,240,200,0.95)');
-  gg.addColorStop(0.35,'rgba(150,180,240,0.55)');
-  gg.addColorStop(1,'rgba(60,90,160,0)');
-  sc.fillStyle=gg;
-  sc.beginPath(); sc.ellipse(0,0,R,R*0.34,0,0,Math.PI*2); sc.fill();
-  sc.strokeStyle='rgba(160,200,255,0.55)'; sc.lineWidth=1.6;
-  for(let a=0;a<2;a++){
-    sc.beginPath();
-    for(let t=0;t<=1;t+=0.02){
-      const th=t*3.2+a*Math.PI, rr=R*t;
-      const x=Math.cos(th)*rr, y=Math.sin(th)*rr*0.34;
-      if(t===0) sc.moveTo(x,y); else sc.lineTo(x,y);
-    }
-    sc.stroke();
-  }
+  /* 비스듬히 본 나선은하: 원반 그림을 납작하게 + 가운데 볼록한 팽대부 */
+  sc.drawImage(galSprite(), -R, -R*0.34, 2*R, 2*R*0.34);
+  const bl=sc.createRadialGradient(0,0,0,0,0,R*0.22); bl.addColorStop(0,'rgba(255,245,220,0.95)'); bl.addColorStop(1,'rgba(255,225,170,0)');
+  sc.fillStyle=bl; sc.beginPath(); sc.ellipse(0,0,R*0.22,R*0.16,0,0,Math.PI*2); sc.fill();
   sc.restore();
   if(p>=0.99){
     capsule(sc, 288, 172, fmtKm(galKm), 'rgba(90,169,214,0.95)', '#fff', 21);
     const c=nearest(galKm);
-    capsule(sc, 200, 218, '≈ '+c.name+' ('+fmtKm(c.km)+')', 'rgba(255,255,255,0.92)', '#173238', 19);
+    capsule(sc, 200, 218, c.name+'('+fmtKm(c.km)+')의 '+timesOf(galKm,c.km), 'rgba(255,255,255,0.92)', '#173238', 19);
   }
   /* 배율 */
   capsule(sc, 200, H-22, '× '+(RATIO/1e8).toFixed(2)+'억 배', 'rgba(23,50,56,0.9)', '#fff', 20);
@@ -713,7 +749,7 @@ document.getElementById('scaleBtn').addEventListener('click',()=>{
     b.innerHTML='은하의 크기: <span class="big-val">'+fmtKm(galKm)+'</span>';
     const c=nearest(galKm);
     NOTE('scaleNote','태양계를 '+SIZE_LABEL[sizeMm]+' 로 줄이면 우리은하는 <b>'+fmtKm(galKm)+'</b> 가 됩니다. '+
-      c.name+'('+fmtKm(c.km)+') 와 비슷한 크기입니다.');
+      c.name+'('+fmtKm(c.km)+')의 약 '+timesOf(galKm,c.km)+'입니다.');
     afterRecord();
   });
 });
@@ -739,21 +775,21 @@ for(let i=0;i<260;i++){
   gstars.push({t:t, a:a, s:0.7+Math.random()*1.3});
 }
 const pC=document.getElementById('posCanvas'), pxx=pC.getContext('2d');
+let POS_BG=null;
 
 function drawPos(p){
   const now=performance.now(), W=400,H=320;
   pxx.clearRect(0,0,W,H);
-  pxx.fillStyle='#0e1418'; pxx.fillRect(0,0,W,H);
+  if(!POS_BG) POS_BG=spaceBg(W,H,9);
+  pxx.drawImage(POS_BG,0,0);
   const cx=200, cy=150, R=124;
 
-  /* 나선은하 (위에서 본 모습) */
-  const gg=pxx.createRadialGradient(cx,cy,0,cx,cy,R);
-  gg.addColorStop(0,'rgba(255,244,214,0.95)');
-  gg.addColorStop(0.18,'rgba(240,220,180,0.5)');
-  gg.addColorStop(1,'rgba(60,90,160,0)');
-  pxx.fillStyle=gg;
-  pxx.beginPath(); pxx.arc(cx,cy,R,0,Math.PI*2); pxx.fill();
-  gstars.forEach(s=>{
+  /* 나선은하 (위에서 본 모습): 아주 천천히 돈다 */
+  pxx.save(); pxx.translate(cx,cy); pxx.rotate(now/60000);
+  pxx.drawImage(galSprite(), -R, -R, 2*R, 2*R);
+  pxx.restore();
+  gstars.forEach(s=>{   /* 나선팔 그림 위에 반짝이는 별 몇 개만 */
+    if(s.s<1.6) return;
     const rr=R*s.t;
     const x=cx+Math.cos(s.a+now/60000)*rr, y=cy+Math.sin(s.a+now/60000)*rr;
     pxx.fillStyle='rgba(200,220,255,'+(0.35+0.5*(1-s.t))+')';
@@ -771,7 +807,10 @@ function drawPos(p){
   pxx.strokeStyle='#d98e3b'; pxx.lineWidth=1.6; pxx.setLineDash([4,4]);
   pxx.beginPath(); pxx.moveTo(cx,cy); pxx.lineTo(cx+R*f, cy); pxx.stroke();
   pxx.setLineDash([]);
-  pxx.fillStyle='#f2c14e';
+  const sgl=pxx.createRadialGradient(cx+R*f,cy,0,cx+R*f,cy,14); sgl.addColorStop(0,'rgba(255,220,120,0.7)'); sgl.addColorStop(1,'rgba(255,200,90,0)');
+  pxx.fillStyle=sgl; pxx.beginPath(); pxx.arc(cx+R*f, cy, 14, 0, Math.PI*2); pxx.fill();
+  const sg3=pxx.createRadialGradient(cx+R*f-2,cy-2,0,cx+R*f,cy,6); sg3.addColorStop(0,'#fff6c8'); sg3.addColorStop(1,'#f2a93e');
+  pxx.fillStyle=sg3;
   pxx.beginPath(); pxx.arc(cx+R*f, cy, 6, 0, Math.PI*2); pxx.fill();
   pxx.strokeStyle='rgba(242,193,78,0.5)'; pxx.lineWidth=1.4;
   pxx.beginPath(); pxx.arc(cx+R*f, cy, 12, 0, Math.PI*2); pxx.stroke();
@@ -783,7 +822,9 @@ function drawPos(p){
   pxx.strokeStyle='rgba(255,255,255,0.35)'; pxx.lineWidth=1.4; pxx.setLineDash([3,3]);
   pxx.beginPath(); pxx.arc(cx,cy,R*27000/GAL_R,0,Math.PI*2); pxx.stroke();
   pxx.setLineDash([]);
-  label(pxx, 200, 268, '흰 점선 = 실제 태양계 자리 (27,000광년)', 'rgba(255,255,255,0.55)', 17);
+  pxx.font="600 17px 'Noto Sans KR', sans-serif"; pxx.textAlign='center'; pxx.textBaseline='middle'; pxx.strokeStyle='rgba(6,11,20,0.85)'; pxx.lineWidth=5; pxx.lineJoin='round';
+  pxx.strokeText('흰 점선 = 실제 태양계 자리 (27,000광년)', 200, 266);
+  label(pxx, 200, 266, '흰 점선 = 실제 태양계 자리 (27,000광년)', 'rgba(255,255,255,0.55)', 17);
 }
 drawPos(1);
 document.getElementById('posSlider').addEventListener('input',e=>{
@@ -796,8 +837,9 @@ document.getElementById('posSlider').addEventListener('input',e=>{
 });
 document.getElementById('vehSel').addEventListener('change',e=>{
   curVeh=parseInt(e.target.value,10);
-  NOTE('scaleNote','이제 <b>'+VEH[curVeh].n+'</b> 으로 가로지르는 시간을 재 봅니다.');
-  NOTE('posNote','이제 <b>'+VEH[curVeh].n+'</b> 으로 가는 시간을 재 봅니다.');
+  const ro=(VEH[curVeh].s==='여객기')?'로':'으로';   /* 빛으로 · 탐사선으로 · 여객기로 */
+  NOTE('scaleNote','이제 <b>'+VEH[curVeh].n+'</b>'+ro+' 가로지르는 시간을 재 봅니다.');
+  NOTE('posNote','이제 <b>'+VEH[curVeh].n+'</b>'+ro+' 가는 시간을 재 봅니다.');
 });
 document.getElementById('posBtn').addEventListener('click',()=>{
   const btn=document.getElementById('posBtn');

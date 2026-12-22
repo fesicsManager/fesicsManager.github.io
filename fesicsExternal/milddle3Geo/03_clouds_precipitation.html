@@ -605,6 +605,17 @@ function label(ctx,x,y,text,color,size,align){
 }
 
 
+/* 부푼 뭉게구름 한 덩이: 아래는 그늘, 위는 햇빛 */
+function puffCloud(c,list,light,dark,flatY){
+  c.save();
+  if(flatY!=null){ c.beginPath(); c.rect(0,0,c.canvas.width,flatY); c.clip(); }
+  list.forEach(q=>{
+    const g=c.createRadialGradient(q[0]-q[2]*0.35,q[1]-q[2]*0.45,q[2]*0.1,q[0],q[1],q[2]);
+    g.addColorStop(0,light); g.addColorStop(1,dark);
+    c.fillStyle=g; c.beginPath(); c.arc(q[0],q[1],q[2],0,Math.PI*2); c.fill();
+  });
+  c.restore();
+}
 /* ===== A. 구름 생성 고도 (상승응결고도) ===== */
 const DRY=1.0, DEW=0.2;                       /* 100m 당 기온·이슬점 하강폭(°C) */
 function lclOf(t,td){ return Math.max(0, (t-td)*100/(DRY-DEW)); }
@@ -612,14 +623,40 @@ let temp=25, dew=15, lclRecs=[];
 const lC=document.getElementById('lclCanvas'), lx=lC.getContext('2d');
 const LGY0=64, LGY1=272, LMAX=5000;
 function lyOf(h){ return LGY1-(Math.min(h,LMAX)/LMAX)*(LGY1-LGY0); }
+let LCL_BG=null;
+function lclBg(){
+  if(LCL_BG) return LCL_BG;
+  const W=400,H=330, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const c=cv.getContext('2d');
+  const g=c.createLinearGradient(0,0,0,LGY1);
+  g.addColorStop(0,'#b9d8ee'); g.addColorStop(1,'#eef5f6');
+  c.fillStyle=g; c.fillRect(0,0,W,H);
+  /* 해 */
+  const sg=c.createRadialGradient(372,62,2,372,62,30); sg.addColorStop(0,'rgba(255,240,190,0.95)'); sg.addColorStop(0.4,'rgba(255,214,120,0.6)'); sg.addColorStop(1,'rgba(255,214,120,0)');
+  c.fillStyle=sg; c.fillRect(330,20,70,90);
+  /* 먼 산줄기 */
+  c.fillStyle='rgba(140,170,180,0.45)';
+  c.beginPath(); c.moveTo(0,LGY1); for(let x=0;x<=W;x+=20) c.lineTo(x, LGY1-14-Math.sin(x/37)*8-Math.sin(x/13)*3); c.lineTo(W,LGY1); c.closePath(); c.fill();
+  /* 앞산: 햇빛 쪽과 그늘 쪽, 바람이 산을 타고 오르는 길 */
+  const mg=c.createLinearGradient(0,LGY1-52,168,LGY1); mg.addColorStop(0,'#7f9c63'); mg.addColorStop(1,'#a9c48a');
+  c.fillStyle=mg;
+  c.beginPath(); c.moveTo(0,LGY1); c.lineTo(96,LGY1-52); c.lineTo(168,LGY1); c.closePath(); c.fill();
+  c.fillStyle='rgba(60,80,40,0.18)';
+  c.beginPath(); c.moveTo(96,LGY1-52); c.lineTo(168,LGY1); c.lineTo(126,LGY1); c.closePath(); c.fill();
+  for(let i=0;i<9;i++){ const tx=20+i*15, ty=LGY1-4-((tx<96)? (tx/96)*40 : ((168-tx)/72)*40)*0.55; c.fillStyle='#4f7a43'; c.beginPath(); c.moveTo(tx,ty-9); c.lineTo(tx-4,ty); c.lineTo(tx+4,ty); c.closePath(); c.fill(); }
+  /* 지표: 풀밭 + 흙 */
+  const gg=c.createLinearGradient(0,LGY1,0,H); gg.addColorStop(0,'#86a85c'); gg.addColorStop(1,'#6a8a46');
+  c.fillStyle=gg; c.fillRect(0,LGY1,W,H-LGY1);
+  c.fillStyle='rgba(255,255,255,0.35)'; c.fillRect(0,LGY1,W,1.5);
+  c.strokeStyle='rgba(50,80,30,0.3)'; c.lineWidth=1;
+  for(let i=0;i<60;i++){ const x=(i*67)%W, y=LGY1+8+((i*23)%(H-LGY1-12)); c.beginPath(); c.moveTo(x,y); c.lineTo(x+2,y-4); c.stroke(); }
+  LCL_BG=cv; return cv;
+}
 
 function drawLcl(p){
   const W=400,H=330, now=performance.now();
   const lcl=lclOf(temp,dew), hNow=lcl*p;
   lx.clearRect(0,0,W,H);
-  const g=lx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#cfe4f2'); g.addColorStop(1,'#eef5f6');
-  lx.fillStyle=g; lx.fillRect(0,0,W,H);
+  lx.drawImage(lclBg(),0,0);
 
   /* 고도 눈금 */
   lx.strokeStyle='#c9d6d2'; lx.lineWidth=1;
@@ -631,10 +668,7 @@ function drawLcl(p){
   }
   lx.textAlign='left'; lx.textBaseline='alphabetic';
 
-  /* 산과 지표 */
-  lx.fillStyle='#9db77e';
-  lx.beginPath(); lx.moveTo(0,LGY1); lx.lineTo(96,LGY1-52); lx.lineTo(168,LGY1); lx.closePath(); lx.fill();
-  lx.fillStyle='#7d9c56'; lx.fillRect(0,LGY1,W,H-LGY1);
+  /* 산과 지표는 배경 그림에 */
 
   /* 기온선(빨강)과 이슬점선(파랑) — 올라갈수록 좁혀진다 */
   const topH=LMAX;
@@ -650,14 +684,25 @@ function drawLcl(p){
   lx.beginPath();
   for(let h=0;h<=topH;h+=50){ const x=xOfT(dAt(h)), y=lyOf(h); if(h===0) lx.moveTo(x,y); else lx.lineTo(x,y); }
   lx.stroke();
+  lx.font="600 19px 'Noto Sans KR', sans-serif"; lx.textAlign='center'; lx.textBaseline='middle';
+  lx.strokeStyle='rgba(255,255,255,0.9)'; lx.lineWidth=4; lx.lineJoin='round';
+  lx.strokeText('기온', xOfT(tAt(0)), LGY1+22); lx.strokeText('이슬점', xOfT(dAt(0)), LGY1+46);
   label(lx, xOfT(tAt(0)), LGY1+22, '기온', '#c1443c', 19);
   label(lx, xOfT(dAt(0)), LGY1+46, '이슬점', '#2f8f9d', 19);
 
   /* 올라가는 공기 덩어리 */
   const by=lyOf(hNow);
-  lx.fillStyle='rgba(255,255,255,0.85)';
-  lx.beginPath(); lx.arc(132, by, 17, 0, Math.PI*2); lx.fill();
-  lx.strokeStyle='#8fa2a8'; lx.lineWidth=2; lx.stroke();
+  /* 공기 덩어리: 위로 갈수록 부풀고(단열 팽창) 식어서 푸르게 */
+  const pr=17*(1+0.12*Math.min(1,hNow/LMAX));
+  const ag=lx.createRadialGradient(132-pr*0.35, by-pr*0.4, 2, 132, by, pr);
+  const cool=Math.min(1,hNow/Math.max(1,lcl||1));
+  ag.addColorStop(0,'rgba(255,255,255,0.95)'); ag.addColorStop(1, 'rgba('+Math.round(250-60*cool)+','+Math.round(220-10*cool)+','+Math.round(200+40*cool)+',0.75)');
+  lx.fillStyle=ag;
+  lx.beginPath(); lx.arc(132, by, pr, 0, Math.PI*2); lx.fill();
+  lx.strokeStyle='#8fa2a8'; lx.lineWidth=2; lx.setLineDash([4,3]); lx.stroke(); lx.setLineDash([]);
+  /* 속의 수증기 알갱이 */
+  lx.fillStyle='rgba(47,143,157,0.55)';
+  for(let i=0;i<7;i++){ const a=i*0.9+now/900, rr=pr*0.55*((i%3)+1)/3; lx.beginPath(); lx.arc(132+Math.cos(a)*rr, by+Math.sin(a)*rr, 1.7, 0, Math.PI*2); lx.fill(); }
   ARROW_UP: {
     lx.strokeStyle='#4a636a'; lx.lineWidth=2.4; lx.lineCap='round';
     lx.beginPath(); lx.moveTo(132, by+34); lx.lineTo(132, by+20); lx.stroke();
@@ -667,10 +712,10 @@ function drawLcl(p){
   /* 구름 생성 */
   if(p>=0.97 && lcl<=LMAX){
     const cy=lyOf(lcl);
-    lx.fillStyle='rgba(255,255,255,0.95)';
-    [[-34,0,20],[-8,-10,26],[22,-2,22],[46,4,17]].forEach(c=>{
-      lx.beginPath(); lx.arc(132+c[0], cy+c[1], c[2], 0, Math.PI*2); lx.fill();
-    });
+    /* 뭉게구름: 밑면은 응결 높이에서 평평하게 잘린다 */
+    lx.fillStyle='rgba(120,140,155,0.18)'; lx.beginPath(); lx.ellipse(138,cy+4,74,5,0,0,Math.PI*2); lx.fill();
+    puffCloud(lx, [[-34,-2,20],[-8,-12,26],[22,-4,22],[46,2,17]].concat(cy>110?[[6,-30,18],[30,-22,15]]:[]).map(q=>{ const k=cy<100?0.62:1; return [132+q[0]*k, cy+q[1]*k, q[2]*k]; })   /* 위쪽 이름표와 겹치지 않게 높을 땐 낮은 구름만 */,
+              '#ffffff','#d5e0e7', cy+4);
     lx.strokeStyle='#c1443c'; lx.lineWidth=2; lx.setLineDash([5,4]);
     lx.beginPath(); lx.moveTo(52,cy); lx.lineTo(W-16,cy); lx.stroke();
     lx.setLineDash([]);
@@ -727,6 +772,26 @@ function precipOf(t){
 }
 let ctemp=0, precipRecs=[], drops=[];
 const pC=document.getElementById('precipCanvas'), px=pC.getContext('2d');
+let PRE_BG=null;
+function precipBg(){
+  if(PRE_BG) return PRE_BG;
+  const W=400,H=320, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const c=cv.getContext('2d');
+  const g=c.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#8ea6b5'); g.addColorStop(0.6,'#c9d7df'); g.addColorStop(1,'#e9f0f4');
+  c.fillStyle=g; c.fillRect(0,0,W,H);
+  /* 먼 언덕 */
+  c.fillStyle='rgba(110,130,140,0.35)';
+  c.beginPath(); c.moveTo(0,272); for(let x=0;x<=W;x+=20) c.lineTo(x, 258-Math.sin(x/45)*9-Math.sin(x/17)*3); c.lineTo(W,272); c.closePath(); c.fill();
+  /* 비구름(난층운): 짙은 아랫면 */
+  puffCloud(c, [[70,70,34],[110,58,42],[168,44,50],[236,54,44],[286,64,34],[330,72,30],[140,78,30],[210,80,32],[268,84,26]], '#94a3ae', '#56656f');
+  c.fillStyle='rgba(60,72,82,0.35)'; c.beginPath(); c.ellipse(200,96,150,10,0,0,Math.PI*2); c.fill();
+  PRE_BG=cv; return cv;
+}
+function raindrop(c,x,y,col){
+  c.fillStyle=col;
+  c.beginPath(); c.moveTo(x,y-7); c.quadraticCurveTo(x+3.6,y,x,y+3.6); c.quadraticCurveTo(x-3.6,y,x,y-7); c.fill();
+  c.fillStyle='rgba(255,255,255,0.6)'; c.beginPath(); c.arc(x-0.9,y,0.9,0,Math.PI*2); c.fill();
+}
 
 function snowflake(c,x,y,r){
   c.strokeStyle='#fff'; c.lineWidth=1.8; c.lineCap='round';
@@ -749,24 +814,35 @@ function drawPrecip(p){
   const W=400,H=320, now=performance.now();
   const info=precipOf(ctemp);
   px.clearRect(0,0,W,H);
-  const g=px.createLinearGradient(0,0,0,H);
-  g.addColorStop(0,'#9fb6c4'); g.addColorStop(1,'#e9f0f4');
-  px.fillStyle=g; px.fillRect(0,0,W,H);
+  px.drawImage(precipBg(),0,0);
 
-  /* 구름 */
-  px.fillStyle='#6f7f8c';
-  [[110,58,42],[168,44,50],[236,54,44],[286,64,34]].forEach(c=>{
-    px.beginPath(); px.arc(c[0],c[1],c[2],0,Math.PI*2); px.fill();
-  });
   /* 구름 위쪽은 늘 얼음 알갱이 */
   for(let i=0;i<7;i++) snowflake(px, 108+i*30, 40+((i*13)%14), 5);
   label(px, 200, 96, '구름 속: 얼음 알갱이', '#eef6fb', 19);
 
-  /* 지표 */
-  px.fillStyle= ctemp<=0 ? '#e8f0f4' : '#7d9c56';
-  px.fillRect(0,272,W,H-272);
+  /* 지표: 따뜻하면 풀밭(진눈깨비면 젖은 땅), 0 °C 이하면 눈 덮인 땅 */
+  const gg=px.createLinearGradient(0,272,0,H);
+  if(ctemp<=0){ gg.addColorStop(0,'#f4f8fb'); gg.addColorStop(1,'#d6e2ea'); }
+  else if(ctemp<3){ gg.addColorStop(0,'#8a9c78'); gg.addColorStop(1,'#62735a'); }
+  else { gg.addColorStop(0,'#86a85c'); gg.addColorStop(1,'#66854a'); }
+  px.fillStyle=gg; px.fillRect(0,272,W,H-272);
+  /* 집과 나무 (눈이 오면 지붕·가지에 눈이 쌓인다) */
+  const hx=330;
+  px.fillStyle='#f1e6d2'; px.fillRect(hx,248,34,24); px.fillStyle='#8a6a58'; px.fillRect(hx+13,258,8,14);
+  px.fillStyle='#9fc3d6'; px.fillRect(hx+3,253,7,6); px.fillRect(hx+25,253,7,6);
+  px.fillStyle='#b5493f'; px.beginPath(); px.moveTo(hx-4,249); px.lineTo(hx+17,234); px.lineTo(hx+38,249); px.closePath(); px.fill();
+  [[300,252],[384,256]].forEach(t=>{ px.fillStyle='#6b4f34'; px.fillRect(t[0]-1.5,t[1]+8,3,12); px.fillStyle='#3f6b3b';
+    px.beginPath(); px.moveTo(t[0],t[1]-12); px.lineTo(t[0]-9,t[1]+10); px.lineTo(t[0]+9,t[1]+10); px.closePath(); px.fill(); });
   if(ctemp<=0){
     px.fillStyle='#ffffff'; px.fillRect(0,266,W,10);
+    px.beginPath(); px.moveTo(hx-5,250); px.lineTo(hx+17,233); px.lineTo(hx+39,250); px.lineTo(hx+36,251); px.lineTo(hx+17,238); px.lineTo(hx-2,251); px.closePath(); px.fill();
+    [[300,252],[384,256]].forEach(t=>{ px.beginPath(); px.moveTo(t[0],t[1]-12); px.lineTo(t[0]-5,t[1]); px.lineTo(t[0]+5,t[1]); px.closePath(); px.fill(); });
+  }else{
+    /* 물웅덩이와 퍼지는 물결 */
+    px.fillStyle='rgba(120,170,200,0.5)'; px.beginPath(); px.ellipse(150,292,46,7,0,0,Math.PI*2); px.fill();
+    const rp=(now/600)%1;
+    px.strokeStyle='rgba(255,255,255,'+(0.7*(1-rp)).toFixed(2)+')'; px.lineWidth=1.2;
+    px.beginPath(); px.ellipse(140,292,4+rp*14,1.5+rp*3,0,0,Math.PI*2); px.stroke();
   }
 
   /* 강수 입자 — 떨어지며 녹는다 */
@@ -778,9 +854,15 @@ function drawPrecip(p){
     if(d.y<meltH){
       snowflake(px, d.x, d.y, 5);
     }else{
-      px.strokeStyle=info.col; px.lineWidth=2.6; px.lineCap='round';
-      px.beginPath(); px.moveTo(d.x, d.y-9); px.lineTo(d.x-1.5, d.y+5); px.stroke();
-      px.lineCap='butt';
+      if(info.cls==='sleet'){
+        /* 진눈깨비: 반쯤 녹은 얼음 알갱이 */
+        px.fillStyle='rgba(225,240,248,0.95)'; px.beginPath(); px.arc(d.x,d.y,3.6,0,Math.PI*2); px.fill();
+        px.strokeStyle='#7fa6bb'; px.lineWidth=1; px.stroke();
+      }else{
+        px.strokeStyle='rgba(90,169,214,0.35)'; px.lineWidth=1.4;
+        px.beginPath(); px.moveTo(d.x+0.6, d.y-18); px.lineTo(d.x, d.y-7); px.stroke();
+        raindrop(px, d.x, d.y, info.col);
+      }
     }
   });
   /* 녹는 경계선 */
@@ -789,18 +871,24 @@ function drawPrecip(p){
     px.strokeStyle='rgba(193,68,60,0.7)'; px.lineWidth=2; px.setLineDash([6,4]);
     px.beginPath(); px.moveTo(60,meltH); px.lineTo(W-20,meltH); px.stroke();
     px.setLineDash([]);
+    px.font="600 18px 'Noto Sans KR', sans-serif"; px.textAlign='center'; px.textBaseline='middle'; px.strokeStyle='rgba(255,255,255,0.85)'; px.lineWidth=4; px.lineJoin='round'; px.strokeText('녹는 높이',336,meltH-14);
     label(px, 336, meltH-14, '녹는 높이', '#c1443c', 18);
   }
   /* 온도계 */
   const tt=140, tb=262;
-  px.fillStyle='#fff'; px.fillRect(30,tt,16,tb-tt);
+  px.fillStyle='rgba(23,50,56,0.15)'; px.fillRect(33,tt+3,16,tb-tt);
+  const tgl=px.createLinearGradient(30,0,46,0); tgl.addColorStop(0,'#e6eef0'); tgl.addColorStop(0.4,'#ffffff'); tgl.addColorStop(1,'#d6e2e4');
+  px.fillStyle=tgl; px.fillRect(30,tt,16,tb-tt); px.fillStyle='#fff';
   px.beginPath(); px.arc(38,tb+13,13,0,Math.PI*2); px.fill();
   const f=Math.max(0.04,Math.min(1,(ctemp+20)/40));
   px.fillStyle= ctemp<0 ? '#5aa9d6' : '#c1443c';
   px.fillRect(34, tb-(tb-tt)*f, 8, (tb-tt)*f);
   px.beginPath(); px.arc(38,tb+13,9,0,Math.PI*2); px.fill();
+  px.strokeStyle='#5c7b82'; px.lineWidth=1;
+  for(let c=-20;c<=20;c+=5){ const yy=tb-(tb-tt)*((c+20)/40); px.beginPath(); px.moveTo(46,yy); px.lineTo(c===0?56:51,yy); px.stroke(); }
   px.strokeStyle='#5c7b82'; px.lineWidth=2.2; px.strokeRect(30,tt,16,tb-tt);
   px.beginPath(); px.arc(38,tb+13,13,0,Math.PI*2); px.stroke();
+  px.fillStyle='rgba(255,255,255,0.75)'; px.fillRect(33,tt+3,2.5,tb-tt-6);
 
   capsule(px, 200, 20, ctemp+' °C', 'rgba(23,50,56,0.9)', '#fff', 20);
   capsule(px, 200, H-16, info.name, info.cls==='rain'?'rgba(47,143,157,0.95)':(info.cls==='snow'?'rgba(255,255,255,0.96)':'rgba(143,162,168,0.95)'),

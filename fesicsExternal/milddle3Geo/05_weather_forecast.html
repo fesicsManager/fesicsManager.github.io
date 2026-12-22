@@ -572,11 +572,38 @@ let dist=300, front=false, fcRecs=[], drops=[];
 const mC=document.getElementById('mapCanvas'), mx=mC.getContext('2d');
 const LX=110, LY=160;
 
+/* 일기도 바탕(한 번만 그려 둠): 바다·땅·경위선 */
+let MAP_BG=null;
+function mapBg(){
+  if(MAP_BG) return MAP_BG;
+  const W=400,H=330, cv=document.createElement('canvas'); cv.width=W; cv.height=H; const c=cv.getContext('2d');
+  const sea=c.createLinearGradient(0,0,W,H); sea.addColorStop(0,'#e6f1f6'); sea.addColorStop(1,'#d5e8ef');
+  c.fillStyle=sea; c.fillRect(0,0,W,H);
+  /* 땅(대륙과 반도 모양) */
+  c.fillStyle='#e9eedf'; c.strokeStyle='rgba(120,140,100,0.55)'; c.lineWidth=1.2;
+  c.beginPath(); c.moveTo(0,0); c.lineTo(150,0); c.bezierCurveTo(170,40,140,70,176,96); c.bezierCurveTo(200,112,186,150,206,170);
+  c.bezierCurveTo(222,196,206,236,190,240); c.bezierCurveTo(176,222,170,190,150,176); c.bezierCurveTo(110,170,70,210,40,236); c.bezierCurveTo(20,250,8,262,0,262); c.closePath(); c.fill(); c.stroke();
+  c.beginPath(); c.moveTo(266,214); c.bezierCurveTo(300,196,330,172,352,140); c.bezierCurveTo(360,150,356,166,344,178); c.bezierCurveTo(320,206,292,226,272,230); c.closePath(); c.fill(); c.stroke();
+  /* 경위선 */
+  c.strokeStyle='rgba(74,99,106,0.10)'; c.lineWidth=1;
+  for(let x=0;x<=W;x+=50){ c.beginPath(); c.moveTo(x,0); c.lineTo(x,H-48); c.stroke(); }
+  for(let y=0;y<=H-48;y+=50){ c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke(); }
+  /* 아래 확률 칸 바탕 */
+  c.fillStyle='rgba(255,255,255,0.85)'; c.fillRect(0,H-60,W,60);
+  c.strokeStyle='rgba(74,99,106,0.2)'; c.beginPath(); c.moveTo(0,H-60); c.lineTo(W,H-60); c.stroke();
+  /* 저기압 가운데의 소용돌이 구름 띠 */
+  const lg=c.createRadialGradient(LX,LY,4,LX,LY,120); lg.addColorStop(0,'rgba(140,160,175,0.45)'); lg.addColorStop(1,'rgba(140,160,175,0)');
+  c.fillStyle=lg; c.beginPath(); c.arc(LX,LY,120,0,Math.PI*2); c.fill();
+  c.strokeStyle='rgba(255,255,255,0.55)'; c.lineWidth=6; c.lineCap='round';
+  for(let k=0;k<3;k++){ c.beginPath(); for(let t=0;t<=1;t+=0.05){ const a=k*2.094+t*3.4, r=18+t*70; const x=LX+Math.cos(a)*r, y=LY+Math.sin(a)*r; if(t===0) c.moveTo(x,y); else c.lineTo(x,y);} c.stroke(); }
+  c.lineCap='butt';
+  MAP_BG=cv; return cv;
+}
 function drawMap(p){
   const now=performance.now(), W=400,H=330;
   const P=probOf(dist,front)*p;
   mx.clearRect(0,0,W,H);
-  mx.fillStyle='#f4f8fa'; mx.fillRect(0,0,W,H);
+  mx.drawImage(mapBg(),0,0);
 
   /* 등압선 */
   for(let r=32;r<=176;r+=36){
@@ -613,14 +640,17 @@ function drawMap(p){
   mx.strokeStyle='#8fa2a8'; mx.lineWidth=1.6; mx.setLineDash([5,4]);
   mx.beginPath(); mx.moveTo(LX,LY); mx.lineTo(ox,oy); mx.stroke();
   mx.setLineDash([]);
-  capsule(mx, (LX+ox)/2, Math.min((LY+oy)/2-14, LY-34), dist+' km', 'rgba(255,255,255,0.95)', '#4a636a', 18);
 
   /* 구름과 비 — 확률에 비례 */
   const cloudy=P/100;
+  const ccy=Math.max(oy, 46), ck=oy<70?0.7:1;   /* 먼 지점(위쪽 끝)에서도 구름이 그림 밖으로 나가지 않게 */
   if(cloudy>0.1){
-    mx.fillStyle='rgba(120,132,140,'+(0.35+cloudy*0.5)+')';
-    [[-24,-30,20],[0,-38,24],[22,-30,18]].forEach(c=>{
-      mx.beginPath(); mx.arc(ox+c[0], oy+c[1], c[2], 0, Math.PI*2); mx.fill();
+    const al=0.35+cloudy*0.5;
+    [[-24,-30,20],[0,-38,24],[22,-30,18],[-8,-24,16],[12,-24,16]].map(c=>[c[0]*ck,c[1]*ck,c[2]*ck]).forEach(c=>{
+      const cg=mx.createRadialGradient(ox+c[0]-c[2]*0.35, ccy+c[1]-c[2]*0.45, 2, ox+c[0], ccy+c[1], c[2]);
+      cg.addColorStop(0,'rgba(215,222,228,'+al.toFixed(2)+')'); cg.addColorStop(1,'rgba(110,122,132,'+al.toFixed(2)+')');
+      mx.fillStyle=cg;
+      mx.beginPath(); mx.arc(ox+c[0], ccy+c[1], c[2], 0, Math.PI*2); mx.fill();
     });
   }
   while(drops.length<24) drops.push({t:Math.random(), o:Math.random()});
@@ -629,20 +659,34 @@ function drawMap(p){
     if(P>15 && p>0) d.t += 0.02+P/100*0.03;
     if(d.t>1) d.t=0;
     if(Math.random()*100>P) return;
-    const rx=ox-26+d.o*52, ry=oy-14+d.t*30;
-    mx.beginPath(); mx.moveTo(rx,ry); mx.lineTo(rx-2,ry+8); mx.stroke();
+    const rx=ox-26+d.o*52, ry=ccy-14+d.t*30;
+    mx.globalAlpha=0.5; mx.beginPath(); mx.moveTo(rx,ry); mx.lineTo(rx-2,ry+8); mx.stroke(); mx.globalAlpha=1;
+    mx.fillStyle='#3f8fc4'; mx.beginPath(); mx.moveTo(rx-2,ry+5); mx.quadraticCurveTo(rx+0.4,ry+9,rx-2,ry+11); mx.quadraticCurveTo(rx-4.4,ry+9,rx-2,ry+5); mx.fill();
   });
-  mx.fillStyle='#d98e3b';
+  /* 거리 이름표: 점선의 왼쪽 위로 비켜서 — 관측 지점·이름과 겹치지 않게 */
+  capsule(mx, (LX+ox)/2-30, (LY+oy)/2-26, dist+' km', 'rgba(255,255,255,0.95)', '#4a636a', 18);
+  /* 관측 지점: 그림자 + 빛나는 둥근 표지 */
+  mx.fillStyle='rgba(23,50,56,0.2)'; mx.beginPath(); mx.ellipse(ox+2,oy+8,9,3,0,0,Math.PI*2); mx.fill();
+  const og=mx.createRadialGradient(ox-3,oy-3,1,ox,oy,9); og.addColorStop(0,'#ffd6a0'); og.addColorStop(1,'#d98e3b');
+  mx.fillStyle=og;
   mx.beginPath(); mx.arc(ox,oy,8,0,Math.PI*2); mx.fill();
   mx.strokeStyle='#8a5620'; mx.lineWidth=2; mx.stroke();
+  mx.fillStyle='#fff'; mx.beginPath(); mx.arc(ox,oy,2.6,0,Math.PI*2); mx.fill();
+  mx.font="600 19px 'Noto Sans KR', sans-serif"; mx.textAlign='center'; mx.textBaseline='middle'; mx.strokeStyle='rgba(255,255,255,0.9)'; mx.lineWidth=4; mx.lineJoin='round';
+  mx.strokeText('관측 지점', dist<100 ? ox-30 : ox, oy+24);
   label(mx, dist<100 ? ox-30 : ox, oy+24, '관측 지점', '#173238', 19);
 
   /* 강수 확률 게이지 */
-  mx.fillStyle='#e4ebe8'; mx.fillRect(30, H-40, W-60, 18);
-  mx.fillStyle= P>=60 ? '#2f6d8f' : (P>=30 ? '#5aa9d6' : '#b6c9c4');
-  mx.fillRect(30, H-40, (W-60)*P/100, 18);
-  mx.strokeStyle='#8fa2a8'; mx.lineWidth=1.4; mx.strokeRect(30, H-40, W-60, 18);
-  capsule(mx, 200, H-12, '강수 확률 '+P.toFixed(0)+'%', 'rgba(23,50,56,0.9)', '#fff', 20);
+  mx.fillStyle='#e4ebe8'; mx.fillRect(30, H-52, W-60, 18);
+  const bc= P>=60 ? '#2f6d8f' : (P>=30 ? '#5aa9d6' : '#b6c9c4');
+  const bg2=mx.createLinearGradient(0,H-52,0,H-34); bg2.addColorStop(0,'rgba(255,255,255,0.45)'); bg2.addColorStop(0.5,'rgba(255,255,255,0)');
+  mx.fillStyle=bc; mx.fillRect(30, H-52, (W-60)*P/100, 18);
+  mx.fillStyle=bg2; mx.fillRect(30, H-52, (W-60)*P/100, 18);
+  /* 30 %·60 % 눈금 */
+  mx.strokeStyle='rgba(23,50,56,0.35)'; mx.lineWidth=1;
+  [0.3,0.6].forEach(f=>{ mx.beginPath(); mx.moveTo(30+(W-60)*f, H-52); mx.lineTo(30+(W-60)*f, H-34); mx.stroke(); });
+  mx.strokeStyle='#8fa2a8'; mx.lineWidth=1.4; mx.strokeRect(30, H-52, W-60, 18);
+  capsule(mx, 200, H-16, '강수 확률 '+P.toFixed(0)+'%', 'rgba(23,50,56,0.9)', '#fff', 20);
 }
 drawMap(0);
 function resetFc(){
