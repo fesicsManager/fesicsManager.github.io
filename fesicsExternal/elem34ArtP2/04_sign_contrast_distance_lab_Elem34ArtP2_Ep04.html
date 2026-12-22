@@ -254,7 +254,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="글씨는 크기만 크면 잘 보일까 실험 장면"></canvas>
-          <p class="note">위: 알림판(흑백 사진을 고르면 밝기만 남아요) · 아래: 복도 — 사람 그림이 서 있는 곳까지 글씨가 읽혀요.</p>
+          <p class="note">위: 가까이서 본 알림판(흑백 사진을 고르면 밝기만 남아요) · 아래: 복도. 색 막대가 끝나는 곳까지 글씨가 읽혀요.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -432,11 +432,69 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KS(c, x, y, rx, ry, a){ KE(c, x, y, rx, ry, 'rgba(40,50,65,' + (a || 0.16) + ')'); }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p);
+  w = Math.min(W, 400); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+
+/* 매끈한 닫힌 곡선(점을 지나감) */
+function KSM(c, P, open){ var n = P.length, g = function(i){ return open ? P[Math.max(0, Math.min(n - 1, i))] : P[(i + n) % n]; }, m = open ? n - 1 : n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+  for (var i = 0; i < m; i++){ var a = g(i - 1), b = g(i), d = g(i + 1), e = g(i + 2); c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); } if (!open) c.closePath(); }
+/* 둥근 끝 굵은 선(팔·다리·손가락): 테두리 + 속 */
+function KL(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; KSM(c, P, true); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.8; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+var KSKIN = ['#F7D6B8', '#F2CBA6', '#E9BC94', '#F9DCC4', '#DDAA80'], KHAIR = ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'];
+/* 온몸 어린이: (x, y) 두 발 사이, 키 = h 꼭 그대로 */
+function KBODY(c, x, y, h, i, shirt, pants){ var s = h / 100, HR = KHAIR[i % 5], SK = KSKIN[i % 5], ln = 'rgba(90,55,30,.45)'; c.save(); c.translate(x, y); c.scale(s, s);
+  if (i % 2) KB(c, -12.5, -99, 25, 27, 10, HR);
+  KL(c, [[-5.5, -36], [-6, -6]], 7.5, SK, ln); KL(c, [[5.5, -36], [6, -6]], 7.5, SK, ln); KB(c, -10, -12, 8, 8, 2, '#FFFFFF'); KB(c, 2, -12, 8, 8, 2, '#FFFFFF');
+  KB(c, -13, -6, 11.5, 6, 3, '#C8463D'); KB(c, 1.5, -6, 11.5, 6, 3, '#C8463D'); c.fillStyle = '#fff'; c.fillRect(-13, -1.6, 11.5, 1.6); c.fillRect(1.5, -1.6, 11.5, 1.6);
+  KL(c, [[-13, -69], [-18, -55], [-17, -43]], 6, SK, ln); KL(c, [[13, -69], [18, -55], [17, -43]], 6, SK, ln); KE(c, -17, -40, 3.6, 4, SK); KE(c, 17, -40, 3.6, 4, SK);
+  KPOLY(c, [[-12, -46], [12, -46], [13, -27], [1.5, -27], [0, -36], [-1.5, -27], [-13, -27]], pants || '#3F5673');
+  KL(c, [[-12, -70], [-16.5, -60]], 8.5, shirt); KL(c, [[12, -70], [16.5, -60]], 8.5, shirt); KB(c, -13, -75, 26, 32, 5, shirt); KB(c, -11, -73, 5, 28, 2.5, 'rgba(255,255,255,.22)');
+  c.fillStyle = SK; c.fillRect(-3.5, -79, 7, 6); KE(c, 0, -74, 4.5, 2.5, SK);
+  KE(c, -10.6, -87, 2, 3, SK); KE(c, 10.6, -87, 2, 3, SK); KE(c, 0, -87.5, 10.5, 11, SK);
+  c.beginPath(); c.arc(0, -88.7, 11.3, Math.PI, 0); c.quadraticCurveTo(9, -94, 3, -94); c.quadraticCurveTo(-5, -94, -8, -91); c.quadraticCurveTo(-10, -90, -11.3, -87); KP(c, HR);
+  KE(c, -3.8, -86.5, 1.2, 1.6, '#26313D'); KE(c, 3.8, -86.5, 1.2, 1.6, '#26313D'); KE(c, -6.3, -82.5, 1.9, 1.2, 'rgba(226,110,90,.35)'); KE(c, 6.3, -82.5, 1.9, 1.2, 'rgba(226,110,90,.35)');
+  c.strokeStyle = '#A8503F'; c.lineWidth = 1; c.beginPath(); c.arc(0, -84, 2.8, 0.3, Math.PI - 0.3); c.stroke(); c.restore(); }
+/* 이름표 */
+function KTAG(c, s, x, y, sz, col, al){ var w = KW(c, s, sz, true) + 12, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz, w, sz + 7, 5, 'rgba(255,255,255,.93)', col, 1); KT(c, s, L + 6, y + 1, sz, col, 'left', true); return w; }
+/* 말풍선: 꼬리 끝 (tx, ty) */
+function KBUB(c, x, y, w, h, tx, ty, ln){ c.save(); var L = tx < x, R = tx > x + w, my = Math.max(y + 14, Math.min(y + h - 14, ty)), mx = Math.max(x + 16, Math.min(x + w - 16, tx)); KB(c, x, y, w, h, 12, '#FFFFFF', ln || '#B9C5D1', 1.4);
+  var A = L ? [[x + 1.2, my - 6], [tx, ty], [x + 1.2, my + 6]] : R ? [[x + w - 1.2, my - 6], [tx, ty], [x + w - 1.2, my + 6]] : [[mx - 6, ty > y ? y + h - 1.2 : y + 1.2], [tx, ty], [mx + 6, ty > y ? y + h - 1.2 : y + 1.2]];
+  c.beginPath(); c.moveTo(A[0][0], A[0][1]); c.lineTo(A[1][0], A[1][1]); c.lineTo(A[2][0], A[2][1]); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = ln || '#B9C5D1'; c.lineWidth = 1.4; c.stroke(); c.restore(); }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
-      function txtF(c, s, x, y, o, maxW){ o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; var w = c.measureText(s).width;
-        if (maxW && w > maxW){ c.save(); c.translate(x, y); c.scale(maxW / w, 1); txt(c, s, 0, 0, o); c.restore(); } else txt(c, s, x, y, o); }
-      function disc(c, x, y, r, fill){ c.fillStyle = fill; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); }
       var BG = [{n:'흰 바탕', rgb:[255, 255, 255]}, {n:'노랑 바탕', rgb:[255, 214, 0]}, {n:'빨강 바탕', rgb:[210, 40, 50]}, {n:'검정 바탕', rgb:[30, 30, 30]}];
       var FG = [{n:'검정 글씨', rgb:[30, 30, 30]}, {n:'연노랑 글씨', rgb:[255, 240, 150]}, {n:'분홍 글씨', rgb:[240, 120, 150]}, {n:'하늘색 글씨', rgb:[90, 170, 230]}, {n:'흰 글씨', rgb:[255, 255, 255]}];
       var SZ = [{n:'작게', k:1, px:18}, {n:'중간', k:2, px:30}, {n:'아주 크게', k:4, px:54}];
@@ -450,7 +508,7 @@ var LAB = (function(){
       function css(c){ return 'rgb(' + c.join(',') + ')'; }
       function calc(p){ var rt = ratio(BG[p.b].rgb, FG[p.f].rgb), d = SZ[p.s].k * score(rt); return {rt:rt, d:d, read:d >= 0.5}; }
       return {
-        sceneHeight: 400,
+        sceneHeight: KH(470),
         idle: '바탕색·글씨색·글씨 크기를 고른 뒤 <b>복도에서 재기</b>를 누르세요.',
         shortHint: '웹툰의 네 알림판(흰+연노랑 아주 크게 · 빨강+분홍 중간 · 노랑+검정 중간 · 흰+하늘색 작게)을 모두 재 보세요.',
         params: [
@@ -460,24 +518,29 @@ var LAB = (function(){
           {key:'v', type:'seg', label:'보기', cols:2, value:0, options:VW.map(function(x){ return x.n; }), note:'흑백으로 바꾸면 밝기 차이만 남아요.'}
         ],
         compute: function(p){ return calc(p); },
-        draw: function(c, W, H, p, r, tau){
-          c.fillStyle = '#FBFAF7'; c.fillRect(0, 0, W, H);
-          var q = calc(p), bg = BG[p.b].rgb, fg = FG[p.f].rgb;
-          if (p.v === 1){ bg = gray(bg); fg = gray(fg); }
-          var bw = Math.min(W - 40, 360), bx = (W - bw) / 2, by = 16, bh = 120;
-          c.fillStyle = css(bg); c.fillRect(bx, by, bw, bh); c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; c.strokeRect(bx, by, bw, bh);
-          c.font = '700 ' + SZ[p.s].px + 'px ' + FONT; c.fillStyle = css(fg); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('조용히', bx + bw / 2, by + bh / 2);
-          c.textBaseline = 'alphabetic';
-          var cy = 220, x0 = 30, cw = W - 60, X = function(m){ return x0 + cw * m / 22; }, k = r ? Math.min(1, tau * 1.3) : 0;
-          seg(c, x0, cy, x0 + cw, cy, '#8C99A8', 2);
-          for (var m = 0; m <= 20; m += 5){ seg(c, X(m), cy - 6, X(m), cy + 6, '#8C99A8', 1.5); txt(c, m + 'm', X(m), cy + 26, {align:'center', color:'#8C99A8'}); }
-          c.fillStyle = css(BG[p.b].rgb); c.fillRect(x0 - 8, cy - 30, 10, 24); c.strokeStyle = '#8C99A8'; c.strokeRect(x0 - 8, cy - 30, 10, 24);
-          if (r){ var dx = X(Math.min(21.5, q.d * k)); c.fillStyle = q.read ? PAL[1] : PAL[4]; c.fillRect(x0, cy - 4, dx - x0, 8);
-            disc(c, dx, cy - 34, 8, '#26313D'); seg(c, dx, cy - 26, dx, cy - 8, '#26313D', 3); }
-          txtF(c, '밝기 차이 ' + f(q.rt, 1) + ' : 1' + (p.v === 1 ? ' (흑백에서도 같은 값)' : ''), 12, 290, {color:'#4A5868'}, W - 24);
-          txtF(c, r ? (q.read ? '약 ' + f(q.d, 0) + ' m 떨어져서도 읽혀요' + (q.d > 22 ? ' (복도 끝 너머까지)' : '') : '거의 읽히지 않아요 — 바탕에 묻힘') : '예상: 몇 m까지 읽힐까?', 12, 330, {bold:true, color:r ? (q.d >= 10 ? PAL[1] : PAL[4]) : '#1E2833'}, W - 24);
-          txtF(c, BG[p.b].n + ' · ' + FG[p.f].n + ' · ' + SZ[p.s].n, 12, H - 14, {color:'#4A5868'}, W - 24);
-        },
+        draw: KDRAW(function(c, W, H){ c.fillStyle = KG(c, 0, 0, 0, 210, ['#EEF3EA', '#F8FAF4']); c.fillRect(0, 0, W, H); }, function(c, W, H, p, r, tau){
+          var q = calc(p), bg = BG[p.b].rgb, fg = FG[p.f].rgb, k = r ? Math.min(1, tau * 1.3) : 0, end = r && tau >= 1, i, m; if (p.v === 1){ bg = gray(bg); fg = gray(fg); }
+          /* 가까이서 본 알림판(흑백이면 사진) */
+          var bw = Math.min(W - 48, 310), bx = (W - bw) / 2, by = 42, bh = 116; KTAG(c, '가까이서 본 알림판', 12, 22, 13, '#4A5868'); KTAG(c, p.v ? '흑백 사진' : '색 그대로', W - 12, 22, 13, p.v ? '#3A434D' : PAL[1], 'right');
+          if (p.v){ KB(c, bx - 9, by - 5, bw + 20, bh + 20, 2, 'rgba(40,50,65,.2)'); KB(c, bx - 10, by - 7, bw + 20, bh + 18, 2, '#FFFFFF', '#AEB8C3', 1); } else KB(c, bx + 3, by + 5, bw, bh, 4, 'rgba(40,50,65,.22)');
+          KB(c, bx, by, bw, bh, 3, css(bg), p.v ? '#8C99A8' : '#7A8796', 1.2); KB(c, bx + 6, by + 6, bw - 12, bh - 12, 2, null, 'rgba(120,130,140,.35)', 1);
+          if (!p.v) [[bx - 6, -0.6], [bx + bw - 22, 0.6]].forEach(function(t){ c.save(); c.translate(t[0] + 14, by + 3); c.rotate(t[1]); KB(c, -15, -6, 30, 12, 1, 'rgba(246,222,150,.85)', 'rgba(190,150,70,.4)', 0.7); c.restore(); });
+          c.font = '800 ' + SZ[p.s].k * 15 + 'px ' + FONT; c.fillStyle = css(fg); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('조용히', bx + bw / 2, by + bh / 2 + 2); c.textBaseline = 'alphabetic';
+          /* 복도 */
+          var cy = 330, x0 = 34, cw = W - 64, X = function(v){ return x0 + cw * v / 22; };
+          c.fillStyle = KG(c, 0, 186, 0, 300, ['#F6EDD9', '#FBF6EA']); c.fillRect(0, 182, W, 122); c.fillStyle = '#CFE0D3'; c.fillRect(0, 270, W, 34); c.fillStyle = '#A9C4B1'; c.fillRect(0, 269, W, 2); c.fillStyle = KG(c, 0, 304, 0, 352, ['#DDB98A', '#EFD9B8']); c.fillRect(0, 304, W, 50); c.fillStyle = '#B28A55'; c.fillRect(0, 302, W, 2.5); c.fillStyle = '#D9C9A6'; c.fillRect(0, 182, W, 3);
+          [4.2, 12.2].forEach(function(v){ var dx = X(v); KB(c, dx, 208, 40, 95, 2, KG(c, dx, 0, dx + 40, 0, ['#D09A5C', '#BB8242']), '#8A5A24', 1.2); KB(c, dx + 9, 218, 22, 26, 2, '#D8ECF6', '#8A5A24', 1); KE(c, dx + 34, 258, 2.2, 2.2, '#F2D27A', '#8A5A24', 0.7); });
+          [8.2, 16.4].forEach(function(v){ var wx = X(v); KB(c, wx, 206, 44, 48, 2, '#FFFFFF', '#A9B6C4', 1.2); KB(c, wx + 3, 209, 17.5, 42, 1, '#CFE9F7'); KB(c, wx + 23.5, 209, 17.5, 42, 1, '#CFE9F7'); KPOLY(c, [[wx + 5, 236], [wx + 13, 209], [wx + 17, 209], [wx + 9, 236]], 'rgba(255,255,255,.7)'); });
+          /* 벽에 붙은 알림판 */
+          KB(c, 4, 184, 26, 120, 0, '#E9DDC2', '#C6B58E', 1); KB(c, x0 - 14, 222, 20, 32, 1.5, css(bg), '#5C6B7A', 1.2); for (i = 0; i < 3; i++){ c.fillStyle = css(fg); c.fillRect(x0 - 9, 228 + i * 8, 10, 1.4 + SZ[p.s].k * 0.8); }
+          /* 자 */
+          var dm = Math.min(21.4, q.d), dx2 = X(dm * k); seg(c, x0, cy, x0 + cw, cy, '#6B5A3A', 2); if (r) KB(c, x0, cy - 5, Math.max(1, dx2 - x0), 6, 2, q.read ? PAL[1] : PAL[4]);
+          for (m = 0; m <= 20; m += 1) seg(c, X(m), cy - (m % 5 ? 2 : 5), X(m), cy + (m % 5 ? 3 : 7), '#6B5A3A', m % 5 ? 1 : 1.8); for (m = 0; m <= 20; m += 5) KT(c, m + ' m', X(m), cy + 21, 12.5, '#3A3020', 'center', true);
+          /* 읽는 친구 */
+          var px = Math.max(x0 + 24, dx2), fr = r && !end ? Math.abs(Math.sin(tau * 30)) * 2 : 0; KS(c, px, cy - 5, 13, 3, 0.25); KBODY(c, px, cy - 5 - fr, 72, 3, PAL[6], '#3F5673'); if (px > dx2 + 1 && r) seg(c, dx2, cy - 8, dx2, cy + 9, PAL[4], 2.6);
+          if (end){ var s2 = q.read ? '“보여요!”' : '“안 보여요”', tw = KW(c, s2, 12.5, true) + 14, lx = Math.max(6, Math.min(W - tw - 6, px - tw / 2)); KBUB(c, lx, 190, tw, 24, px, 236, '#8C99A8'); KT(c, s2, lx + tw / 2, 206, 12.5, '#1E2833', 'center', true); if (q.d > 21.4) arrow(c, px + 13, cy - 40, W - 4, cy - 40, PAL[1], 3); }
+          KCAP(c, 12, 364, W - 24, 94, end ? [[q.read ? '약 ' + f(q.d, 0) + ' m 떨어져서도 읽혀요' : '거의 안 읽혀요. 바탕에 묻혔어요', q.d >= 10 ? PAL[1] : PAL[4], true, 16], ['밝기 차이는 ' + f(q.rt, 1) + ' : 1' + (p.v ? ' (흑백도 같아요)' : '예요'), '#1E2833', false, 13.5], [q.d > 22 ? '복도 끝을 넘어서도 잘 보여요' : BG[p.b].n + ', ' + FG[p.f].n + ', ' + SZ[p.s].n, '#4A5868', false, 13]] : [['몇 m까지 읽힐까요?', '#1E2833', true, 16], [BG[p.b].n + ', ' + FG[p.f].n + ', ' + SZ[p.s].n, '#4A5868', false, 13.5], ['친구가 뒤로 걸어가며 읽어요', '#4A5868', false, 13]], end ? (q.d >= 10 ? PAL[1] : PAL[4]) : null);
+        }),
         stats: function(p, r){
           return [['알림판', BG[p.b].n + ' + ' + FG[p.f].n + ' (' + SZ[p.s].n + ')'], ['밝기 차이 (대비)', f(r.rt, 1) + ' : 1', PAL[3]],
             ['읽히는 거리 (모형)', r.read ? '약 ' + f(r.d, 0) + ' m' : '거의 안 읽힘', r.d >= 10 ? PAL[1] : PAL[4]],
@@ -583,7 +646,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }
