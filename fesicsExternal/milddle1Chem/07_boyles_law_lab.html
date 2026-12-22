@@ -325,7 +325,7 @@ body{background:radial-gradient(var(--grid) 1.5px, transparent 1.5px) 0 0/24px 2
     <main class="layout">
       <section class="card lab-card">
         <h2>피스톤 실린더</h2>
-        <canvas id="pistonCanvas" width="340" height="380" role="img" aria-label="보일의 법칙 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas>
+        <canvas id="pistonCanvas" width="340" height="470" role="img" aria-label="보일의 법칙 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas>
         <div class="control-row">
           <label>누를 압력 (추의 무게) <b id="pVal">1.0 atm</b></label>
           <input type="range" id="pressureSlider" min="0.5" max="5" step="0.1" value="1.0" aria-label="누를 압력 (추의 무게)">
@@ -589,12 +589,94 @@ function renderTable(){
 }
 
 /* ---------- piston + particle animation ---------- */
+/* ================= 그림 도구 ================= */
+const A={
+  /* 휴대폰에서 또렷하게: 바탕 해상도를 2배로 (그리는 좌표는 그대로) */
+  hi(cv,W,H){ cv.width=W*2; cv.height=H*2; const c=cv.getContext('2d'); c.setTransform(2,0,0,2,0,0); return c; },
+  font:'"Noto Sans KR","Malgun Gothic",sans-serif',
+  lg(c,x0,y0,x1,y1,cs){ const g=c.createLinearGradient(x0,y0,x1,y1); cs.forEach((k,i)=>g.addColorStop(i/(cs.length-1),k)); return g; },
+  rg(c,x,y,r,cs){ const g=c.createRadialGradient(x,y,0,x,y,r); cs.forEach((k,i)=>g.addColorStop(i/(cs.length-1),k)); return g; },
+  rr(c,x,y,w,h,r){ r=Math.max(0,Math.min(r,w/2,h/2)); c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); },
+  sh(c,x,y,rx,ry,a){ c.fillStyle='rgba(30,48,58,'+(a||0.16)+')'; c.beginPath(); c.ellipse(x,y,rx,ry,0,0,Math.PI*2); c.fill(); },
+  t(c,s,x,y,sz,col,al,b){ c.font=(b?'700 ':'500 ')+sz+'px '+A.font; c.fillStyle=col; c.textAlign=al||'left'; c.textBaseline='alphabetic'; c.fillText(s,x,y); c.textAlign='left'; },
+  pill(c,s,x,y,sz,bg,fg){ c.font='700 '+sz+'px '+A.font; const w=c.measureText(s).width+20,h=sz+12; A.rr(c,x-w/2,y-h/2,w,h,9); c.fillStyle=bg; c.fill(); c.fillStyle=fg; c.textAlign='center'; c.textBaseline='middle'; c.fillText(s,x,y+1); c.textAlign='left'; c.textBaseline='alphabetic'; return w; },
+  /* 실험실 벽과 책상 */
+  bench(c,W,H,ty){
+    c.fillStyle=A.lg(c,0,0,0,ty,['#eaf3f3','#fafdfc']); c.fillRect(0,0,W,ty);
+    c.fillStyle=A.lg(c,0,ty,0,H,['#dfe7e6','#c3d0cf']); c.fillRect(0,ty,W,H-ty);
+    c.fillStyle='rgba(255,255,255,.85)'; c.fillRect(0,ty,W,2); c.fillStyle='rgba(60,90,95,.18)'; c.fillRect(0,ty+2,W,1.5);
+  },
+  /* 입자: 한 번 그려 둔 공 그림을 찍는다 */
+  _b:{},
+  ball(c,x,y,r,col){
+    const k=col+r; let s=A._b[k];
+    if(!s){ const q=Math.ceil(r*4)+4, g=q/2; s=A._b[k]=document.createElement('canvas'); s.width=s.height=q*2; const d=s.getContext('2d'); d.scale(2,2); const R=r*2;
+      const n=parseInt(col.slice(1),16), rgb=[n>>16,(n>>8)&255,n&255], mix=(a,t)=>'rgb('+a.map(v=>Math.round(v+(t-v)*0.42)).join(',')+')';
+      const gr=d.createRadialGradient(g-R*0.35,g-R*0.4,R*0.08,g,g,R); gr.addColorStop(0,'#ffffff'); gr.addColorStop(0.22,mix(rgb,255)); gr.addColorStop(0.7,col); gr.addColorStop(1,mix(rgb,0)); d.fillStyle=gr; d.beginPath(); d.arc(g,g,R,0,7); d.fill(); s._q=q; }
+    const w=s._q/2; c.drawImage(s,x-w/2,y-w/2,w,w);
+  },
+  arrow(c,x1,y1,x2,y2,col,w){ const a=Math.atan2(y2-y1,x2-x1),h=5+w*2.2; c.strokeStyle=col; c.lineWidth=w; c.lineCap='round'; c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2-Math.cos(a)*h*0.7,y2-Math.sin(a)*h*0.7); c.stroke(); c.lineCap='butt'; c.fillStyle=col; c.beginPath(); c.moveTo(x2,y2); c.lineTo(x2-h*Math.cos(a-0.5),y2-h*Math.sin(a-0.5)); c.lineTo(x2-h*Math.cos(a+0.5),y2-h*Math.sin(a+0.5)); c.fill(); },
+  /* 알코올램프: 바닥 가운데 (x,y), 높이 58, 심지 끝 y-58 */
+  lamp(c,x,y){
+    A.sh(c,x,y,34,5);
+    c.beginPath(); c.moveTo(x-9,y-42); c.bezierCurveTo(x-10,y-33,x-32,y-30,x-30,y-9); c.quadraticCurveTo(x-29,y,x-20,y); c.lineTo(x+20,y); c.quadraticCurveTo(x+29,y,x+30,y-9); c.bezierCurveTo(x+32,y-30,x+10,y-33,x+9,y-42); c.closePath();
+    c.fillStyle='rgba(222,238,242,.9)'; c.fill();
+    c.save(); c.clip(); c.fillStyle=A.lg(c,0,y-22,0,y,['#bfe0ec','#84bcd2']); c.fillRect(x-34,y-21,68,22); c.fillStyle='rgba(255,255,255,.7)'; c.fillRect(x-34,y-21,68,1.6);
+    c.strokeStyle='#f3ead2'; c.lineWidth=3.5; c.beginPath(); c.moveTo(x,y-44); c.quadraticCurveTo(x-5,y-22,x+8,y-5); c.stroke(); c.restore();
+    c.strokeStyle='#6f929b'; c.lineWidth=1.8; c.stroke();
+    c.strokeStyle='rgba(255,255,255,.9)'; c.lineWidth=3; c.lineCap='round'; c.beginPath(); c.moveTo(x-23,y-9); c.quadraticCurveTo(x-24,y-20,x-14,y-28); c.stroke(); c.lineCap='butt';
+    c.fillStyle=A.lg(c,x-11,0,x+11,0,['#7d8f95','#eef3f4','#6f8187']); A.rr(c,x-11,y-48,22,7,2); c.fill();
+    c.fillStyle='#f3ead2'; c.fillRect(x-3,y-57,6,10); c.fillStyle='#5a4a35'; c.fillRect(x-3,y-59,6,3);
+  },
+  flame(c,x,y,h,now){
+    if(h<2) return; const f1=Math.sin(now/95)*h*0.05, f2=Math.cos(now/72)*h*0.04, w=h*0.3;
+    c.fillStyle=A.rg(c,x,y-h*0.45,h*0.85,['rgba(255,190,80,.38)','rgba(255,190,80,0)']); c.beginPath(); c.arc(x,y-h*0.45,h*0.85,0,7); c.fill();
+    const d=(H,W,o,col)=>{ c.fillStyle=col; c.beginPath(); c.moveTo(x+o,y-H); c.bezierCurveTo(x+W*0.35+o,y-H*0.62,x+W*1.15,y-H*0.42,x+W*0.72,y-H*0.1); c.quadraticCurveTo(x,y+H*0.07,x-W*0.72,y-H*0.1); c.bezierCurveTo(x-W*1.15,y-H*0.42,x-W*0.35+o,y-H*0.62,x+o,y-H); c.fill(); };
+    d(h,w,f1,A.lg(c,0,y-h,0,y,['#ef7a24','#f6a035','#f3c04a'])); d(h*0.68,w*0.64,f2,'#ffe38a'); d(h*0.3,w*0.42,0,'rgba(110,160,220,.8)');
+  },
+  /* 삼발이와 쇠그물: 위 yt, 책상 yb */
+  tripod(c,x0,x1,yt,yb){
+    [[x0+8,x0-8],[x1-8,x1+8]].forEach(l=>{ A.sh(c,l[1],yb,10,3); c.strokeStyle='#5f7076'; c.lineWidth=6; c.lineCap='round'; c.beginPath(); c.moveTo(l[0],yt+7); c.lineTo(l[1],yb); c.stroke(); c.strokeStyle='rgba(255,255,255,.4)'; c.lineWidth=1.8; c.stroke(); c.lineCap='butt'; });
+    c.fillStyle=A.lg(c,0,yt,0,yt+9,['#c4ced0','#7d8c90']); A.rr(c,x0-4,yt,x1-x0+8,9,2); c.fill(); c.strokeStyle='rgba(50,70,76,.35)'; c.lineWidth=1; for(let x=x0+2;x<x1;x+=7){ c.beginPath(); c.moveTo(x,yt+1); c.lineTo(x,yt+8); c.stroke(); }
+  },
+  /* 냉각 그릇(투명 수조) — 앞면은 front=true 로 한 번 더 */
+  tub(c,cx,top,bot,hw,kind,amt,now,front){
+    const p=()=>{ c.beginPath(); c.moveTo(cx-hw,top); c.lineTo(cx-hw+7,bot-6); c.quadraticCurveTo(cx-hw+8,bot,cx-hw+15,bot); c.lineTo(cx+hw-15,bot); c.quadraticCurveTo(cx+hw-8,bot,cx+hw-7,bot-6); c.lineTo(cx+hw,top); c.closePath(); };
+    if(!front){ p(); c.fillStyle='rgba(235,245,247,.9)'; c.fill(); return; }
+    c.save(); p(); c.clip();
+    c.fillStyle= kind==='ice'?'rgba(122,192,226,.45)':kind==='dry'?'rgba(205,216,222,.35)':'rgba(190,220,236,.45)'; c.fillRect(cx-hw,top+10,hw*2,bot-top);
+    if(kind==='ln2'){ c.strokeStyle='rgba(90,140,170,.85)'; c.lineWidth=1.4; for(let i=0;i<14;i++){ const ph=((now/600)+i*0.37)%1; c.beginPath(); c.arc(cx-hw+16+((i*29)%(hw*2-32)),bot-4-ph*(bot-top-18),2+(i%3),0,7); c.stroke(); } }
+    else { const n=Math.round(8+amt*8); for(let i=0;i<n;i++){ const sd=i%2?1:-1, col=Math.floor(i/2)%2, row=Math.floor(i/4), x=cx+sd*(hw-20-col*19), y=bot-10-row*15+Math.sin(now/600+i)*(kind==='ice'?1.2:0); c.save(); c.translate(x,y); c.rotate((i%5-2)*0.12); A.rr(c,-9,-7,18,14,kind==='dry'?2:4); c.fillStyle=kind==='dry'?'#ffffff':'rgba(240,251,255,.92)'; c.fill(); c.strokeStyle=kind==='dry'?'#93a3aa':'#8cc0d8'; c.lineWidth=1.2; c.stroke(); c.restore(); } }
+    c.restore();
+    p(); c.strokeStyle='#7f9ca4'; c.lineWidth=2.2; c.stroke(); c.strokeStyle='rgba(255,255,255,.85)'; c.lineWidth=3; c.beginPath(); c.moveTo(cx-hw+7,top+8); c.lineTo(cx-hw+11,bot-14); c.stroke();
+    /* 찬 김은 그릇 가장자리에서 아래로 */
+    c.lineCap='round'; for(let i=0;i<4;i++){ const ph=((now/1100)+i*0.25)%1, sd=i%2?1:-1, x=cx+sd*(hw+4+ph*8), y=top-2+ph*30; c.strokeStyle='rgba(150,178,192,'+(0.55*(1-ph)*(kind==='ice'?0.6:1)).toFixed(2)+')'; c.lineWidth=kind==='ice'?2.5:4; c.beginPath(); c.moveTo(x,y); c.quadraticCurveTo(x+sd*6,y+4,x+sd*4,y+12); c.stroke(); } c.lineCap='butt';
+  },
+  /* 온도계: 관 top~bot, f=0~1 높이 */
+  thermo(c,x,top,bot,f,cold){
+    c.fillStyle='rgba(255,255,255,.96)'; A.rr(c,x-8,top-8,16,bot-top+16,8); c.fill(); c.strokeStyle='#6f929b'; c.lineWidth=1.8; c.stroke();
+    const col=cold?['#bfe2f4','#5aa9d6','#2f78a8']:['#f2aaa4','#c1443c','#8f2c26'];
+    c.fillStyle=A.lg(c,x-4,0,x+4,0,[col[1],col[0],col[1]]); const y=bot-(bot-top)*f; A.rr(c,x-3.5,y,7,bot-y+10,3.5); c.fill();
+    c.fillStyle=A.rg(c,x-4,bot+8,17,col); c.beginPath(); c.arc(x,bot+12,13,0,7); c.fill(); c.strokeStyle='#6f929b'; c.stroke();
+    c.strokeStyle='rgba(255,255,255,.95)'; c.lineWidth=2; c.beginPath(); c.moveTo(x-5,top); c.lineTo(x-5,bot-8); c.stroke();
+  },
+  /* 세로 유리 실린더: 안쪽 x0~x1, 위 top, 바닥 bot. 기체는 y~bot */
+  gasBg(c,x0,x1,y,bot,tint){ c.fillStyle=A.lg(c,x0,0,x1,0,tint); c.fillRect(x0,y,x1-x0,bot-y); },
+  cylV(c,x0,x1,top,bot){
+    c.fillStyle=A.lg(c,x0,0,x1,0,['rgba(255,255,255,.65)','rgba(255,255,255,0)','rgba(255,255,255,0)','rgba(255,255,255,.35)']); c.fillRect(x0,top,x1-x0,bot-top);
+    c.strokeStyle='#7fa3ab'; c.lineWidth=5; c.lineJoin='round'; c.beginPath(); c.moveTo(x0-3,top); c.lineTo(x0-3,bot+3); c.lineTo(x1+3,bot+3); c.lineTo(x1+3,top); c.stroke(); c.strokeStyle='rgba(255,255,255,.65)'; c.lineWidth=1.6; c.stroke();
+    c.strokeStyle='#7fa3ab'; c.lineWidth=4; c.lineCap='round'; c.beginPath(); c.moveTo(x0-8,top); c.lineTo(x0-3,top); c.moveTo(x1+3,top); c.lineTo(x1+8,top); c.stroke(); c.lineCap='butt';
+    c.strokeStyle='rgba(255,255,255,.85)'; c.lineWidth=3; c.beginPath(); c.moveTo(x0+7,top+10); c.lineTo(x0+7,bot-10); c.stroke();
+  },
+  /* 피스톤 판: 아랫면이 y */
+  pistV(c,x0,x1,y){ c.fillStyle=A.lg(c,x0,0,x1,0,['#5f7a82','#dfe8ea','#8fa5ab','#4c646b']); A.rr(c,x0+1,y-13,x1-x0-2,13,2); c.fill(); c.strokeStyle='#33474d'; c.lineWidth=1.2; c.stroke(); c.fillStyle='#33474d'; c.fillRect(x0+1,y-8,x1-x0-2,2.4); }
+};
 const canvas = document.getElementById('pistonCanvas');
-const ctx = canvas.getContext('2d');
-const CW = canvas.width, CH = canvas.height;
-const cylTop = 44, cylBottom = CH-44, cylLeft = 24, cylMaxWidth = 226;
-const BLOCK_X = CW-78, BLOCK_W = 62;
-const V_MIN = volumeFor(5), V_MAX = volumeFor(0.5);
+const CW = 340, CH = 470;
+const ctx = A.hi(canvas, CW, CH);
+/* 세로 실린더: 추를 피스톤 위에 올려 누른다. 높이가 부피에 비례 */
+const CX0 = 100, CX1 = 226, CBOT = 406, CMAXH = 300, TABLE = 402;
+const V_MAX = volumeFor(0.5, 2);      /* 기체 2배 · 0.5 atm 일 때까지 다 들어가는 눈금 */
 
 let particles = [];
 for(let i=0;i<56;i++){
@@ -604,9 +686,19 @@ for(let i=0;i<56;i++){
   });
 }
 
-/* 그림의 가로 폭이 부피에 그대로 비례해야 '압력 2배 → 부피 1/2'이 눈에 보인다 */
-function regionWidthFor(v){
-  return Math.min(cylMaxWidth, Math.max(18, (v/V_MAX)*cylMaxWidth));
+/* 그림의 높이가 부피에 그대로 비례해야 '압력 2배 → 부피 1/2'이 눈에 보인다 */
+function regionHeightFor(v){ return Math.min(CMAXH, (v/V_MAX)*CMAXH); }
+/* 추: 0.5 atm 에 한 개(높이 14). 나머지는 얇은 추 하나로 */
+function drawWeights(cx, base, p, ghost){
+  const n = p/0.5; let y = base;
+  for(let i=0;i<n-0.01;i++){
+    const h = 14*Math.min(1, n-i), w = 84;
+    y -= h;
+    A.rr(ctx, cx-w/2, y+0.6, w, Math.max(2,h-1.2), 3);
+    if(ghost){ ctx.fillStyle='rgba(217,142,59,.16)'; ctx.fill(); ctx.strokeStyle='#b8712a'; ctx.lineWidth=1.4; ctx.setLineDash([4,3]); ctx.stroke(); ctx.setLineDash([]); }
+    else { ctx.fillStyle=A.lg(ctx,cx-w/2,0,cx+w/2,0,i%2?['#b8712a','#f2c48c','#a86825']:['#8a531b','#dca05c','#7d4a16']); ctx.fill(); ctx.strokeStyle='rgba(80,46,12,.6)'; ctx.lineWidth=0.8; ctx.stroke(); }
+  }
+  return y;
 }
 
 function easeInOut(u){ return u<0.5 ? 2*u*u : 1-Math.pow(-2*u+2,2)/2; }
@@ -617,83 +709,54 @@ function animate(){
     if(u>=1) finishRun();
   }
   vVal.textContent = displayV.toFixed(1)+' mL';
-  const w = regionWidthFor(displayV);
-  const regionLeft = cylLeft;
-  const regionRight = cylLeft + w;
-  const regionTop = cylTop, regionBottom = cylBottom;
-
-  // update particles (normalized 0..1 within region, converted to px)
-  const shown = particles.slice(0, 28*amount);
-  shown.forEach(pt=>{
-    let px = regionLeft + pt.x*w;
-    let py = regionTop + pt.y*(regionBottom-regionTop);
-    px += pt.vx; py += pt.vy;
-    if(px < regionLeft+6){ px = regionLeft+6; pt.vx*=-1; }
-    if(px > regionRight-6){ px = regionRight-6; pt.vx*=-1; }
-    if(py < regionTop+6){ py = regionTop+6; pt.vy*=-1; }
-    if(py > regionBottom-6){ py = regionBottom-6; pt.vy*=-1; }
-    pt.x = (px-regionLeft)/w;
-    pt.y = (py-regionTop)/(regionBottom-regionTop);
-  });
+  const w = CX1-CX0, h = regionHeightFor(displayV);
+  const top = CBOT-h, r = Math.min(4.5, h*0.3);
 
   ctx.clearRect(0,0,CW,CH);
+  A.bench(ctx, CW, CH, TABLE);
+  A.sh(ctx, (CX0+CX1)/2, CBOT+8, 80, 6);
 
-  // cylinder outline (full max extent, faint)
-  ctx.strokeStyle = '#cddad6';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(cylLeft, cylTop, cylMaxWidth, cylBottom-cylTop);
-
-  // gas region fill
-  ctx.fillStyle = 'rgba(47,143,157,0.08)';
-  ctx.fillRect(regionLeft, regionTop, w, regionBottom-regionTop);
-  ctx.strokeStyle = '#173238';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(regionLeft, regionTop, w, regionBottom-regionTop);
-
-  // particles
-  ctx.fillStyle = '#2f8f9d';
-  shown.forEach(pt=>{
-    const px = regionLeft + pt.x*w;
-    const py = regionTop + pt.y*(regionBottom-regionTop);
-    ctx.beginPath();
-    ctx.arc(px, py, 4, 0, Math.PI*2);
-    ctx.fill();
+  // 기체와 입자
+  A.gasBg(ctx, CX0, CX1, top, CBOT, ['rgba(47,143,157,.22)','rgba(47,143,157,.09)','rgba(47,143,157,.20)']);
+  particles.slice(0, 28*amount).forEach(pt=>{
+    let px = CX0 + pt.x*w, py = top + pt.y*h;
+    px += pt.vx; py += pt.vy;
+    if(px < CX0+r+1){ px = CX0+r+1; pt.vx = Math.abs(pt.vx); }
+    if(px > CX1-r-1){ px = CX1-r-1; pt.vx = -Math.abs(pt.vx); }
+    if(py < top+r+1){ py = top+r+1; pt.vy = Math.abs(pt.vy); }
+    if(py > CBOT-r-1){ py = CBOT-r-1; pt.vy = -Math.abs(pt.vy); }
+    pt.x = (px-CX0)/w; pt.y = (py-top)/h;
+    A.ball(ctx, px, py, 4.5, '#2f8f9d');
   });
 
-  // 피스톤 + 누르는 추 (추는 실린더 가운데 높이에 쌓아 화면 밖으로 나가지 않게)
-  const midY = (regionTop+regionBottom)/2;
-  ctx.fillStyle = '#a86825';
-  ctx.fillRect(regionRight, regionTop-10, 11, (regionBottom-regionTop)+20);
-  ctx.fillRect(regionRight+11, midY-5, BLOCK_X-(regionRight+11), 10);
-  const nBlocks = Math.round((currentP-0.5)/0.5)+1;
-  const bh = 20, stackH = nBlocks*bh;
-  for(let i=0;i<nBlocks;i++){
-    const by = midY - stackH/2 + i*bh;
-    ctx.fillStyle = i%2===0 ? '#a86825' : '#d98e3b';
-    if(ctx.roundRect){ ctx.beginPath(); ctx.roundRect(BLOCK_X, by+1, BLOCK_W, bh-3, 4); ctx.fill(); }
-    else ctx.fillRect(BLOCK_X, by+1, BLOCK_W, bh-3);
+  // 추와 피스톤, 유리 실린더
+  const cx = (CX0+CX1)/2;
+  drawWeights(cx, top-13, currentP, false);
+  A.pistV(ctx, CX0, CX1, top);
+  A.cylV(ctx, CX0, CX1, CBOT-CMAXH-8, CBOT);
+
+  // 부피 눈금
+  for(let v=0; v<=800; v+=100){
+    const y = CBOT-(v/V_MAX)*CMAXH, big = v%200===0;
+    ctx.strokeStyle='#5c7b82'; ctx.lineWidth=1.4; ctx.beginPath(); ctx.moveTo(CX0-(big?16:11), y); ctx.lineTo(CX0-6, y); ctx.stroke();
+    if(big) A.t(ctx, String(v), CX0-20, y+5, 14, '#33474d', 'right', false);
   }
-  // 누르는 방향 화살표
-  ctx.strokeStyle = '#a86825'; ctx.lineWidth = 3;
-  const ay = midY - stackH/2 - 16;
-  ctx.beginPath(); ctx.moveTo(BLOCK_X+BLOCK_W, ay); ctx.lineTo(BLOCK_X-6, ay); ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(BLOCK_X-14, ay); ctx.lineTo(BLOCK_X-2, ay-6); ctx.lineTo(BLOCK_X-2, ay+6);
-  ctx.closePath(); ctx.fillStyle = '#a86825'; ctx.fill();
-  // 누르는 압력 표시 (캡슐로 감싸 항상 읽히게)
-  const capText = currentP.toFixed(1)+' atm';
-  ctx.font = '700 20px "Space Grotesk","Noto Sans KR",sans-serif';
-  ctx.textAlign = 'center';
-  const capW = ctx.measureText(capText).width + 22;
-  const capCX = Math.min(BLOCK_X+BLOCK_W/2, CW-capW/2-4);
-  ctx.fillStyle = '#173238';
-  if(ctx.roundRect){ ctx.beginPath(); ctx.roundRect(capCX-capW/2, 12, capW, 32, 9); ctx.fill(); }
-  else ctx.fillRect(capCX-capW/2, 12, capW, 32);
-  ctx.fillStyle = '#fff';
-  ctx.fillText(capText, capCX, 34);
-  ctx.fillStyle = '#4a636a'; ctx.font = '20px "IBM Plex Mono",monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText(amount===1 ? '기체' : '기체 '+amount+'배', regionLeft+2, regionTop-14);
+  A.t(ctx, 'mL', CX0-20, CBOT-CMAXH-6, 14, '#33474d', 'right', true);
+  // 지금 부피를 가리키는 바늘
+  ctx.fillStyle='#c1443c'; ctx.beginPath(); ctx.moveTo(CX0-6, top); ctx.lineTo(CX0-15, top-5); ctx.lineTo(CX0-15, top+5); ctx.fill();
+
+  A.pill(ctx, '누르는 압력 '+currentP.toFixed(1)+' atm', cx, 24, 18, '#173238', '#fff');
+  A.t(ctx, '부피', 244, 126, 15, '#4a636a', 'left', false);
+  A.t(ctx, displayV.toFixed(0)+' mL', 244, 148, 18, '#c1443c', 'left', true);
+  A.t(ctx, (amount===1 ? '기체 1배' : '기체 '+amount+'배')+' · 입자 '+28*amount+'개', cx, 448, 16, '#1f5f69', 'center', true);
+
+  // 슬라이더로 고른, 이제 올릴 추 (누르기 전에도 보인다)
+  if(!running && Math.abs(pendingP-currentP) > 0.01){
+    A.sh(ctx, 288, CBOT+2, 44, 4);
+    const y = drawWeights(288, CBOT, pendingP, true);
+    A.t(ctx, '바꿀 추', 288, y-26, 14, '#8a531b', 'center', true);
+    A.t(ctx, pendingP.toFixed(1)+' atm', 288, y-8, 15, '#8a531b', 'center', true);
+  }
 
   requestAnimationFrame(animate);
 }

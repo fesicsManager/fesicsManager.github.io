@@ -167,7 +167,7 @@ body{background:radial-gradient(var(--grid) 1.5px, transparent 1.5px) 0 0/24px 2
 <main class="layout">
   <section class="card">
     <h2>가열 곡선 (그래프를 클릭하면 그 지점이 표에 기록됩니다)</h2>
-    <canvas id="curveCanvas" width="640" height="360" role="img" aria-label="상태 변화 그래프 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas>
+    <canvas id="curveCanvas" width="640" height="640" role="img" aria-label="상태 변화 그래프 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas>
     <div class="readout">방금 읽은 값 → 시간: <b id="clickT">-</b> s, 온도: <b id="clickTemp">-</b> ℃ <span id="clickNote" style="color:var(--ink-soft);"></span></div>
     <div style="margin-top:10px;">
       <button class="action" id="resetClicks" style="margin-top:0;width:100%;background:#eef2f0;color:var(--ink-soft);box-shadow:none;border:1px solid #d5e0dc;">기록 지우기</button>
@@ -322,7 +322,7 @@ const mysteries={
 };
 const startTemp=-150, endTemp=250; // fixed axis range for all
 function curveTemp(sub, t, totalT){
-  // generic 5-segment shape scaled to totalT, proportcongal split: heat solid 15%, melt 15%, heat liquid 30%, boil 30%, heat gas 10%
+  // generic 5-segment shape scaled to totalT, proportional split: heat solid 12%, melt 16%, heat liquid 24%, boil 36%, heat gas 12%
   const segFrac=[0.12,0.16,0.24,0.36,0.12];
   const tb=[0];
   segFrac.forEach(f=>tb.push(tb[tb.length-1]+f*totalT));
@@ -336,9 +336,92 @@ function curveTemp(sub, t, totalT){
 const TOTAL_T=100;                 /* 그래프 가로축은 늘 0~100초 */
 let massF=1;                       /* 가열한 물질의 양 — 둘째 조작 */
 function curTotal(){ return TOTAL_T*massF; }   /* 양이 2배면 같은 세기로 2배 오래 걸린다 */
-const curveCanvas=document.getElementById('curveCanvas'), cctx=curveCanvas.getContext('2d');
-const cw=curveCanvas.width, ch=curveCanvas.height;
-const PADL=66, PADR=26, PADT=24, PADB=58;
+/* ================= 그림 도구 ================= */
+const A={
+  /* 휴대폰에서 또렷하게: 바탕 해상도를 2배로 (그리는 좌표는 그대로) */
+  hi(cv,W,H){ cv.width=W*2; cv.height=H*2; const c=cv.getContext('2d'); c.setTransform(2,0,0,2,0,0); return c; },
+  font:'"Noto Sans KR","Malgun Gothic",sans-serif',
+  lg(c,x0,y0,x1,y1,cs){ const g=c.createLinearGradient(x0,y0,x1,y1); cs.forEach((k,i)=>g.addColorStop(i/(cs.length-1),k)); return g; },
+  rg(c,x,y,r,cs){ const g=c.createRadialGradient(x,y,0,x,y,r); cs.forEach((k,i)=>g.addColorStop(i/(cs.length-1),k)); return g; },
+  rr(c,x,y,w,h,r){ r=Math.max(0,Math.min(r,w/2,h/2)); c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); },
+  sh(c,x,y,rx,ry,a){ c.fillStyle='rgba(30,48,58,'+(a||0.16)+')'; c.beginPath(); c.ellipse(x,y,rx,ry,0,0,Math.PI*2); c.fill(); },
+  t(c,s,x,y,sz,col,al,b){ c.font=(b?'700 ':'500 ')+sz+'px '+A.font; c.fillStyle=col; c.textAlign=al||'left'; c.textBaseline='alphabetic'; c.fillText(s,x,y); c.textAlign='left'; },
+  pill(c,s,x,y,sz,bg,fg){ c.font='700 '+sz+'px '+A.font; const w=c.measureText(s).width+20,h=sz+12; A.rr(c,x-w/2,y-h/2,w,h,9); c.fillStyle=bg; c.fill(); c.fillStyle=fg; c.textAlign='center'; c.textBaseline='middle'; c.fillText(s,x,y+1); c.textAlign='left'; c.textBaseline='alphabetic'; return w; },
+  /* 실험실 벽과 책상 */
+  bench(c,W,H,ty){
+    c.fillStyle=A.lg(c,0,0,0,ty,['#eaf3f3','#fafdfc']); c.fillRect(0,0,W,ty);
+    c.fillStyle=A.lg(c,0,ty,0,H,['#dfe7e6','#c3d0cf']); c.fillRect(0,ty,W,H-ty);
+    c.fillStyle='rgba(255,255,255,.85)'; c.fillRect(0,ty,W,2); c.fillStyle='rgba(60,90,95,.18)'; c.fillRect(0,ty+2,W,1.5);
+  },
+  /* 입자: 한 번 그려 둔 공 그림을 찍는다 */
+  _b:{},
+  ball(c,x,y,r,col){
+    const k=col+r; let s=A._b[k];
+    if(!s){ const q=Math.ceil(r*4)+4, g=q/2; s=A._b[k]=document.createElement('canvas'); s.width=s.height=q*2; const d=s.getContext('2d'); d.scale(2,2); const R=r*2;
+      const n=parseInt(col.slice(1),16), rgb=[n>>16,(n>>8)&255,n&255], mix=(a,t)=>'rgb('+a.map(v=>Math.round(v+(t-v)*0.42)).join(',')+')';
+      const gr=d.createRadialGradient(g-R*0.35,g-R*0.4,R*0.08,g,g,R); gr.addColorStop(0,'#ffffff'); gr.addColorStop(0.22,mix(rgb,255)); gr.addColorStop(0.7,col); gr.addColorStop(1,mix(rgb,0)); d.fillStyle=gr; d.beginPath(); d.arc(g,g,R,0,7); d.fill(); s._q=q; }
+    const w=s._q/2; c.drawImage(s,x-w/2,y-w/2,w,w);
+  },
+  arrow(c,x1,y1,x2,y2,col,w){ const a=Math.atan2(y2-y1,x2-x1),h=5+w*2.2; c.strokeStyle=col; c.lineWidth=w; c.lineCap='round'; c.beginPath(); c.moveTo(x1,y1); c.lineTo(x2-Math.cos(a)*h*0.7,y2-Math.sin(a)*h*0.7); c.stroke(); c.lineCap='butt'; c.fillStyle=col; c.beginPath(); c.moveTo(x2,y2); c.lineTo(x2-h*Math.cos(a-0.5),y2-h*Math.sin(a-0.5)); c.lineTo(x2-h*Math.cos(a+0.5),y2-h*Math.sin(a+0.5)); c.fill(); },
+  /* 알코올램프: 바닥 가운데 (x,y), 높이 58, 심지 끝 y-58 */
+  lamp(c,x,y){
+    A.sh(c,x,y,34,5);
+    c.beginPath(); c.moveTo(x-9,y-42); c.bezierCurveTo(x-10,y-33,x-32,y-30,x-30,y-9); c.quadraticCurveTo(x-29,y,x-20,y); c.lineTo(x+20,y); c.quadraticCurveTo(x+29,y,x+30,y-9); c.bezierCurveTo(x+32,y-30,x+10,y-33,x+9,y-42); c.closePath();
+    c.fillStyle='rgba(222,238,242,.9)'; c.fill();
+    c.save(); c.clip(); c.fillStyle=A.lg(c,0,y-22,0,y,['#bfe0ec','#84bcd2']); c.fillRect(x-34,y-21,68,22); c.fillStyle='rgba(255,255,255,.7)'; c.fillRect(x-34,y-21,68,1.6);
+    c.strokeStyle='#f3ead2'; c.lineWidth=3.5; c.beginPath(); c.moveTo(x,y-44); c.quadraticCurveTo(x-5,y-22,x+8,y-5); c.stroke(); c.restore();
+    c.strokeStyle='#6f929b'; c.lineWidth=1.8; c.stroke();
+    c.strokeStyle='rgba(255,255,255,.9)'; c.lineWidth=3; c.lineCap='round'; c.beginPath(); c.moveTo(x-23,y-9); c.quadraticCurveTo(x-24,y-20,x-14,y-28); c.stroke(); c.lineCap='butt';
+    c.fillStyle=A.lg(c,x-11,0,x+11,0,['#7d8f95','#eef3f4','#6f8187']); A.rr(c,x-11,y-48,22,7,2); c.fill();
+    c.fillStyle='#f3ead2'; c.fillRect(x-3,y-57,6,10); c.fillStyle='#5a4a35'; c.fillRect(x-3,y-59,6,3);
+  },
+  flame(c,x,y,h,now){
+    if(h<2) return; const f1=Math.sin(now/95)*h*0.05, f2=Math.cos(now/72)*h*0.04, w=h*0.3;
+    c.fillStyle=A.rg(c,x,y-h*0.45,h*0.85,['rgba(255,190,80,.38)','rgba(255,190,80,0)']); c.beginPath(); c.arc(x,y-h*0.45,h*0.85,0,7); c.fill();
+    const d=(H,W,o,col)=>{ c.fillStyle=col; c.beginPath(); c.moveTo(x+o,y-H); c.bezierCurveTo(x+W*0.35+o,y-H*0.62,x+W*1.15,y-H*0.42,x+W*0.72,y-H*0.1); c.quadraticCurveTo(x,y+H*0.07,x-W*0.72,y-H*0.1); c.bezierCurveTo(x-W*1.15,y-H*0.42,x-W*0.35+o,y-H*0.62,x+o,y-H); c.fill(); };
+    d(h,w,f1,A.lg(c,0,y-h,0,y,['#ef7a24','#f6a035','#f3c04a'])); d(h*0.68,w*0.64,f2,'#ffe38a'); d(h*0.3,w*0.42,0,'rgba(110,160,220,.8)');
+  },
+  /* 삼발이와 쇠그물: 위 yt, 책상 yb */
+  tripod(c,x0,x1,yt,yb){
+    [[x0+8,x0-8],[x1-8,x1+8]].forEach(l=>{ A.sh(c,l[1],yb,10,3); c.strokeStyle='#5f7076'; c.lineWidth=6; c.lineCap='round'; c.beginPath(); c.moveTo(l[0],yt+7); c.lineTo(l[1],yb); c.stroke(); c.strokeStyle='rgba(255,255,255,.4)'; c.lineWidth=1.8; c.stroke(); c.lineCap='butt'; });
+    c.fillStyle=A.lg(c,0,yt,0,yt+9,['#c4ced0','#7d8c90']); A.rr(c,x0-4,yt,x1-x0+8,9,2); c.fill(); c.strokeStyle='rgba(50,70,76,.35)'; c.lineWidth=1; for(let x=x0+2;x<x1;x+=7){ c.beginPath(); c.moveTo(x,yt+1); c.lineTo(x,yt+8); c.stroke(); }
+  },
+  /* 냉각 그릇(투명 수조) — 앞면은 front=true 로 한 번 더 */
+  tub(c,cx,top,bot,hw,kind,amt,now,front){
+    const p=()=>{ c.beginPath(); c.moveTo(cx-hw,top); c.lineTo(cx-hw+7,bot-6); c.quadraticCurveTo(cx-hw+8,bot,cx-hw+15,bot); c.lineTo(cx+hw-15,bot); c.quadraticCurveTo(cx+hw-8,bot,cx+hw-7,bot-6); c.lineTo(cx+hw,top); c.closePath(); };
+    if(!front){ p(); c.fillStyle='rgba(235,245,247,.9)'; c.fill(); return; }
+    c.save(); p(); c.clip();
+    c.fillStyle= kind==='ice'?'rgba(122,192,226,.45)':kind==='dry'?'rgba(205,216,222,.35)':'rgba(190,220,236,.45)'; c.fillRect(cx-hw,top+10,hw*2,bot-top);
+    if(kind==='ln2'){ c.strokeStyle='rgba(90,140,170,.85)'; c.lineWidth=1.4; for(let i=0;i<14;i++){ const ph=((now/600)+i*0.37)%1; c.beginPath(); c.arc(cx-hw+16+((i*29)%(hw*2-32)),bot-4-ph*(bot-top-18),2+(i%3),0,7); c.stroke(); } }
+    else { const n=Math.round(8+amt*8); for(let i=0;i<n;i++){ const sd=i%2?1:-1, col=Math.floor(i/2)%2, row=Math.floor(i/4), x=cx+sd*(hw-20-col*19), y=bot-10-row*15+Math.sin(now/600+i)*(kind==='ice'?1.2:0); c.save(); c.translate(x,y); c.rotate((i%5-2)*0.12); A.rr(c,-9,-7,18,14,kind==='dry'?2:4); c.fillStyle=kind==='dry'?'#ffffff':'rgba(240,251,255,.92)'; c.fill(); c.strokeStyle=kind==='dry'?'#93a3aa':'#8cc0d8'; c.lineWidth=1.2; c.stroke(); c.restore(); } }
+    c.restore();
+    p(); c.strokeStyle='#7f9ca4'; c.lineWidth=2.2; c.stroke(); c.strokeStyle='rgba(255,255,255,.85)'; c.lineWidth=3; c.beginPath(); c.moveTo(cx-hw+7,top+8); c.lineTo(cx-hw+11,bot-14); c.stroke();
+    /* 찬 김은 그릇 가장자리에서 아래로 */
+    c.lineCap='round'; for(let i=0;i<4;i++){ const ph=((now/1100)+i*0.25)%1, sd=i%2?1:-1, x=cx+sd*(hw+4+ph*8), y=top-2+ph*30; c.strokeStyle='rgba(150,178,192,'+(0.55*(1-ph)*(kind==='ice'?0.6:1)).toFixed(2)+')'; c.lineWidth=kind==='ice'?2.5:4; c.beginPath(); c.moveTo(x,y); c.quadraticCurveTo(x+sd*6,y+4,x+sd*4,y+12); c.stroke(); } c.lineCap='butt';
+  },
+  /* 온도계: 관 top~bot, f=0~1 높이 */
+  thermo(c,x,top,bot,f,cold){
+    c.fillStyle='rgba(255,255,255,.96)'; A.rr(c,x-8,top-8,16,bot-top+16,8); c.fill(); c.strokeStyle='#6f929b'; c.lineWidth=1.8; c.stroke();
+    const col=cold?['#bfe2f4','#5aa9d6','#2f78a8']:['#f2aaa4','#c1443c','#8f2c26'];
+    c.fillStyle=A.lg(c,x-4,0,x+4,0,[col[1],col[0],col[1]]); const y=bot-(bot-top)*f; A.rr(c,x-3.5,y,7,bot-y+10,3.5); c.fill();
+    c.fillStyle=A.rg(c,x-4,bot+8,17,col); c.beginPath(); c.arc(x,bot+12,13,0,7); c.fill(); c.strokeStyle='#6f929b'; c.stroke();
+    c.strokeStyle='rgba(255,255,255,.95)'; c.lineWidth=2; c.beginPath(); c.moveTo(x-5,top); c.lineTo(x-5,bot-8); c.stroke();
+  },
+  /* 세로 유리 실린더: 안쪽 x0~x1, 위 top, 바닥 bot. 기체는 y~bot */
+  gasBg(c,x0,x1,y,bot,tint){ c.fillStyle=A.lg(c,x0,0,x1,0,tint); c.fillRect(x0,y,x1-x0,bot-y); },
+  cylV(c,x0,x1,top,bot){
+    c.fillStyle=A.lg(c,x0,0,x1,0,['rgba(255,255,255,.65)','rgba(255,255,255,0)','rgba(255,255,255,0)','rgba(255,255,255,.35)']); c.fillRect(x0,top,x1-x0,bot-top);
+    c.strokeStyle='#7fa3ab'; c.lineWidth=5; c.lineJoin='round'; c.beginPath(); c.moveTo(x0-3,top); c.lineTo(x0-3,bot+3); c.lineTo(x1+3,bot+3); c.lineTo(x1+3,top); c.stroke(); c.strokeStyle='rgba(255,255,255,.65)'; c.lineWidth=1.6; c.stroke();
+    c.strokeStyle='#7fa3ab'; c.lineWidth=4; c.lineCap='round'; c.beginPath(); c.moveTo(x0-8,top); c.lineTo(x0-3,top); c.moveTo(x1+3,top); c.lineTo(x1+8,top); c.stroke(); c.lineCap='butt';
+    c.strokeStyle='rgba(255,255,255,.85)'; c.lineWidth=3; c.beginPath(); c.moveTo(x0+7,top+10); c.lineTo(x0+7,bot-10); c.stroke();
+  },
+  /* 피스톤 판: 아랫면이 y */
+  pistV(c,x0,x1,y){ c.fillStyle=A.lg(c,x0,0,x1,0,['#5f7a82','#dfe8ea','#8fa5ab','#4c646b']); A.rr(c,x0+1,y-13,x1-x0-2,13,2); c.fill(); c.strokeStyle='#33474d'; c.lineWidth=1.2; c.stroke(); c.fillStyle='#33474d'; c.fillRect(x0+1,y-8,x1-x0-2,2.4); }
+};
+const curveCanvas=document.getElementById('curveCanvas');
+const cw=640, ch=640, SCH=270;     /* 위쪽 SCH 만큼은 가열 장치 그림, 아래가 그래프 */
+const cctx=A.hi(curveCanvas,cw,ch);
+const PADL=88, PADR=26, PADT=SCH+28, PADB=64;
 const MONO='"IBM Plex Mono","SFMono-Regular",Consolas,monospace';
 function toPxC(t,T){
   const x=PADL+(t/TOTAL_T)*(cw-PADL-PADR);
@@ -351,10 +434,48 @@ function fromPxC(px,py){
   return [t,T];
 }
 let readings=[];
+/* 마지막으로 읽은 순간, 용기 속 물질의 모습 (아직 안 읽었으면 가열 전 고체) */
+function drawApparatus(sub, key){
+  const c=cctx, tot=curTotal(), mine=readings.filter(r=>r.key===key && r.mf===massF), last=mine.length?mine[mine.length-1]:null;   /* 지금 고른 물질·양으로 읽은 것만 */
+  const t=last?last.t:0, mf=last&&last.mf!=null?last.mf:massF, T=last?last.T:startTemp, u=Math.min(1,t/(TOTAL_T*mf));
+  const e1=0.12, e2=0.28, e3=0.52, e4=0.88;                       /* curveTemp 의 구간 비율과 같다 */
+  const melt=Math.max(0,Math.min(1,(u-e1)/(e2-e1))), boil=Math.max(0,Math.min(1,(u-e3)/(e4-e3)));
+  A.bench(c,cw,SCH,SCH-34);
+  const cx=230, by=SCH-68, hw=62, h=150;
+  /* 전기 가열기 */
+  A.sh(c,cx,SCH-14,120,7);
+  c.fillStyle=A.lg(c,0,by+4,0,SCH-16,['#f1f5f5','#aebcbd','#83969a']); A.rr(c,cx-108,by+8,216,44,8); c.fill();
+  c.fillStyle='#33474d'; A.rr(c,cx-84,by+2,168,9,4); c.fill(); c.fillStyle=A.lg(c,cx-70,0,cx+70,0,['rgba(232,90,44,.2)','rgba(240,104,48,.95)','rgba(232,90,44,.2)']); c.fillRect(cx-70,by+4,140,4);
+  c.fillStyle='#33474d'; c.beginPath(); c.arc(cx-91,by+31,9,0,7); c.fill(); A.t(c,'같은 세기로 가열',cx+13,by+38,20,'#173238','center',true);
+  /* 물질: 양(0.5·1·2배)에 비례하는 높이 */
+  const full=58*mf, solidH=full*(1-melt), liqH=full*melt*(1-boil);
+  c.fillStyle='rgba(232,243,246,.55)'; c.fillRect(cx-hw,by-h,hw*2,h);
+  if(u<=e2 && solidH+liqH>0 && melt<1){
+    const s=29, n=Math.round(4*2*mf), k=Math.cbrt(Math.max(0.04,1-melt));
+    if(liqH>0){ c.fillStyle='rgba(150,205,225,.85)'; c.fillRect(cx-hw,by-liqH,hw*2,liqH); }
+    for(let i=0;i<n;i++){ const x=cx-46+(i%4)*31, w=s*k, y=Math.min(by-w/2, by-15-Math.floor(i/4)*29*(1-melt)-(liqH>0?Math.min(liqH*0.7,liqH):0)); A.rr(c,x-w/2,y-w/2,w,w,5); c.fillStyle=A.lg(c,x-w/2,y-w/2,x+w/2,y+w/2,['#ffffff','#dcebf0','#a9c8d3']); c.fill(); c.strokeStyle='#8fb0bb'; c.lineWidth=1.4; c.stroke(); }
+  } else if(liqH>0.5){
+    c.fillStyle=A.lg(c,0,by-liqH,0,by,['#c6e5f0','#8cc6dc']); c.fillRect(cx-hw,by-liqH,hw*2,liqH); c.fillStyle='rgba(255,255,255,.85)'; c.fillRect(cx-hw,by-liqH,hw*2,2.5);
+    if(boil>0) for(let i=0;i<16;i++){ const q=(i*37%100)/100, y=by-4-q*(liqH-8); if(liqH>10){ c.beginPath(); c.arc(cx-52+(i*29)%106,y,2.5+(i%3)*1.4,0,7); c.fillStyle='rgba(255,255,255,.75)'; c.fill(); c.strokeStyle='rgba(80,140,165,.8)'; c.lineWidth=1.2; c.stroke(); } }
+  }
+  if(u>e3) for(let i=0;i<9;i++){ const x=cx-50+(i*41)%100, y=by-liqH-12-(i*23)%Math.max(14,h-liqH-6), a=0.16+0.2*Math.min(1,boil*3); c.fillStyle=A.rg(c,x,y,20,['rgba(150,180,192,'+a.toFixed(2)+')','rgba(150,180,192,0)']); c.beginPath(); c.arc(x,y,20,0,7); c.fill(); }
+  /* 비커 */
+  c.strokeStyle='#7fa3ab'; c.lineWidth=5; c.lineJoin='round'; c.beginPath(); c.moveTo(cx-hw-10,by-h-4); c.quadraticCurveTo(cx-hw-3,by-h,cx-hw-3,by-h+10); c.lineTo(cx-hw-3,by-8); c.quadraticCurveTo(cx-hw-3,by+1,cx-hw+7,by+1); c.lineTo(cx+hw-7,by+1); c.quadraticCurveTo(cx+hw+3,by+1,cx+hw+3,by-8); c.lineTo(cx+hw+3,by-h); c.stroke(); c.strokeStyle='rgba(255,255,255,.7)'; c.lineWidth=1.6; c.stroke();
+  c.strokeStyle='rgba(255,255,255,.9)'; c.lineWidth=4; c.beginPath(); c.moveTo(cx-hw+10,by-h+16); c.lineTo(cx-hw+10,by-30); c.stroke();
+  c.strokeStyle='rgba(90,130,142,.75)'; c.lineWidth=2; for(let i=1;i<=4;i++){ const y=by-29*i; c.beginPath(); c.moveTo(cx+hw,y); c.lineTo(cx+hw-(i%2?10:18),y); c.stroke(); }
+  /* 온도계 */
+  A.thermo(c,cx+24,24,by-24,Math.max(0.02,(T-startTemp)/(endTemp-startTemp)),false);
+  /* 설명 */
+  A.t(c,'미지 물질 '+key+' · '+(mf===1?'기준 1배':mf+'배'),344,54,25,'#173238','left',true);
+  A.t(c,last?'읽은 때의 모습':'가열하기 전',344,96,23,'#4a636a','left',false);
+  A.t(c,last?t.toFixed(1)+'초, '+T.toFixed(0).replace('-','−')+' ℃':startTemp.toString().replace('-','−')+' ℃',344,130,25,'#c1443c','left',true);
+}
 function drawCurve(){
   const key=document.getElementById('mysterySelect').value;
   const sub=mysteries[key];
   cctx.clearRect(0,0,cw,ch);
+  drawApparatus(sub,key);
+  cctx.fillStyle='#ffffff'; cctx.fillRect(PADL,PADT,cw-PADL-PADR,ch-PADT-PADB);
   cctx.strokeStyle='#d5e0dc'; cctx.lineWidth=1;
   for(let i=0;i<=5;i++){
     const gx=PADL+i*(cw-PADL-PADR)/5, gy=PADT+i*(ch-PADT-PADB)/5;
@@ -367,28 +488,28 @@ function drawCurve(){
 
   /* tick value labels */
   cctx.fillStyle='#173238';
-  cctx.font='20px '+MONO;
+  cctx.font='500 22px '+A.font;
   cctx.textAlign='center';
   for(let i=0;i<=5;i++){
     const gx=PADL+i*(cw-PADL-PADR)/5;
-    cctx.fillText(((i/5)*TOTAL_T).toFixed(0), gx, ch-PADB+26);
+    cctx.fillText(((i/5)*TOTAL_T).toFixed(0), gx, ch-PADB+25);
   }
   cctx.textAlign='right';
   for(let i=0;i<=5;i++){
     const gy=ch-PADB-i*(ch-PADT-PADB)/5;
     const yv=startTemp+(i/5)*(endTemp-startTemp);
-    cctx.fillText(yv.toFixed(0), PADL-12, gy+7);
+    cctx.fillText(yv.toFixed(0).replace('-','−'), PADL-10, gy+7);
   }
   cctx.textAlign='center';
 
-  cctx.fillStyle='#4a636a'; cctx.font='20px '+MONO;
-  cctx.fillText('시간(s)', PADL+(cw-PADL-PADR)/2, ch-14);
-  cctx.save(); cctx.translate(24,PADT+100); cctx.rotate(-Math.PI/2); cctx.fillText('온도(℃)',0,0); cctx.restore();
+  cctx.fillStyle='#4a636a'; cctx.font='500 22px '+A.font;
+  cctx.fillText('시간(s)', PADL+(cw-PADL-PADR)/2, ch-12);
+  cctx.save(); cctx.translate(24,PADT+(ch-PADT-PADB)/2); cctx.rotate(-Math.PI/2); cctx.fillText('온도(℃)',0,0); cctx.restore();
   cctx.textAlign='left';
 
-  cctx.strokeStyle='#c1443c'; cctx.lineWidth=2.5;
+  cctx.strokeStyle='#c1443c'; cctx.lineWidth=4; cctx.lineJoin='round';
   cctx.beginPath();
-  for(let t=0;t<=TOTAL_T;t+=0.5){
+  for(let t=0;t<=Math.min(TOTAL_T,curTotal());t+=0.5){   /* 가열이 끝나면 선도 끝난다 */
     const T=curveTemp(sub,t,curTotal());
     const [x,y]=toPxC(t,T);
     if(t===0) cctx.moveTo(x,y); else cctx.lineTo(x,y);
@@ -408,9 +529,9 @@ function drawCurve(){
   readings.forEach((r,i)=>{
     const [x,y]=toPxC(r.t,r.T);
     cctx.fillStyle='#2f8f9d';
-    cctx.beginPath(); cctx.arc(x,y,11,0,Math.PI*2); cctx.fill();
+    cctx.beginPath(); cctx.arc(x,y,14,0,Math.PI*2); cctx.fill();
     cctx.strokeStyle='#fff'; cctx.lineWidth=2.5; cctx.stroke();
-    cctx.fillStyle='#fff'; cctx.font='700 15px '+MONO;
+    cctx.fillStyle='#fff'; cctx.font='700 20px '+A.font;
     cctx.textAlign='center'; cctx.textBaseline='middle';
     cctx.fillText(String(i+1), x, y+1);
     cctx.textBaseline='alphabetic'; cctx.textAlign='left';
@@ -433,7 +554,7 @@ curveCanvas.addEventListener('click',(e)=>{
     clickNote.textContent=' — 그래프 안쪽을 클릭해 주세요'; return;
   }
   const [tRaw]=fromPxC(px,py);
-  const t=Math.max(0, Math.min(TOTAL_T, tRaw));
+  const t=Math.max(0, Math.min(TOTAL_T, curTotal(), tRaw));
   const key=document.getElementById('mysterySelect').value;
   /* 클릭한 시각에서 곡선이 실제로 가리키는 온도를 읽는다 */
   const T=curveTemp(mysteries[key], t, curTotal());
