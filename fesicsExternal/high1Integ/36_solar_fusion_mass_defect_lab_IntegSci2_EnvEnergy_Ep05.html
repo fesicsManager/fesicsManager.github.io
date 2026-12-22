@@ -386,6 +386,7 @@ function tableHTML(head, rows, cls){
     '</tr></thead><tbody>' + rows.map(function(r){ return '<tr>' + r.map(function(x){ return '<td>' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
 }
 /* 산점도: series [{color, pts:[{x,y}], hollow}], lines [{k,b,from,to,color,dash} | {h,color,dash}] */
+function ages(ly){ return ly >= 1e8 ? f(ly / 1e8, ly >= 1e10 ? 0 : 1) + '억 년' : Math.round(ly / 1e4).toLocaleString() + '만 년'; }
 function drawScatter(cv, opt){
   var o = fitCanvas(cv), c = o.c, W = o.W, H = o.H;
   if (!W) return;
@@ -467,6 +468,42 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ===== 그림 도구 ===== 장면은 가로 360 기준으로 그리고 화면 폭에 맞춰 통째로 늘리거나 줄인다 */
+var ART=(function(){
+ var TAU=Math.PI*2,FT='"Noto Sans KR",sans-serif',SP={};
+ function hx(h){return [1,3,5].map(function(i){return parseInt(h.substr(i,2),16);});}
+ function mix(a,b,k){k=Math.max(0,Math.min(1,k));var p=hx(a),q=hx(b);return '#'+p.map(function(v,i){return ('0'+Math.round(v+(q[i]-v)*k).toString(16)).slice(-2);}).join('');}
+ function rgba(h,a){return 'rgba('+hx(h).join(',')+','+a.toFixed(3)+')';}
+ function st(g,s){for(var i=0;i<s.length;i+=2)g.addColorStop(s[i],s[i+1]);return g;}
+ function lg(c,x0,y0,x1,y1,s){return st(c.createLinearGradient(x0,y0,x1,y1),s);}
+ function rg(c,x,y,r0,r1,s){return st(c.createRadialGradient(x,y,r0,x,y,r1),s);}
+ function rr(c,x,y,w,h,r){r=Math.max(0,Math.min(r,w/2,h/2));c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath();}
+ function el(c,x,y,a,b,t){c.beginPath();c.ellipse(x,y,Math.max(0,a),Math.max(0,b),t||0,0,TAU);}
+ function fs(c,f,s,w){if(f){c.fillStyle=f;c.fill();}if(s){c.strokeStyle=s;c.lineWidth=w||1.5;c.stroke();}}
+ function ln(c,p,col,w,dash){c.strokeStyle=col;c.lineWidth=w||1.5;c.setLineDash(dash||[]);c.beginPath();for(var i=0;i<p.length;i+=2)i?c.lineTo(p[i],p[i+1]):c.moveTo(p[i],p[i+1]);c.stroke();c.setLineDash([]);}
+ function poly(c,p){c.beginPath();for(var i=0;i<p.length;i+=2)i?c.lineTo(p[i],p[i+1]):c.moveTo(p[i],p[i+1]);c.closePath();}
+ /* 글: size 기본 14, max 를 넘으면 줄이고, halo 는 바탕색 테두리 */
+ function tx(c,s,x,y,o){o=o||{};var z=o.size||14;s=String(s);c.font=(o.bold?'700 ':'')+z+'px '+FT;var w=c.measureText(s).width;
+  if(o.max&&w>o.max){z=Math.max(11,z*o.max/w);c.font=(o.bold?'700 ':'')+z+'px '+FT;w=c.measureText(s).width;}
+  c.textAlign=o.align||'left';c.textBaseline='alphabetic';if(o.halo){c.lineJoin='round';c.strokeStyle=o.halo===true?'rgba(255,255,255,.92)':o.halo;c.lineWidth=4;c.strokeText(s,x,y);}
+  c.fillStyle=o.color||'#1f2d33';c.fillText(s,x,y);c.textAlign='left';return w;}
+ function tw(c,s,z,b){c.font=(b?'700 ':'')+(z||14)+'px '+FT;return c.measureText(s).width;}
+ function wrap(c,s,x,y,mw,o,lh){o=o||{};var l='',out=[];String(s).replace(/ × 10/g,'\u00a0×\u00a010').split(' ').forEach(function(w){var t=l?l+' '+w:w;if(l&&tw(c,t,o.size,o.bold)>mw){out.push(l);l=w;}else l=t;});out.push(l);out.forEach(function(q,i){tx(c,q,x,y+i*(lh||20),o);});return y+out.length*(lh||20);}
+ /* 이름표: 둥근 흰 바탕 위 글 */
+ function chip(c,s,x,y,o){o=o||{};var z=o.size||14,w=tw(c,s,z,o.bold)+12,a=o.align||'left',x0=a==='right'?x-w:a==='center'?x-w/2:x;rr(c,x0,y-z*.5-5,w,z+10,6);fs(c,o.bg||'rgba(255,255,255,.93)',o.line||'#c3d0cd',1);tx(c,s,x0+6,y+z*.36,{size:z,bold:o.bold,color:o.color});return [x0,y-z*.5-5,w,z+10];}
+ function sh(c,x,y,a,b){c.fillStyle='rgba(31,45,51,.13)';el(c,x,y,a*1.12,b*1.25);c.fill();el(c,x,y,a*.95,b);c.fill();}
+ /* 한 번 그린 그림을 저장해 다시 쓴다. (0,0) 이 가운데 */
+ function sprite(c,key,w,h,x,y,fn,al){var s=SP[key];if(!s){s=SP[key]=document.createElement('canvas');s.width=Math.ceil(w*4);s.height=Math.ceil(h*4);var q=s.getContext('2d');q.scale(4,4);q.translate(w/2,h/2);q.lineJoin=q.lineCap='round';fn(q);}
+  if(al!=null){c.save();c.globalAlpha*=Math.max(0,Math.min(1,al));}c.drawImage(s,x-w/2,y-h/2,w,h);if(al!=null)c.restore();}
+ function ball(c,x,y,r,col,al){sprite(c,'b'+col+r,r*2+2,r*2+2,x,y,function(q){var g=st(q.createRadialGradient(-r*.35,-r*.4,r*.05,0,0,r),[0,mix(col,'#ffffff',.85),.35,mix(col,'#ffffff',.28),.8,col,1,mix(col,'#101820',.35)]);el(q,0,0,r,r);q.fillStyle=g;q.fill();},al);}
+ function arr(c,x1,y1,x2,y2,col,w){w=w||2;var a=Math.atan2(y2-y1,x2-x1),h=Math.min(5+w*1.7,Math.hypot(x2-x1,y2-y1)*.9);c.strokeStyle=c.fillStyle=col;c.lineWidth=w;c.lineCap='butt';c.beginPath();c.moveTo(x1,y1);c.lineTo(x2-h*.8*Math.cos(a),y2-h*.8*Math.sin(a));c.stroke();c.beginPath();c.moveTo(x2,y2);c.lineTo(x2-h*Math.cos(a-.5),y2-h*Math.sin(a-.5));c.lineTo(x2-h*Math.cos(a+.5),y2-h*Math.sin(a+.5));c.closePath();c.fill();}
+ /* 가로 360, 세로 HD 장면을 캔버스 가운데에 맞춘다. L·R·T·B 는 바탕을 칠할 바깥 끝 */
+ function fit(c,W0,H0,HD){var k=Math.min(W0/360,H0/HD),ox=(W0-360*k)/2,oy=(H0-HD*k)/2;c.translate(ox,oy);c.scale(k,k);c.lineJoin='round';return {W:360,H:HD,L:-ox/k-1,R:360+ox/k+1,T:-oy/k-1,B:HD+oy/k+1};}
+ function sci(v,d){if(!v)return '0';var e=Math.floor(Math.log10(Math.abs(v))),m=(v/Math.pow(10,e)).toFixed(d==null?2:d);if(Math.abs(+m)>=10){e++;m=(v/Math.pow(10,e)).toFixed(d==null?2:d);}return m+' × 10'+String(e).split('').map(function(q){return q==='-'?'⁻':'⁰¹²³⁴⁵⁶⁷⁸⁹'[+q];}).join('');}
+ /* 실험대 바탕 */
+ function room(c,o,yb,a,b,d){c.fillStyle=lg(c,0,o.T,0,yb,[0,a||'#f6faf9',1,b||'#e3eeec']);c.fillRect(o.L,o.T,o.R-o.L,yb-o.T);c.fillStyle=lg(c,0,yb,0,o.B,d||[0,'#dfe6e3',1,'#cbd6d2']);c.fillRect(o.L,yb,o.R-o.L,o.B-yb);c.fillStyle='rgba(255,255,255,.9)';c.fillRect(o.L,yb,o.R-o.L,2);c.fillStyle='rgba(31,45,51,.16)';c.fillRect(o.L,yb+2,o.R-o.L,1.5);}
+ return {TAU:TAU,mix:mix,rgba:rgba,lg:lg,rg:rg,rr:rr,el:el,fs:fs,ln:ln,poly:poly,tx:tx,tw:tw,wrap:wrap,chip:chip,sh:sh,sprite:sprite,ball:ball,arr:arr,fit:fit,sci:sci,room:room};
+})();
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 
@@ -474,7 +511,7 @@ var C2 = 8.98755e16, LSUN = 3.846e26, MSUN = 1.989e30, YR = 3.156e7;
 var MASS = [0.5, 1, 2, 10];
 var LIFEQ = ['더 길다', '더 짧다', '거의 같다'];
 return {
-  sceneHeight: function (w){ return w < 500 ? 590 : 460; },   /* 좁은 화면: 결과 글을 별 아래에 줄 바꿔 씀 */
+  sceneHeight: function (w){ return Math.min(640, Math.round(474 * w / 360)); },
   minRec: 4,
   get idle(){
     var M = (typeof p.m === 'number') ? MASS[p.m] : null;
@@ -505,73 +542,75 @@ return {
       dmT:dm / 1000, dhT:dh / 1000, checkE:dm * C2};
   },
   draw: function(c, W, H, p, r, tau){
-    var R = 40 + Math.log(MASS[p.m] + 1) * 34;
-    var cx = Math.max(R + 8, Math.min(210, W * 0.26)), cy = 200;   /* 큰 별이 왼쪽 밖으로 잘리지 않게 */
-    // 별
-    var grd = c.createRadialGradient(cx, cy, R * 0.2, cx, cy, R);
-    grd.addColorStop(0, '#FFF3C4'); grd.addColorStop(0.6, '#F7C14B'); grd.addColorStop(1, '#E08A2E');
-    c.fillStyle = grd; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.fill();
-    if (r){
-      for (var i = 0; i < 14; i++){
-        var ang = i * Math.PI * 2 / 14 + tau * 0.5, len = R + 14 + 14 * ((tau + i / 14) % 1);
-        seg(c, cx + Math.cos(ang) * (R + 6), cy + Math.sin(ang) * (R + 6), cx + Math.cos(ang) * len, cy + Math.sin(ang) * len, 'rgba(216,142,4,.6)', 2);
-      }
-    }
-    txt(c, f(MASS[p.m], 1) + ' M☉', cx, cy + 6, {align:'center', bold:true, color:'#6E4A1E'});
-    /* 큰 별이면 아래 결과 글과 겹치므로 별 위쪽에 씀 */
-    txt(c, '별 중심의 핵융합', cx, cy + R + 34 > H - 130 ? cy - R - 30 : cy + R + 34, {align:'center', color:'#4A5868'});
-    // 반응식
-    var rx = cx + R + 60;
-    if (rx < W - 260){
-      txt(c, '4 ¹H → ⁴He + 에너지', rx, 120, {bold:true, color:'#2B5FA3'});
-      txt(c, '질량의 0.7 %가 사라져 빛이 돼요', rx, 150, {color:'#4A5868'});
-      if (r){
-        txt(c, '초당 질량 결손', rx, 194, {color:'#4A5868'});
-        meter(c, rx, 204, Math.min(230, W - rx - 12), f(r.dm * tau / 1e9, 2) + ' × 10⁹ kg');
-        txt(c, '초당 수소 소모', rx, 266, {color:'#4A5868'});
-        meter(c, rx, 276, Math.min(230, W - rx - 12), f(r.dh * tau / 1e11, 2) + ' × 10¹¹ kg');
-      }
-    }
-    if (!r){ txt(c, '별의 질량이 클수록 훨씬 밝게 빛나요.', 20, H - 18, {color:'#4A5868'}); return; }
-    if (tau < 1) return;
-    if (W < 500){
-      var ny = 384, nw = function(s, sz, bold, col){ c.font = (bold ? '700 ' : '') + sz + 'px ' + FONT; c.fillStyle = col; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
-        var ws = String(s).split(' '), cur = '';
-        ws.forEach(function(w){ var t = cur ? cur + ' ' + w : w; if (cur && c.measureText(t).width > W - 32){ c.fillText(cur, 16, ny); ny += sz + 5; cur = w; } else cur = t; });
-        if (cur){ c.fillText(cur, 16, ny); ny += sz + 5; } ny += 10; };
-      nw('밝기 L = ' + r.L.toExponential(2) + ' W (태양의 ' + f(r.Lrel, 1) + '배)', 16, true, '#D98E04');
-      nw('E = mc² 확인: ' + r.dm.toExponential(2) + ' kg × c² = ' + r.checkE.toExponential(2) + ' J — 1초 동안 낸 에너지와 같아요.', 14, false, '#1E2833');
-      nw('수명 약 ' + (r.lifeYr / 1e9).toFixed(2) + '십억 년 (태양의 ' + (r.lifeRel < 0.095 ? f(r.lifeRel, 3) : f(r.lifeRel, 2)) + '배)', 16, true, '#2E9E78');
-      return;
-    }
-    var yy = H - 104;
-    txt(c, '밝기 L = ' + r.L.toExponential(2) + ' W (태양의 ' + f(r.Lrel, 1) + '배)', 20, yy, {bold:true, color:'#D98E04'});
-    txt(c, 'E = mc² 확인: ' + r.dm.toExponential(2) + ' kg × c² = ' + r.checkE.toExponential(2) + ' J — 1초 동안 낸 에너지와 같아요.', 20, yy + 30, {});
-    txt(c, '수명 약 ' + (r.lifeYr / 1e9).toFixed(2) + '십억 년 (태양의 ' + (r.lifeRel < 0.095 ? f(r.lifeRel, 3) : f(r.lifeRel, 2)) + '배)', 20, H - 14,
-      {bold:true, color:'#2E9E78'});
+    var A = ART; c.save();
+    var o = A.fit(c, W, H, 474), M = MASS[p.m], R = [38, 52, 64, 88][p.m], cx = 102, cy = 138, PB = 282, t = r ? tau : 0, i;
+    var col = ['#f0824a', '#ffcf4d', '#eef3ff', '#8db2ff'][p.m], dk = ['#b5401f', '#e07a1c', '#a9bfe8', '#3f6fd6'][p.m];
+    c.fillStyle = A.lg(c, 0, o.T, 0, PB, [0, '#0f1830', .6, '#1b2a4c', 1, '#2a3a60']); c.fillRect(o.L, o.T, o.R - o.L, PB - o.T);
+    for (i = 0; i < 90; i++){ var sx = Math.sin(i * 91.7) * 43758.5, sy = Math.sin(i * 47.3) * 24634.6; c.fillStyle = 'rgba(255,255,255,' + (.25 + (i % 5) * .12) + ')'; A.el(c, o.L + (sx - Math.floor(sx)) * (o.R - o.L), o.T + (sy - Math.floor(sy)) * (PB - o.T), .5 + (i % 3) * .4, .5 + (i % 3) * .4); c.fill(); }
+    /* 코로나와 별: 질량이 클수록 크고 푸르고 밝다 */
+    var gR = R * (1.35 + p.m * .12);
+    c.fillStyle = A.rg(c, cx, cy, R * .8, gR, [0, A.rgba(col, r ? .85 : .6), .5, A.rgba(col, .25), 1, A.rgba(col, 0)]); A.el(c, cx, cy, gR, gR); c.fill();
+    if (r) for (i = 0; i < 18; i++){ var a = i * A.TAU / 18, q = (tau * 2 + i * .37) % 1, r0 = R + 5 + q * 12; A.ln(c, [cx + r0 * Math.cos(a), cy + r0 * Math.sin(a), cx + (r0 + 9) * Math.cos(a), cy + (r0 + 9) * Math.sin(a)], A.rgba(col, .9 - q * .6), 2.2); }
+    A.sprite(c, 'star' + p.m, 200, 200, cx, cy, function(q){ var k;
+      A.el(q, 0, 0, R, R); q.save(); q.clip(); q.fillStyle = A.rg(q, -R * .25, -R * .25, R * .1, R * 1.25, [0, '#ffffff', .3, A.mix(col, '#ffffff', .35), .7, col, 1, dk]); q.fillRect(-R, -R, 2 * R, 2 * R);
+      for (k = 0; k < 90; k++){ var an = k * 2.399963, d = R * Math.sqrt((k + .5) / 90), f1 = Math.cos(d / R * 1.45); q.fillStyle = k % 2 ? 'rgba(255,255,255,.13)' : A.rgba(dk, .16); A.el(q, d * Math.cos(an), d * Math.sin(an), R * .085, R * .085 * (.45 + f1 * .55), an); q.fill(); }
+      if (p.m < 2) [[-.45, -.38, .07], [.5, .42, .055], [.36, -.55, .045]].forEach(function(s){ q.fillStyle = A.rgba(dk, .5); A.el(q, s[0] * R, s[1] * R, s[2] * R * 1.7, s[2] * R * 1.2); q.fill(); q.fillStyle = 'rgba(70,24,8,.7)'; A.el(q, s[0] * R, s[1] * R, s[2] * R * .9, s[2] * R * .65); q.fill(); });
+      q.fillStyle = A.rg(q, 0, 0, R * .75, R, [0, A.rgba(dk, 0), 1, A.rgba(dk, .55)]); q.fillRect(-R, -R, 2 * R, 2 * R); q.restore(); });
+    /* 중심핵과 확대 그림 */
+    var ix = 270, iy = 118, ir = 58, kr = R * .27;
+    A.ln(c, [cx + kr * .4, cy - kr, ix - 22, iy - ir + 4], 'rgba(255,255,255,.55)', 1.2, [4, 3]); A.ln(c, [cx + kr * .4, cy + kr, ix - 22, iy + ir - 4], 'rgba(255,255,255,.55)', 1.2, [4, 3]);
+    A.el(c, cx, cy, kr, kr); A.fs(c, A.rg(c, cx, cy, 1, kr, [0, '#ffffff', 1, 'rgba(255,240,190,.6)']), '#b4531c', 1.3);
+    A.el(c, ix, iy, ir, ir); A.fs(c, A.rg(c, ix, iy, 4, ir, [0, '#fff3c0', .55, '#f6a63c', 1, '#a63b17']), '#ffe3a6', 2);
+    c.save(); A.el(c, ix, iy, ir - 1, ir - 1); c.clip();
+    var u = r ? Math.min(1, tau * 1.6) : 0, D = 34 - 27 * u;
+    if (u >= 1) for (i = 0; i < 10; i++){ var b = i * A.TAU / 10; A.ln(c, [ix + 19 * Math.cos(b), iy + 19 * Math.sin(b), ix + 36 * Math.cos(b), iy + 36 * Math.sin(b)], '#fffbe6', 2.6); }
+    for (i = 0; i < 4; i++){ var g = i * Math.PI / 2 + Math.PI / 4 + u * 2, x = ix + D * Math.cos(g), y = iy + D * Math.sin(g), nu = u >= 1 && i % 2;
+      A.ball(c, x, y, u >= 1 ? 9 : 10.5, nu ? '#8b9aa0' : '#d0483e'); if (!nu) A.tx(c, u >= 1 ? '+' : '¹H', x, y + 4.5, {size:12, bold:true, color:'#fff', align:'center'});
+      if (!r) A.arr(c, ix + 20 * Math.cos(g), iy + 20 * Math.sin(g), ix + 8 * Math.cos(g), iy + 8 * Math.sin(g), '#7a2410', 2); }
+    c.restore();
+    A.tx(c, '별 중심의 핵융합', ix, 44, {size:14, bold:true, align:'center', color:'#ffe9b0'});
+    A.tx(c, '4 ¹H → ⁴He + 에너지', ix, 200, {size:15, bold:true, align:'center', color:'#ffffff'});
+    A.tx(c, '질량의 0.7 %가 사라져', ix, 222, {size:13, align:'center', color:'#cfdcf2'}); A.tx(c, '빛이 돼요', ix, 239, {size:13, align:'center', color:'#cfdcf2'});
+    A.tx(c, f(M, 1) + ' M☉', cx, cy + R + 32, {size:17, bold:true, align:'center', color:'#ffffff'});
+    /* 결과 칸 */
+    c.fillStyle = '#f6f8f7'; c.fillRect(o.L, PB, o.R - o.L, o.B - PB);
+    A.tx(c, '별의 질량 중 태울 수 있는 수소', 14, 304, {size:13, color:'#4f6168'}); A.tx(c, p.p + ' %', 346, 304, {size:14, bold:true, align:'right', color:'#a8620f'});
+    A.rr(c, 14, 311, 332, 13, 6); A.fs(c, '#dfe7e5', '#9fb3b8', 1); A.rr(c, 14, 311, 332 * p.p / 100, 13, 5); A.fs(c, A.lg(c, 0, 311, 0, 324, [0, '#ffc777', 1, '#d9771c']), '#8a4a10', 1);
+    if (!r){ A.tx(c, '별의 질량이 클수록 훨씬 밝게 빛나요.', 180, 362, {size:15, align:'center', color:'#4A5868'});
+      for (i = 0; i < 4; i++){ var X = 62 + i * 79, z = [9, 13, 17, 25][i]; if (i === p.m){ A.rr(c, X - 33, 378, 66, 84, 10); A.fs(c, '#e4eef0', '#2f8f9d', 1.6); } var cc = ['#f0824a', '#ffcf4d', '#dfe8fb', '#8db2ff'][i], d2 = ['#b5401f', '#e07a1c', '#8fa8d8', '#3f6fd6'][i];
+        A.el(c, X, 411, z, z); A.fs(c, A.rg(c, X - z * .3, 411 - z * .3, 1, z * 1.2, [0, '#ffffff', .4, cc, 1, d2]), d2, 1); A.tx(c, f(MASS[i], 1) + ' M☉', X, 455, {size:13, align:'center', bold:i === p.m}); }
+      c.restore(); return; }
+    var mv = function(v){ return v > 0 ? A.sci(v, 2) + ' kg' : '0 kg'; };
+    [['초당 질량 결손', r.dm, 14, '#b3483f'], ['초당 수소 소모', r.dh, 184, '#23707b']].forEach(function(m){ A.rr(c, m[2], 333, 162, 42, 7); A.fs(c, '#ffffff', '#c3d0cd', 1); A.tx(c, m[0], m[2] + 9, 349, {size:12.5, color:'#4f6168'}); A.tx(c, mv(m[1] * t), m[2] + 9, 368, {size:15, bold:true, color:m[3]}); });
+    if (tau < 1){ c.restore(); return; }
+    var ls = ages(r.lifeYr);
+    A.tx(c, '밝기 L = ' + A.sci(r.L, 2) + ' W (태양의 ' + f(r.Lrel, r.Lrel < 1 ? 2 : 1) + '배)', 14, 397, {size:14.5, bold:true, color:'#a8620f', max:332});
+    A.wrap(c, 'E = mc² 확인: ' + A.sci(r.dm, 2) + ' kg × c² = ' + A.sci(r.checkE, 2) + ' J — 1초 동안 낸 에너지와 같아요.', 14, 419, 332, {size:13}, 18);
+    A.tx(c, '수명 약 ' + ls + ' (태양의 ' + (r.lifeRel < 0.095 ? f(r.lifeRel, 3) : f(r.lifeRel, 2)) + '배)', 14, 462, {size:15, bold:true, color:'#22795c', max:332});
+    c.restore();
   },
   stats: function(p, r){
-    return [['별의 질량', f(r.M, 1) + ' M☉ = ' + (r.M * MSUN).toExponential(2) + ' kg'],
-      ['밝기 L', r.L.toExponential(3) + ' W', PAL[6]], ['태양 대비 밝기', f(r.Lrel, 2) + '배'],
-      ['초당 질량 결손', r.dm.toExponential(3) + ' kg/s', PAL[4]],
+    return [['별의 질량', f(r.M, 1) + ' M☉ = ' + ART.sci((r.M * MSUN), 2) + ' kg'],
+      ['밝기 L', ART.sci(r.L, 3) + ' W', PAL[6]], ['태양 대비 밝기', f(r.Lrel, 2) + '배'],
+      ['초당 질량 결손', ART.sci(r.dm, 3) + ' kg/s', PAL[4]],
       ['초당 질량 결손(톤)', Math.round(r.dmT / 1e4).toLocaleString() + ' 만 t/s'],
-      ['초당 수소 → 헬륨', r.dh.toExponential(3) + ' kg/s', PAL[0]],
-      ['E = mc² 검산', r.checkE.toExponential(3) + ' J (1초분 에너지)'],
+      ['초당 수소 → 헬륨', ART.sci(r.dh, 3) + ' kg/s', PAL[0]],
+      ['E = mc² 검산', ART.sci(r.checkE, 3) + ' J (1초분 에너지)'],
       ['태울 수 있는 수소', f(r.frac * 100, 0) + ' %'],
-      ['쓸 수 있는 에너지', r.E.toExponential(3) + ' J'],
-      ['수명', (r.lifeYr / 1e9).toFixed(2) + ' 십억 년', PAL[1]],
+      ['쓸 수 있는 에너지', ART.sci(r.E, 3) + ' J'],
+      ['수명', ages(r.lifeYr), PAL[1]],
       ['태양 대비 수명', f(r.lifeRel, 3) + '배'],
       ['내 예상', LIFEQ[r.q], PAL[3]],
       ['실제', LIFEQ[r.ans] + ' (태양의 ' + f(r.lifeRel, 3) + '배)', PAL[3]],
       ['채점', r.qOk ? '맞음 ✔' : '아쉬움 ✘', r.qOk ? PAL[1] : PAL[4]]];
   },
-  columns: ['질량 (M☉)', '수소 비율 (%)', '밝기 (W)', '태양 대비 밝기', '질량 결손 (kg/s)', '수소 소모 (kg/s)', '수명 (십억 년)', '내 예상', '실제', '채점'],
+  columns: ['질량 (M☉)', '수소 비율 (%)', '밝기 (W)', '태양 대비 밝기', '질량 결손 (kg/s)', '수소 소모 (kg/s)', '수명 (억 년)', '내 예상', '실제', '채점'],
   record: function(p, r){
     return {M:r.M, frac:r.frac, L:r.L, Lrel:r.Lrel, dm:r.dm, dh:r.dh, life:r.lifeYr / 1e9, lifeRel:r.lifeRel,
       q:r.q, ans:r.ans, qOk:r.qOk};
   },
-  row: function(d){ return [f(d.M, 1), f(d.frac * 100, 0), d.L.toExponential(2), f(d.Lrel, 2), d.dm.toExponential(2),
-    d.dh.toExponential(2), (d.life).toFixed(2),
+  row: function(d){ return [f(d.M, 1), f(d.frac * 100, 0), ART.sci(d.L, 2), f(d.Lrel, 2), ART.sci(d.dm, 2),
+    ART.sci(d.dh, 2), f(d.life * 10, d.life < 1 ? 2 : 1),
     d.q == null ? '—' : LIFEQ[d.q], d.ans == null ? '—' : LIFEQ[d.ans], d.q == null ? '—' : (d.qOk ? '맞음' : '아쉬움')]; },
   verify: function(rec, box){
     box.innerHTML = '<div class="vgrid">' +
@@ -596,13 +635,13 @@ return {
       r2.push('<li>직선의 기울기 <b>' + f(L2.k, 2) + '</b> — 수명 ∝ M ÷ M³·⁵ = M<sup>−2.5</sup>예요.</li>');
     } else r2.push('<li>별의 질량을 2가지 이상 바꿔 기록해 보세요.</li>');
     var hv = rec.slice().sort(function(a, b){ return b.M - a.M; })[0];
-    r2.push('<li>내 기록 중 가장 무거운 ' + f(hv.M, 1) + ' M☉ 별의 수명은 <b>' + (hv.life).toFixed(3) + ' 십억 년</b>이에요.</li>');
+    r2.push('<li>내 기록 중 가장 무거운 ' + f(hv.M, 1) + ' M☉ 별의 수명은 <b>' + ages(hv.life * 1e9) + '</b>이에요.</li>');
     r2.push('<li>연료는 많지만 <b>훨씬 빨리</b> 써요. 큰 차가 기름통이 커도 연비가 나빠 금방 비는 것과 같아요.</li>');
     $('ro2').innerHTML = r2.join('');
     var seen = {}, rows = [];
     rec.forEach(function(d){ if (seen[d.M]) return; seen[d.M] = 1;
-      rows.push([f(d.M, 1) + ' M☉', d.L.toExponential(2) + ' W', d.dm.toExponential(2) + ' kg',
-        (d.dm * C2).toExponential(2) + ' J', d.dh.toExponential(2) + ' kg']); });
+      rows.push([f(d.M, 1) + ' M☉', ART.sci(d.L, 2) + ' W', ART.sci(d.dm, 2) + ' kg',
+        ART.sci((d.dm * C2), 2) + ' J', ART.sci(d.dh, 2) + ' kg']); });
     rows.sort(function(a, b){ return parseFloat(a[0]) - parseFloat(b[0]); });
     $('ro3').innerHTML = tableHTML(['질량', '밝기(1초당 에너지)', '1초당 사라진 질량 m', 'm × c²', '1초당 수소 소모'], rows, 'wrap') +
       '<p class="note">세 번째 칸에 c² = 9 × 10¹⁶을 곱하면 두 번째 칸과 같아요. c²가 워낙 커서 <b>1 g만 사라져도 9 × 10¹³ J</b>이 나와요. 4인 가구가 한 달에 300 kWh(약 1.08 × 10⁹ J)를 쓴다고 하면 <b>약 8만 가구의 한 달치</b>예요.</p>';
