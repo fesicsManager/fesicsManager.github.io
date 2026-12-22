@@ -57,7 +57,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:14px;
 h2{font-size:17px;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 p{font-size:14.5px;margin:9px 0}
 .small{font-size:13px;color:var(--muted)}
-canvas{width:100%;display:block;border-radius:10px;background:#0f141b;
+canvas{width:100%;display:block;border-radius:10px;background:#fbf8f1;
   border:1px solid var(--line);margin-bottom:12px}
 .row{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:10px 0}
 .row label{font-size:13px;font-weight:600;min-width:104px}
@@ -212,6 +212,156 @@ td.num{font-variant-numeric:tabular-nums}
 
 <script>
 "use strict";
+
+/* ===== 그리기 도구 (261222): 화면 폭에 맞춘 좌표, 입체 물체, 밝은 그래프 =====
+   좌표는 화면 폭 그대로 쓰고, 폭이 340 보다 좁으면 그림째 줄여 글자가 겹치지 않게 한다. */
+const FX = (() => {
+  const F = '"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif';
+  const SUP = {'-':'⁻','0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'};
+  const sup = n => String(n).replace(/[-0-9]/g, ch => SUP[ch]);
+  function sci(v, d){                              // 1.23e-5 대신 1.23 × 10⁻⁵
+    if(!isFinite(v)) return '—';
+    if(v === 0) return '0';
+    let e = Math.floor(Math.log10(Math.abs(v))), m = (v/Math.pow(10, e)).toFixed(d);
+    if(Math.abs(parseFloat(m)) >= 10){ e++; m = (v/Math.pow(10, e)).toFixed(d); }
+    m = m.replace('-', '−');
+    return e === 0 ? m : m + ' × 10' + sup(e);
+  }
+  const num = (v, d) => { const s = v.toFixed(d); return (/^-0\.?0*$/.test(s) ? s.slice(1) : s).replace('-', '−'); };
+  const rgb = h => [1,3,5].map(i => parseInt(h.substr(i, 2), 16));
+  const mix = (a, b, f) => { const A = rgb(a), B = rgb(b); return '#' + A.map((v,i) => Math.round(v + (B[i]-v)*f).toString(16).padStart(2, '0')).join(''); };
+  const lite = (h, f) => mix(h, '#ffffff', f), dark = (h, f) => mix(h, '#14181f', f);
+  const alpha = (h, a) => 'rgba(' + rgb(h).join(',') + ',' + a + ')';
+
+  function fit(cv, hf){
+    const cw = cv.clientWidth || cv.__cw || 340; cv.__cw = cw;
+    const W = Math.max(340, cw), H = Math.round(typeof hf === 'function' ? hf(W) : hf);
+    const d = Math.min(2, Math.max(1, window.devicePixelRatio || 1))*cw/W;
+    const pw = Math.round(W*d), ph = Math.round(H*d);
+    if(cv.width !== pw || cv.height !== ph){ cv.width = pw; cv.height = ph; }
+    const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, W, H);
+    c.globalAlpha = 1; c.setLineDash([]); c.lineCap = 'round'; c.lineJoin = 'round';
+    cv.__W = W; cv.__H = H;
+    return { c:c, W:W, H:H };
+  }
+  const at = (cv, ev) => { const r = cv.getBoundingClientRect(), k = (cv.__W || 340)/r.width; return { x:(ev.clientX - r.left)*k, y:(ev.clientY - r.top)*k }; };
+  function onResize(fn){ let w = window.innerWidth; window.addEventListener('resize', () => { if(window.innerWidth === w) return; w = window.innerWidth; fn(); }); }
+
+  const store = new Map();
+  function cached(key, w, h, paint){               // 잘 안 바뀌는 그림은 한 번만 그려 둔다
+    let o = store.get(key);
+    if(!o){
+      if(store.size > 90) store.clear();
+      o = document.createElement('canvas'); o.width = Math.ceil(w*2); o.height = Math.ceil(h*2);
+      const c = o.getContext('2d'); c.scale(2, 2); c.lineCap = 'round'; c.lineJoin = 'round'; paint(c, w, h); store.set(key, o);
+    }
+    return o;
+  }
+  const put = (c, key, x, y, w, h, paint) => c.drawImage(cached(key + '|' + w + '|' + h, w, h, paint), x, y, w, h);
+  const rnd = i => { const s = Math.sin(i*127.1 + 311.7)*43758.5453; return s - Math.floor(s); };
+
+  function box(c, x, y, w, h, r){ r = Math.min(r, w/2, h/2); c.beginPath(); c.moveTo(x+r, y); c.arcTo(x+w, y, x+w, y+h, r); c.arcTo(x+w, y+h, x, y+h, r); c.arcTo(x, y+h, x, y, r); c.arcTo(x, y, x+w, y, r); c.closePath(); }
+  function txt(c, s, x, y, o){
+    o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 13) + 'px ' + F;
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if(o.halo !== false){ c.lineJoin = 'round'; c.lineWidth = 3.5; c.strokeStyle = o.halo || 'rgba(255,253,248,.9)'; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#2b2b2b'; c.fillText(s, x, y);
+    return c.measureText(s).width;
+  }
+  /* 글 상자: lines = 글 또는 [글, 색] */
+  function note(c, lines, x, y, o){
+    o = o || {}; const sz = o.size || 13, lh = sz + 5; let w = 0;
+    c.font = (o.bold ? '700 ' : '') + sz + 'px ' + F;
+    lines.forEach(l => { w = Math.max(w, c.measureText(Array.isArray(l) ? l[0] : l).width); });
+    w += 16; const h = lh*lines.length + 9, X = o.align === 'right' ? x - w : o.align === 'center' ? x - w/2 : x;
+    box(c, X, y, w, h, 7); c.fillStyle = o.bg || 'rgba(255,253,248,.9)'; c.fill(); c.strokeStyle = o.line || '#ddd5c7'; c.lineWidth = 1; c.stroke();
+    lines.forEach((l, i) => txt(c, Array.isArray(l) ? l[0] : l, X + 8, y + 4 + lh*(i + .5), { size:sz, bold:o.bold, color:Array.isArray(l) ? l[1] : o.color, base:'middle', halo:false }));
+    return { w:w, h:h };
+  }
+  function arrow(c, x1, y1, x2, y2, col, w){
+    const L = Math.hypot(x2-x1, y2-y1); if(L < 2) return;
+    w = w || 3; const h = Math.min(L*.6, 5 + w*2.4), a = Math.atan2(y2-y1, x2-x1), ca = Math.cos(a), sa = Math.sin(a);
+    c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - ca*h*.8, y2 - sa*h*.8); c.stroke();
+    c.fillStyle = col; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - ca*h - sa*h*.5, y2 - sa*h + ca*h*.5); c.lineTo(x2 - ca*h + sa*h*.5, y2 - sa*h - ca*h*.5); c.closePath(); c.fill();
+  }
+  function shadow(c, x, y, rx, ry, a){ c.save(); c.translate(x, y); c.scale(1, ry/rx); const g = c.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, 'rgba(40,34,24,' + (a || .28) + ')'); g.addColorStop(1, 'rgba(40,34,24,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, 7); c.fill(); c.restore(); }
+  function ball(c, x, y, r, col){
+    r = Math.max(1.5, Math.round(r*2)/2); const s = 2*r + 4;
+    c.drawImage(cached('ball|' + col + '|' + r, s, s, k => {
+      const m = r + 2, g = k.createRadialGradient(m - r*.36, m - r*.42, r*.08, m, m, r*1.02);
+      g.addColorStop(0, lite(col, .82)); g.addColorStop(.28, lite(col, .3)); g.addColorStop(.7, col); g.addColorStop(1, dark(col, .45));
+      k.fillStyle = g; k.beginPath(); k.arc(m, m, r, 0, 7); k.fill();
+      k.strokeStyle = alpha(dark(col, .55), .7); k.lineWidth = Math.min(1, r*.12); k.stroke();
+      if(r > 5){ k.fillStyle = 'rgba(255,255,255,.75)'; k.beginPath(); k.ellipse(m - r*.38, m - r*.46, r*.2, r*.12, -.7, 0, 7); k.fill(); }
+    }), x - r - 2, y - r - 2, s, s);
+  }
+  function rod(c, x1, y1, x2, y2, w, col){
+    col = col || '#9aa3ad'; const L = Math.hypot(x2-x1, y2-y1) || 1, nx = -(y2-y1)/L, ny = (x2-x1)/L, s = ny > 0 || (ny === 0 && nx > 0) ? -1 : 1;
+    const ln = (d, ww, cc) => { c.strokeStyle = cc; c.lineWidth = ww; c.beginPath(); c.moveTo(x1 + nx*d*s, y1 + ny*d*s); c.lineTo(x2 + nx*d*s, y2 + ny*d*s); c.stroke(); };
+    ln(0, w, dark(col, .42)); ln(0, w*.72, col); ln(w*.16, w*.22, lite(col, .72));
+  }
+  /* 나선 용수철: 뒤쪽 가닥은 어둡게, 앞쪽 가닥은 밝게 */
+  function spring(c, x1, y1, x2, y2, n, w, col, lw){
+    const L = Math.hypot(x2-x1, y2-y1); if(L < 1) return;
+    lw = lw || 2.4; const e = Math.min(9, L*.1), q = Math.min(w*.45, (L - 2*e)/n*.8), S = 16;
+    c.save(); c.translate(x1, y1); c.rotate(Math.atan2(y2-y1, x2-x1));
+    const X = u => e + (L - 2*e)*u + q*(Math.cos(2*Math.PI*n*u) - 1)*.5, Y = u => w*Math.sin(2*Math.PI*n*u);
+    const pass = (front, ww, cc, dy) => { c.strokeStyle = cc; c.lineWidth = ww; c.beginPath();
+      for(let k=0;k<n;k++){
+        const seg = front ? [[0, S/4], [S*3/4, S]] : [[S/4, S*3/4]];
+        seg.forEach(g => { for(let i=g[0]; i<=g[1]; i++){ const u = (k + i/S)/n; i === g[0] ? c.moveTo(X(u), Y(u) + dy) : c.lineTo(X(u), Y(u) + dy); } });
+      } c.stroke(); };
+    pass(false, lw, dark(col, .38), 0);
+    c.strokeStyle = dark(col, .2); c.lineWidth = lw; c.beginPath(); c.moveTo(0, 0); c.lineTo(X(0), 0); c.moveTo(X(1), 0); c.lineTo(L, 0); c.stroke();
+    pass(true, lw + .6, dark(col, .3), 0); pass(true, lw*.7, col, -.2); pass(true, lw*.26, lite(col, .7), -lw*.2);
+    c.restore();
+  }
+  /* 배경: lab = 실험실 벽(아래 floor 만큼 탁자), space = 별이 있는 우주 */
+  function lab(c, W, H, floor){
+    put(c, 'lab' + floor, 0, 0, W, H, k => {
+      let g = k.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#eef3f6'); g.addColorStop(1, '#f9f5ec'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      k.strokeStyle = 'rgba(120,135,150,.13)'; k.lineWidth = 1; k.beginPath();
+      for(let x = W/2 % 32; x < W; x += 32){ k.moveTo(x, 0); k.lineTo(x, H); } for(let y = 16; y < H; y += 32){ k.moveTo(0, y); k.lineTo(W, y); } k.stroke();
+      g = k.createRadialGradient(W*.2, 0, 10, W*.2, 0, W*.7); g.addColorStop(0, 'rgba(255,255,255,.75)'); g.addColorStop(1, 'rgba(255,255,255,0)'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      if(floor){
+        const y = H - floor; g = k.createLinearGradient(0, y, 0, H); g.addColorStop(0, '#dcc19a'); g.addColorStop(1, '#c6a477'); k.fillStyle = g; k.fillRect(0, y, W, floor);
+        k.fillStyle = '#f0dcbc'; k.fillRect(0, y, W, 2.5); k.fillStyle = 'rgba(90,60,25,.25)'; k.fillRect(0, y + 2.5, W, 1);
+        k.strokeStyle = 'rgba(120,82,40,.2)'; for(let i=0;i<floor/6;i++){ const yy = y + 7 + i*6; k.beginPath(); k.moveTo(rnd(i)*W*.3, yy); k.bezierCurveTo(W*.35, yy + 3*rnd(i+9) - 1, W*.6, yy - 2, W*(.7 + .3*rnd(i+3)), yy + 1); k.stroke(); }
+      }
+    });
+  }
+  function space(c, W, H){
+    put(c, 'space', 0, 0, W, H, k => {
+      let g = k.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#1b2440'); g.addColorStop(.55, '#161c33'); g.addColorStop(1, '#241f3d'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      g = k.createRadialGradient(W*.75, H*.25, 4, W*.75, H*.25, W*.45); g.addColorStop(0, 'rgba(120,130,210,.22)'); g.addColorStop(1, 'rgba(120,130,210,0)'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      for(let i=0;i<W*H/1500;i++){ k.fillStyle = 'rgba(255,255,255,' + (.2 + .6*rnd(i+50)) + ')'; k.beginPath(); k.arc(rnd(i)*W, rnd(i+500)*H, .4 + .9*rnd(i+900)*rnd(i+77), 0, 7); k.fill(); }
+    });
+  }
+  /* 밝은 그래프 판. o = {x,y,w,h, xr,yr, xt,yt(눈금 값), fx,fy(눈금 글), xl(가로축 이름), yl(세로축 이름), bg} */
+  function plot(c, o){
+    const X = v => o.x + (v - o.xr[0])/(o.xr[1] - o.xr[0])*o.w, Y = v => o.y + o.h - (v - o.yr[0])/(o.yr[1] - o.yr[0])*o.h;
+    if(!o.clear){ c.fillStyle = '#fbf8f1'; c.fillRect(0, 0, 4000, 4000); }
+    c.fillStyle = o.bg || '#ffffff'; c.fillRect(o.x, o.y, o.w, o.h);
+    c.strokeStyle = '#ece5d8'; c.lineWidth = 1; c.beginPath();
+    (o.xt || []).forEach(v => { c.moveTo(X(v), o.y); c.lineTo(X(v), o.y + o.h); });
+    (o.yt || []).forEach(v => { c.moveTo(o.x, Y(v)); c.lineTo(o.x + o.w, Y(v)); }); c.stroke();
+    c.strokeStyle = '#b9b0a0'; c.lineWidth = 1.4; c.strokeRect(o.x, o.y, o.w, o.h);
+    if(o.zero !== false){ c.beginPath();
+      if(o.yr[0] < 0 && o.yr[1] > 0){ c.moveTo(o.x, Y(0)); c.lineTo(o.x + o.w, Y(0)); }
+      if(o.xr[0] < 0 && o.xr[1] > 0){ c.moveTo(X(0), o.y); c.lineTo(X(0), o.y + o.h); } c.strokeStyle = '#a59c8c'; c.stroke(); }
+    const mu = { size:12, color:'#6f6a60', halo:false };
+    (o.xt || []).forEach(v => txt(c, o.fx ? o.fx(v) : num(v, 0), X(v), o.y + o.h + 15, Object.assign({}, mu, { align:'center' })));
+    (o.yt || []).forEach(v => txt(c, o.fy ? o.fy(v) : num(v, 0), o.x - 6, Y(v), Object.assign({}, mu, { align:'right', base:'middle' })));
+    if(o.xl) txt(c, o.xl, o.x + o.w/2, o.y + o.h + 33, { size:13, align:'center', halo:false });
+    if(o.yl) txt(c, o.yl, o.x, o.y - 9, { size:13, halo:false });
+    return { X:X, Y:Y, clip:() => { c.save(); c.beginPath(); c.rect(o.x, o.y, o.w, o.h); c.clip(); },
+      line:(pts, col, lw, dash) => { c.save(); c.beginPath(); c.rect(o.x, o.y - 1, o.w, o.h + 2); c.clip(); c.strokeStyle = col; c.lineWidth = lw || 2.2; c.setLineDash(dash || []); c.beginPath(); let pen = false;
+        for(let i=0;i<pts.length;i++){ const q = pts[i]; if(!q || !isFinite(q[1])){ pen = false; continue; } const px = X(q[0]), py = Y(q[1]); pen ? c.lineTo(px, py) : c.moveTo(px, py); pen = true; } c.stroke(); c.restore(); } };
+  }
+  /* 흐르는 시간 축의 눈금: t0 부터 폭 tw */
+  const ticks = (a, b, s) => { const r = []; for(let k = Math.ceil(a/s - 1e-9); k*s <= b + 1e-9; k++) r.push(k*s); return r; };
+  return { sup, sci, num, mix, lite, dark, alpha, fit, at, onResize, cached, put, rnd, box, txt, note, arrow, shadow, ball, rod, spring, lab, space, plot, ticks };
+})();
 const el = id => document.getElementById(id);
 const KS = 1, M = 1, Aa = 1;                       // 용수철 상수, 질량, 격자 간격
 const W0 = 2*Math.sqrt(KS/M);                       // 최대 진동수
@@ -221,102 +371,47 @@ const V0 = Aa*Math.sqrt(KS/M);                      // 긴 파장 극한 속도
 
 /* ===================== ① 사슬 + 분산 곡선 ===================== */
 (function(){
-  const cc = el('chain'), cx = cc.getContext('2d');
-  const dc = el('disp'), dx = dc.getContext('2d');
+  const cc = el('chain'), dc = el('disp');
   let N = 20, n = 3, t = 0, playing = true;
 
   const kOf = () => n*Math.PI/((N+1)*Aa);
   const amp = j => Math.sin(n*j*Math.PI/(N+1));
 
   function drawChain(){
-    cx.fillStyle = '#0f141b'; cx.fillRect(0,0,cc.width,cc.height);
-    const Mg = 40, W = cc.width - 2*Mg, CY = cc.height/2;
-    const w = omega(kOf());
-    const A = 26;
-    const xj = j => Mg + j/(N+1)*W;
-
-    // 연결선
-    cx.strokeStyle = '#3d5a70'; cx.lineWidth = 1.4;
-    cx.beginPath();
-    for(let j=0;j<=N+1;j++){
-      const y = CY - (j===0||j===N+1 ? 0 : A*amp(j)*Math.cos(w*t));
-      j ? cx.lineTo(xj(j), y) : cx.moveTo(xj(j), y);
-    }
-    cx.stroke();
-    // 질량
-    for(let j=0;j<=N+1;j++){
-      const fixed = (j===0 || j===N+1);
-      const y = CY - (fixed ? 0 : A*amp(j)*Math.cos(w*t));
-      cx.fillStyle = fixed ? '#6f7d8c' : '#7cf29b';
-      cx.beginPath(); cx.arc(xj(j), y, fixed ? 5 : 5.5, 0, Math.PI*2); cx.fill();
-    }
-    // 포락선
-    cx.strokeStyle = 'rgba(124,242,155,.25)'; cx.lineWidth = 1; cx.setLineDash([4,4]);
-    [1,-1].forEach(sg=>{
-      cx.beginPath();
-      for(let j=0;j<=N+1;j++){
-        const y = CY - sg*A*Math.abs(amp(j));
-        j ? cx.lineTo(xj(j), y) : cx.moveTo(xj(j), y);
-      }
-      cx.stroke();
-    });
-    cx.setLineDash([]);
-    cx.fillStyle = '#7f8c99'; cx.font = '12px ui-monospace,monospace'; cx.textAlign = 'left';
-    cx.fillText('N = ' + N + ',  모드 n = ' + n, 14, 22);
+    const o = FX.fit(cc, 184), c = o.c, WW = o.W, H = o.H, Mg = 26, W = WW - 2*Mg, CY = H/2 + 10, A = 42;
+    FX.lab(c, WW, H, 0);
+    const w = omega(kOf()), cs = Math.cos(w*t), xj = j => Mg + j/(N+1)*W, yj = j => CY - (j === 0 || j === N+1 ? 0 : A*amp(j)*cs);
+    // 양 끝 벽
+    [0, WW - 18].forEach(x => { const g = c.createLinearGradient(x, 0, x + 18, 0); g.addColorStop(0, '#6a737e'); g.addColorStop(.5, '#b4bcc5'); g.addColorStop(1, '#6a737e'); c.fillStyle = g; FX.box(c, x, CY - 50, 18, 100, 3); c.fill(); });
+    c.strokeStyle = 'rgba(111,106,96,.5)'; c.lineWidth = 1; c.beginPath(); c.moveTo(18, CY); c.lineTo(WW - 18, CY); c.stroke();
+    // 흔들리는 폭
+    c.beginPath(); for(let i=0;i<=200;i++){ const y = CY - A*Math.abs(Math.sin(n*Math.PI*i/200)); i ? c.lineTo(Mg + W*i/200, y) : c.moveTo(Mg, y); } for(let i=200;i>=0;i--) c.lineTo(Mg + W*i/200, CY + A*Math.abs(Math.sin(n*Math.PI*i/200))); c.closePath();
+    if(n <= N/2){ c.fillStyle = 'rgba(47,158,109,.13)'; c.fill(); }
+    // 질량 사이 용수철
+    const gap = W/(N + 1), r = Math.max(2.6, Math.min(8, gap*.3));
+    c.lineWidth = Math.min(2, gap*.12 + .5); c.strokeStyle = '#4a7ac4'; c.beginPath(); c.moveTo(18, CY); c.lineTo(xj(0), CY);
+    for(let j=0;j<=N;j++){ const x1 = xj(j), y1 = yj(j), x2 = xj(j+1), y2 = yj(j+1), l = Math.hypot(x2-x1, y2-y1), nx = -(y2-y1)/l, ny = (x2-x1)/l, z = Math.min(5, gap*.22), K = 7;
+      for(let i=0;i<=K;i++){ const f = i === 0 ? 0 : i === K ? 1 : .22 + .56*(i - 1)/(K - 2), s = i === 0 || i === K ? 0 : i % 2 ? z : -z; c.lineTo(x1 + (x2-x1)*f + nx*s, y1 + (y2-y1)*f + ny*s); } }
+    c.lineTo(WW - 18, CY); c.stroke();
+    for(let j=1;j<=N;j++) FX.ball(c, xj(j), yj(j), r, '#2f9e6d');
+    FX.txt(c, '질량 ' + N + '개, 모드 n = ' + n, 10, 20, { bold:true });
+    FX.txt(c, '반파장이 ' + n + '개 들어감', WW - 10, 20, { size:12, align:'right', color:'#5d574b' });
   }
 
   function drawDisp(){
-    dx.fillStyle = '#0f141b'; dx.fillRect(0,0,dc.width,dc.height);
-    const Mg = 52, W = dc.width - 2*Mg, H = dc.height - 2*Mg;
-    const kmax = Math.PI/Aa;
-    const sx = k => Mg + k/kmax*W;
-    const sy = w => Mg + (W0 - w)/W0*H;
-
-    dx.strokeStyle = '#1d2733'; dx.lineWidth = 1;
-    dx.fillStyle = '#7f8c99'; dx.font = '10px ui-monospace,monospace'; dx.textAlign = 'right';
-    for(let i=0;i<=4;i++){
-      const w = W0*i/4, Y = sy(w);
-      dx.beginPath(); dx.moveTo(Mg,Y); dx.lineTo(Mg+W,Y); dx.stroke();
-      dx.fillText(w.toFixed(1), Mg-6, Y+3);
-    }
-    dx.textAlign = 'center';
-    for(let i=0;i<=4;i++){
-      const k = kmax*i/4, X = sx(k);
-      dx.beginPath(); dx.moveTo(X, Mg); dx.lineTo(X, Mg+H); dx.stroke();
-      dx.fillText((i/4).toFixed(2) + 'π/a', X, Mg+H+16);
-    }
-    dx.fillText('파수 k', Mg + W/2, dc.height - 10);
-
-    // 선형 근사
-    dx.strokeStyle = '#5b8dd6'; dx.lineWidth = 1.6; dx.setLineDash([5,4]);
-    dx.beginPath(); dx.moveTo(sx(0), sy(0)); dx.lineTo(sx(kmax), sy(V0*kmax)); dx.stroke();
-    dx.setLineDash([]);
-
-    // 분산 곡선
-    dx.strokeStyle = '#7cf29b'; dx.lineWidth = 2.6; dx.beginPath();
-    for(let i=0;i<=500;i++){
-      const k = kmax*i/500;
-      i ? dx.lineTo(sx(k), sy(omega(k))) : dx.moveTo(sx(k), sy(omega(k)));
-    }
-    dx.stroke();
-
-    // 허용된 모드 점
-    for(let m=1;m<=N;m++){
-      const k = m*Math.PI/((N+1)*Aa);
-      dx.fillStyle = m === n ? '#ff9a52' : 'rgba(124,242,155,.45)';
-      dx.beginPath(); dx.arc(sx(k), sy(omega(k)), m === n ? 6 : 3, 0, Math.PI*2); dx.fill();
-    }
-
-    // 최대 진동수
-    dx.strokeStyle = 'rgba(232,84,47,.6)'; dx.lineWidth = 1.4; dx.setLineDash([6,4]);
-    dx.beginPath(); dx.moveTo(Mg, sy(W0)); dx.lineTo(Mg+W, sy(W0)); dx.stroke();
-    dx.setLineDash([]);
-    dx.fillStyle = '#e8542f'; dx.textAlign = 'left'; dx.font = '11px ui-monospace,monospace';
-    dx.fillText('ω_max = 2√(k_s/m)', Mg + 8, sy(W0) - 8);
-    dx.fillStyle = '#5b8dd6';
-    dx.fillText('선형 근사 ω = vk', Mg + 8, sy(W0) + 20);
+    const o = FX.fit(dc, 330), c = o.c, k = n*Math.PI/((N+1)*Aa);
+    const P = FX.plot(c, { x:40, y:50, w:o.W - 58, h:o.H - 92, xr:[0, 1], yr:[0, 2.2], xt:[0, .25, .5, .75, 1], yt:[0, .5, 1, 1.5, 2], fx:v => v ? (v === 1 ? 'π/a' : v + 'π/a') : '0', fy:v => v.toFixed(1), xl:'파수 k' });
+    FX.txt(c, '진동수 ω', 10, 38, { halo:false });
+    P.line([[0, 0], [1, V0*Math.PI/Aa]], '#2f6df6', 1.8, [6, 4]);
+    P.line([[0, W0], [1, W0]], 'rgba(232,84,47,.75)', 1.5, [6, 4]);
+    const cur = []; for(let i=0;i<=300;i++) cur.push([i/300, omega(Math.PI/Aa*i/300)]); P.line(cur, '#2f9e6d', 3);
+    for(let m=1;m<=N;m++) if(m !== n) FX.ball(c, P.X(m/(N+1)), P.Y(omega(m*Math.PI/((N+1)*Aa))), 3.5, '#2f9e6d');
+    const x = n/(N+1), y = omega(k);
+    P.line([[x, 0], [x, y], [0, y]], 'rgba(224,103,31,.7)', 1.4, [3, 4]); FX.ball(c, P.X(x), P.Y(y), 7.5, '#e0671f');
+    FX.txt(c, '- - 연속체 근사 ω = vk', 10, 17, { size:12, halo:false, color:'#2459c8' });
+    FX.txt(c, '- - 최대 2√(kₛ/m)', o.W - 12, 17, { size:12, align:'right', halo:false, color:'#c23f1c' });
+    FX.txt(c, '● 허용된 모드', o.W - 12, 38, { size:12, align:'right', halo:false, color:'#14754b' });
   }
-
   function refresh(){
     const k = kOf(), w = omega(k), lin = V0*k;
     el('ok').textContent = k.toFixed(4) + '  (' + (k*Aa/Math.PI).toFixed(3) + ' π/a)';
@@ -362,57 +457,33 @@ const V0 = Aa*Math.sqrt(KS/M);                      // 긴 파장 극한 속도
 
   function draw(){
     const k2 = k1 + 2*Math.PI/Aa;
-    cx.fillStyle = '#0f141b'; cx.fillRect(0,0,cv.width,cv.height);
-    const Mg = 40, W = cv.width - 2*Mg, CY = cv.height/2, A = 62;
-    const NX = 13;
+    const o = FX.fit(cv, 236), c = o.c, WW = o.W, H = o.H, NX = WW < 560 ? 9 : 13, Mg = 18, W = WW - 2*Mg, CY = H/2 + 22, A = 62;
+    FX.lab(c, WW, H, 0);
     const sx = x => Mg + x/(NX*Aa)*W;
-
-    cx.strokeStyle = '#243040'; cx.lineWidth = 1;
-    cx.beginPath(); cx.moveTo(Mg, CY); cx.lineTo(Mg+W, CY); cx.stroke();
-
-    const wave = (k, col, lw) => {
-      cx.strokeStyle = col; cx.lineWidth = lw; cx.beginPath();
-      for(let i=0;i<=1600;i++){
-        const x = NX*Aa*i/1600;
-        const y = CY - A*Math.cos(k*x);
-        i ? cx.lineTo(sx(x), y) : cx.moveTo(sx(x), y);
-      }
-      cx.stroke();
-    };
-    wave(k2, '#ff9a52', 1.5);
-    wave(k1, '#5b8dd6', 2.2);
-
+    c.strokeStyle = '#a59c8c'; c.lineWidth = 1.3; c.beginPath(); c.moveTo(Mg - 6, CY); c.lineTo(Mg + W + 6, CY); c.stroke();
+    c.strokeStyle = 'rgba(111,106,96,.4)'; c.lineWidth = 1; c.setLineDash([3, 4]); for(let j=0;j<=NX;j++){ c.beginPath(); c.moveTo(sx(j), CY - A - 6); c.lineTo(sx(j), CY + A + 6); c.stroke(); } c.setLineDash([]);
+    const wave = (k, col, lw) => { c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); for(let i=0;i<=900;i++){ const x = NX*Aa*i/900, y = CY - A*Math.cos(k*x); i ? c.lineTo(sx(x), y) : c.moveTo(sx(x), y); } c.stroke(); };
+    wave(k2, 'rgba(224,103,31,.85)', 1.8); wave(k1, '#2f6df6', 2.8);
     // 격자점
     let maxd = 0;
-    for(let j=0;j<=NX;j++){
-      const x = j*Aa;
-      const y1 = Math.cos(k1*x), y2 = Math.cos(k2*x);
-      maxd = Math.max(maxd, Math.abs(y1 - y2));
-      cx.fillStyle = '#7cf29b';
-      cx.beginPath(); cx.arc(sx(x), CY - A*y1, 6, 0, Math.PI*2); cx.fill();
-      cx.strokeStyle = '#0f141b'; cx.lineWidth = 1.5; cx.stroke();
-      cx.strokeStyle = '#2a3946'; cx.lineWidth = 1; cx.setLineDash([2,3]);
-      cx.beginPath(); cx.moveTo(sx(x), CY - A); cx.lineTo(sx(x), CY + A); cx.stroke();
-      cx.setLineDash([]);
+    for(let j=0;j<=13;j++){
+      const x = j*Aa, y1 = Math.cos(k1*x), y2 = Math.cos(k2*x); maxd = Math.max(maxd, Math.abs(y1 - y2));
+      if(j <= NX) FX.ball(c, sx(x), CY - A*y1, 7.5, '#2f9e6d');
     }
-
-    cx.fillStyle = '#5b8dd6'; cx.font = '11px ui-monospace,monospace'; cx.textAlign = 'left';
-    cx.fillText('k = ' + (k1*Aa/Math.PI).toFixed(2) + ' π/a', 14, 20);
-    cx.fillStyle = '#ff9a52';
-    cx.fillText('k + 2π/a = ' + (k2*Aa/Math.PI).toFixed(2) + ' π/a', 14, 36);
-    cx.fillStyle = '#7cf29b';
-    cx.fillText('● 질량이 있는 자리', 14, 52);
-
+    FX.txt(c, '━ k = ' + (k1*Aa/Math.PI).toFixed(2) + 'π/a', 10, 20, { bold:true, color:'#2459c8' });
+    FX.txt(c, '━ k + 2π/a = ' + (k2*Aa/Math.PI).toFixed(2) + 'π/a', WW - 10, 20, { bold:true, align:'right', color:'#c2511a' });
+    FX.txt(c, '● 질량이 있는 자리에서는 두 파동의 값이 같다', 10, 41, { size:12, color:'#14754b' });
+    c.strokeStyle = '#4a453c'; c.lineWidth = 1.5; const ya = CY + A + 16; FX.arrow(c, sx(.5), ya, sx(1), ya, '#4a453c', 1.4); FX.arrow(c, sx(.5), ya, sx(0), ya, '#4a453c', 1.4); FX.txt(c, 'a', sx(1) + 6, ya + 5, { bold:true });
     el('a1').textContent = 'k = ' + (k1*Aa/Math.PI).toFixed(3) + ' π/a,  λ = ' + (2*Math.PI/k1).toFixed(2) + ' a';
     el('a2').textContent = 'k = ' + (k2*Aa/Math.PI).toFixed(3) + ' π/a,  λ = ' + (2*Math.PI/k2).toFixed(2) + ' a';
-    el('adif').textContent = maxd.toExponential(2);
+    el('adif').textContent = FX.sci(maxd, 2);
   }
 
   el('sk').addEventListener('input', e=>{
     const f = parseFloat(e.target.value);
     k1 = f*Math.PI/Aa; el('vk').textContent = f.toFixed(2) + ' π/a'; draw();
   });
-  draw();
+  draw(); FX.onResize(draw);
 })();
 
 /* ===================== ③ 파속 ===================== */
@@ -453,27 +524,24 @@ const V0 = Aa*Math.sqrt(KS/M);                      // 긴 파장 극한 속도
   }
   let w0 = null;
 
+  let env0 = null;                                 // 처음 뭉치의 자리(견주어 보기)
   function draw(){
-    cx.fillStyle = '#0f141b'; cx.fillRect(0,0,cv.width,cv.height);
-    const Mg = 26, W = cv.width - 2*Mg, CY = cv.height/2, A = 78;
-    cx.strokeStyle = '#243040'; cx.lineWidth = 1;
-    cx.beginPath(); cx.moveTo(Mg, CY); cx.lineTo(Mg+W, CY); cx.stroke();
-
-    cx.strokeStyle = '#7cf29b'; cx.lineWidth = 1.8; cx.beginPath();
-    for(let j=0;j<NX;j++){
-      const X = Mg + j/(NX-1)*W, Y = CY - A*yAt(j);
-      j ? cx.lineTo(X,Y) : cx.moveTo(X,Y);
-    }
-    cx.stroke();
-    for(let j=0;j<NX;j+=1){
-      const X = Mg + j/(NX-1)*W, Y = CY - A*yAt(j);
-      cx.fillStyle = 'rgba(168,255,196,.85)';
-      cx.fillRect(X-1, Y-1, 2, 2);
-    }
-    cx.fillStyle = '#7f8c99'; cx.font = '11px ui-monospace,monospace'; cx.textAlign = 'left';
-    cx.fillText('중심 파수 ' + (k0*Aa/Math.PI).toFixed(2) + ' π/a,  v_g = ' + vg(k0).toFixed(3), 14, 20);
+    const o = FX.fit(cv, 226), c = o.c, WW = o.W, H = o.H, Mg = 12, W = WW - 2*Mg, CY = H/2 + 12, A = 72;
+    FX.lab(c, WW, H, 0);
+    const X = j => Mg + j/(NX-1)*W;
+    // 출발할 때의 폭과 지금 뭉치의 자리
+    let s0 = 0, s1 = 0, s2 = 0; const ys = []; for(let j=0;j<NX;j++){ const y = yAt(j), q = y*y; ys.push(y); s0 += q; s1 += q*j; s2 += q*j*j; }
+    const m = s1/s0, sd = Math.sqrt(Math.max(0, s2/s0 - m*m));
+    if(!env0 || env0.k !== k0) env0 = { k:k0, m:NX/4, sd:sig/Math.SQRT2 };
+    c.fillStyle = 'rgba(138,143,152,.2)'; c.fillRect(X(env0.m - 2*env0.sd), CY - A - 6, X(4*env0.sd) - X(0), 2*A + 12);
+    c.fillStyle = 'rgba(47,158,109,.15)'; const L = Math.max(0, m - 2*sd), Rr = Math.min(NX - 1, m + 2*sd); c.fillRect(X(L), CY - A - 6, X(Rr) - X(L), 2*A + 12);
+    c.strokeStyle = '#a59c8c'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(Mg, CY); c.lineTo(Mg + W, CY); c.stroke();
+    c.strokeStyle = '#2f9e6d'; c.lineWidth = 2; c.beginPath(); ys.forEach((y, j) => j ? c.lineTo(X(j), CY - A*y) : c.moveTo(X(j), CY - A*y)); c.stroke();
+    ys.forEach((y, j) => FX.ball(c, X(j), CY - A*y, WW < 560 ? 1.8 : 3, '#1f7a52'));
+    FX.txt(c, '중심 파수 ' + (k0*Aa/Math.PI).toFixed(2) + 'π/a', 10, 20, { bold:true }); FX.txt(c, '군속도 ' + vg(k0).toFixed(3), WW - 10, 20, { bold:true, align:'right' });
+    const vx = vg(k0)*46; if(m > 4 && m < NX - 26) FX.arrow(c, X(m), CY - A - 13, X(m) + vx, CY - A - 13, '#e0671f', 3);
+    FX.txt(c, '회색: 처음 폭', 10, H - 9, { size:12, color:'#6f6a60' }); FX.txt(c, '초록: 지금 폭', WW - 10, H - 9, { size:12, align:'right', color:'#14754b' });
   }
-
   function loop(){
     if(playing){
       t += 0.05;

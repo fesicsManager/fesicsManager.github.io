@@ -57,7 +57,7 @@ section{background:var(--panel);border:1px solid var(--line);border-radius:14px;
 h2{font-size:17px;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 p{font-size:14.5px;margin:9px 0}
 .small{font-size:13px;color:var(--muted)}
-canvas{width:100%;display:block;border-radius:10px;background:#0f141b;
+canvas{width:100%;display:block;border-radius:10px;background:#fbf8f1;
   border:1px solid var(--line);margin-bottom:12px;touch-action:none}
 .grid2{display:grid;grid-template-columns:1fr;gap:12px}
 @media(min-width:640px){ .grid2{grid-template-columns:1.3fr 1fr} }
@@ -240,6 +240,156 @@ td.num{font-variant-numeric:tabular-nums}
 
 <script>
 "use strict";
+
+/* ===== 그리기 도구 (261222): 화면 폭에 맞춘 좌표, 입체 물체, 밝은 그래프 =====
+   좌표는 화면 폭 그대로 쓰고, 폭이 340 보다 좁으면 그림째 줄여 글자가 겹치지 않게 한다. */
+const FX = (() => {
+  const F = '"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif';
+  const SUP = {'-':'⁻','0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'};
+  const sup = n => String(n).replace(/[-0-9]/g, ch => SUP[ch]);
+  function sci(v, d){                              // 1.23e-5 대신 1.23 × 10⁻⁵
+    if(!isFinite(v)) return '—';
+    if(v === 0) return '0';
+    let e = Math.floor(Math.log10(Math.abs(v))), m = (v/Math.pow(10, e)).toFixed(d);
+    if(Math.abs(parseFloat(m)) >= 10){ e++; m = (v/Math.pow(10, e)).toFixed(d); }
+    m = m.replace('-', '−');
+    return e === 0 ? m : m + ' × 10' + sup(e);
+  }
+  const num = (v, d) => { const s = v.toFixed(d); return (/^-0\.?0*$/.test(s) ? s.slice(1) : s).replace('-', '−'); };
+  const rgb = h => [1,3,5].map(i => parseInt(h.substr(i, 2), 16));
+  const mix = (a, b, f) => { const A = rgb(a), B = rgb(b); return '#' + A.map((v,i) => Math.round(v + (B[i]-v)*f).toString(16).padStart(2, '0')).join(''); };
+  const lite = (h, f) => mix(h, '#ffffff', f), dark = (h, f) => mix(h, '#14181f', f);
+  const alpha = (h, a) => 'rgba(' + rgb(h).join(',') + ',' + a + ')';
+
+  function fit(cv, hf){
+    const cw = cv.clientWidth || cv.__cw || 340; cv.__cw = cw;
+    const W = Math.max(340, cw), H = Math.round(typeof hf === 'function' ? hf(W) : hf);
+    const d = Math.min(2, Math.max(1, window.devicePixelRatio || 1))*cw/W;
+    const pw = Math.round(W*d), ph = Math.round(H*d);
+    if(cv.width !== pw || cv.height !== ph){ cv.width = pw; cv.height = ph; }
+    const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, W, H);
+    c.globalAlpha = 1; c.setLineDash([]); c.lineCap = 'round'; c.lineJoin = 'round';
+    cv.__W = W; cv.__H = H;
+    return { c:c, W:W, H:H };
+  }
+  const at = (cv, ev) => { const r = cv.getBoundingClientRect(), k = (cv.__W || 340)/r.width; return { x:(ev.clientX - r.left)*k, y:(ev.clientY - r.top)*k }; };
+  function onResize(fn){ let w = window.innerWidth; window.addEventListener('resize', () => { if(window.innerWidth === w) return; w = window.innerWidth; fn(); }); }
+
+  const store = new Map();
+  function cached(key, w, h, paint){               // 잘 안 바뀌는 그림은 한 번만 그려 둔다
+    let o = store.get(key);
+    if(!o){
+      if(store.size > 90) store.clear();
+      o = document.createElement('canvas'); o.width = Math.ceil(w*2); o.height = Math.ceil(h*2);
+      const c = o.getContext('2d'); c.scale(2, 2); c.lineCap = 'round'; c.lineJoin = 'round'; paint(c, w, h); store.set(key, o);
+    }
+    return o;
+  }
+  const put = (c, key, x, y, w, h, paint) => c.drawImage(cached(key + '|' + w + '|' + h, w, h, paint), x, y, w, h);
+  const rnd = i => { const s = Math.sin(i*127.1 + 311.7)*43758.5453; return s - Math.floor(s); };
+
+  function box(c, x, y, w, h, r){ r = Math.min(r, w/2, h/2); c.beginPath(); c.moveTo(x+r, y); c.arcTo(x+w, y, x+w, y+h, r); c.arcTo(x+w, y+h, x, y+h, r); c.arcTo(x, y+h, x, y, r); c.arcTo(x, y, x+w, y, r); c.closePath(); }
+  function txt(c, s, x, y, o){
+    o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 13) + 'px ' + F;
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if(o.halo !== false){ c.lineJoin = 'round'; c.lineWidth = 3.5; c.strokeStyle = o.halo || 'rgba(255,253,248,.9)'; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#2b2b2b'; c.fillText(s, x, y);
+    return c.measureText(s).width;
+  }
+  /* 글 상자: lines = 글 또는 [글, 색] */
+  function note(c, lines, x, y, o){
+    o = o || {}; const sz = o.size || 13, lh = sz + 5; let w = 0;
+    c.font = (o.bold ? '700 ' : '') + sz + 'px ' + F;
+    lines.forEach(l => { w = Math.max(w, c.measureText(Array.isArray(l) ? l[0] : l).width); });
+    w += 16; const h = lh*lines.length + 9, X = o.align === 'right' ? x - w : o.align === 'center' ? x - w/2 : x;
+    box(c, X, y, w, h, 7); c.fillStyle = o.bg || 'rgba(255,253,248,.9)'; c.fill(); c.strokeStyle = o.line || '#ddd5c7'; c.lineWidth = 1; c.stroke();
+    lines.forEach((l, i) => txt(c, Array.isArray(l) ? l[0] : l, X + 8, y + 4 + lh*(i + .5), { size:sz, bold:o.bold, color:Array.isArray(l) ? l[1] : o.color, base:'middle', halo:false }));
+    return { w:w, h:h };
+  }
+  function arrow(c, x1, y1, x2, y2, col, w){
+    const L = Math.hypot(x2-x1, y2-y1); if(L < 2) return;
+    w = w || 3; const h = Math.min(L*.6, 5 + w*2.4), a = Math.atan2(y2-y1, x2-x1), ca = Math.cos(a), sa = Math.sin(a);
+    c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - ca*h*.8, y2 - sa*h*.8); c.stroke();
+    c.fillStyle = col; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - ca*h - sa*h*.5, y2 - sa*h + ca*h*.5); c.lineTo(x2 - ca*h + sa*h*.5, y2 - sa*h - ca*h*.5); c.closePath(); c.fill();
+  }
+  function shadow(c, x, y, rx, ry, a){ c.save(); c.translate(x, y); c.scale(1, ry/rx); const g = c.createRadialGradient(0, 0, 0, 0, 0, rx); g.addColorStop(0, 'rgba(40,34,24,' + (a || .28) + ')'); g.addColorStop(1, 'rgba(40,34,24,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, 7); c.fill(); c.restore(); }
+  function ball(c, x, y, r, col){
+    r = Math.max(1.5, Math.round(r*2)/2); const s = 2*r + 4;
+    c.drawImage(cached('ball|' + col + '|' + r, s, s, k => {
+      const m = r + 2, g = k.createRadialGradient(m - r*.36, m - r*.42, r*.08, m, m, r*1.02);
+      g.addColorStop(0, lite(col, .82)); g.addColorStop(.28, lite(col, .3)); g.addColorStop(.7, col); g.addColorStop(1, dark(col, .45));
+      k.fillStyle = g; k.beginPath(); k.arc(m, m, r, 0, 7); k.fill();
+      k.strokeStyle = alpha(dark(col, .55), .7); k.lineWidth = Math.min(1, r*.12); k.stroke();
+      if(r > 5){ k.fillStyle = 'rgba(255,255,255,.75)'; k.beginPath(); k.ellipse(m - r*.38, m - r*.46, r*.2, r*.12, -.7, 0, 7); k.fill(); }
+    }), x - r - 2, y - r - 2, s, s);
+  }
+  function rod(c, x1, y1, x2, y2, w, col){
+    col = col || '#9aa3ad'; const L = Math.hypot(x2-x1, y2-y1) || 1, nx = -(y2-y1)/L, ny = (x2-x1)/L, s = ny > 0 || (ny === 0 && nx > 0) ? -1 : 1;
+    const ln = (d, ww, cc) => { c.strokeStyle = cc; c.lineWidth = ww; c.beginPath(); c.moveTo(x1 + nx*d*s, y1 + ny*d*s); c.lineTo(x2 + nx*d*s, y2 + ny*d*s); c.stroke(); };
+    ln(0, w, dark(col, .42)); ln(0, w*.72, col); ln(w*.16, w*.22, lite(col, .72));
+  }
+  /* 나선 용수철: 뒤쪽 가닥은 어둡게, 앞쪽 가닥은 밝게 */
+  function spring(c, x1, y1, x2, y2, n, w, col, lw){
+    const L = Math.hypot(x2-x1, y2-y1); if(L < 1) return;
+    lw = lw || 2.4; const e = Math.min(9, L*.1), q = Math.min(w*.45, (L - 2*e)/n*.8), S = 16;
+    c.save(); c.translate(x1, y1); c.rotate(Math.atan2(y2-y1, x2-x1));
+    const X = u => e + (L - 2*e)*u + q*(Math.cos(2*Math.PI*n*u) - 1)*.5, Y = u => w*Math.sin(2*Math.PI*n*u);
+    const pass = (front, ww, cc, dy) => { c.strokeStyle = cc; c.lineWidth = ww; c.beginPath();
+      for(let k=0;k<n;k++){
+        const seg = front ? [[0, S/4], [S*3/4, S]] : [[S/4, S*3/4]];
+        seg.forEach(g => { for(let i=g[0]; i<=g[1]; i++){ const u = (k + i/S)/n; i === g[0] ? c.moveTo(X(u), Y(u) + dy) : c.lineTo(X(u), Y(u) + dy); } });
+      } c.stroke(); };
+    pass(false, lw, dark(col, .38), 0);
+    c.strokeStyle = dark(col, .2); c.lineWidth = lw; c.beginPath(); c.moveTo(0, 0); c.lineTo(X(0), 0); c.moveTo(X(1), 0); c.lineTo(L, 0); c.stroke();
+    pass(true, lw + .6, dark(col, .3), 0); pass(true, lw*.7, col, -.2); pass(true, lw*.26, lite(col, .7), -lw*.2);
+    c.restore();
+  }
+  /* 배경: lab = 실험실 벽(아래 floor 만큼 탁자), space = 별이 있는 우주 */
+  function lab(c, W, H, floor){
+    put(c, 'lab' + floor, 0, 0, W, H, k => {
+      let g = k.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#eef3f6'); g.addColorStop(1, '#f9f5ec'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      k.strokeStyle = 'rgba(120,135,150,.13)'; k.lineWidth = 1; k.beginPath();
+      for(let x = W/2 % 32; x < W; x += 32){ k.moveTo(x, 0); k.lineTo(x, H); } for(let y = 16; y < H; y += 32){ k.moveTo(0, y); k.lineTo(W, y); } k.stroke();
+      g = k.createRadialGradient(W*.2, 0, 10, W*.2, 0, W*.7); g.addColorStop(0, 'rgba(255,255,255,.75)'); g.addColorStop(1, 'rgba(255,255,255,0)'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      if(floor){
+        const y = H - floor; g = k.createLinearGradient(0, y, 0, H); g.addColorStop(0, '#dcc19a'); g.addColorStop(1, '#c6a477'); k.fillStyle = g; k.fillRect(0, y, W, floor);
+        k.fillStyle = '#f0dcbc'; k.fillRect(0, y, W, 2.5); k.fillStyle = 'rgba(90,60,25,.25)'; k.fillRect(0, y + 2.5, W, 1);
+        k.strokeStyle = 'rgba(120,82,40,.2)'; for(let i=0;i<floor/6;i++){ const yy = y + 7 + i*6; k.beginPath(); k.moveTo(rnd(i)*W*.3, yy); k.bezierCurveTo(W*.35, yy + 3*rnd(i+9) - 1, W*.6, yy - 2, W*(.7 + .3*rnd(i+3)), yy + 1); k.stroke(); }
+      }
+    });
+  }
+  function space(c, W, H){
+    put(c, 'space', 0, 0, W, H, k => {
+      let g = k.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#1b2440'); g.addColorStop(.55, '#161c33'); g.addColorStop(1, '#241f3d'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      g = k.createRadialGradient(W*.75, H*.25, 4, W*.75, H*.25, W*.45); g.addColorStop(0, 'rgba(120,130,210,.22)'); g.addColorStop(1, 'rgba(120,130,210,0)'); k.fillStyle = g; k.fillRect(0, 0, W, H);
+      for(let i=0;i<W*H/1500;i++){ k.fillStyle = 'rgba(255,255,255,' + (.2 + .6*rnd(i+50)) + ')'; k.beginPath(); k.arc(rnd(i)*W, rnd(i+500)*H, .4 + .9*rnd(i+900)*rnd(i+77), 0, 7); k.fill(); }
+    });
+  }
+  /* 밝은 그래프 판. o = {x,y,w,h, xr,yr, xt,yt(눈금 값), fx,fy(눈금 글), xl(가로축 이름), yl(세로축 이름), bg} */
+  function plot(c, o){
+    const X = v => o.x + (v - o.xr[0])/(o.xr[1] - o.xr[0])*o.w, Y = v => o.y + o.h - (v - o.yr[0])/(o.yr[1] - o.yr[0])*o.h;
+    if(!o.clear){ c.fillStyle = '#fbf8f1'; c.fillRect(0, 0, 4000, 4000); }
+    c.fillStyle = o.bg || '#ffffff'; c.fillRect(o.x, o.y, o.w, o.h);
+    c.strokeStyle = '#ece5d8'; c.lineWidth = 1; c.beginPath();
+    (o.xt || []).forEach(v => { c.moveTo(X(v), o.y); c.lineTo(X(v), o.y + o.h); });
+    (o.yt || []).forEach(v => { c.moveTo(o.x, Y(v)); c.lineTo(o.x + o.w, Y(v)); }); c.stroke();
+    c.strokeStyle = '#b9b0a0'; c.lineWidth = 1.4; c.strokeRect(o.x, o.y, o.w, o.h);
+    if(o.zero !== false){ c.beginPath();
+      if(o.yr[0] < 0 && o.yr[1] > 0){ c.moveTo(o.x, Y(0)); c.lineTo(o.x + o.w, Y(0)); }
+      if(o.xr[0] < 0 && o.xr[1] > 0){ c.moveTo(X(0), o.y); c.lineTo(X(0), o.y + o.h); } c.strokeStyle = '#a59c8c'; c.stroke(); }
+    const mu = { size:12, color:'#6f6a60', halo:false };
+    (o.xt || []).forEach(v => txt(c, o.fx ? o.fx(v) : num(v, 0), X(v), o.y + o.h + 15, Object.assign({}, mu, { align:'center' })));
+    (o.yt || []).forEach(v => txt(c, o.fy ? o.fy(v) : num(v, 0), o.x - 6, Y(v), Object.assign({}, mu, { align:'right', base:'middle' })));
+    if(o.xl) txt(c, o.xl, o.x + o.w/2, o.y + o.h + 33, { size:13, align:'center', halo:false });
+    if(o.yl) txt(c, o.yl, o.x, o.y - 9, { size:13, halo:false });
+    return { X:X, Y:Y, clip:() => { c.save(); c.beginPath(); c.rect(o.x, o.y, o.w, o.h); c.clip(); },
+      line:(pts, col, lw, dash) => { c.save(); c.beginPath(); c.rect(o.x, o.y - 1, o.w, o.h + 2); c.clip(); c.strokeStyle = col; c.lineWidth = lw || 2.2; c.setLineDash(dash || []); c.beginPath(); let pen = false;
+        for(let i=0;i<pts.length;i++){ const q = pts[i]; if(!q || !isFinite(q[1])){ pen = false; continue; } const px = X(q[0]), py = Y(q[1]); pen ? c.lineTo(px, py) : c.moveTo(px, py); pen = true; } c.stroke(); c.restore(); } };
+  }
+  /* 흐르는 시간 축의 눈금: t0 부터 폭 tw */
+  const ticks = (a, b, s) => { const r = []; for(let k = Math.ceil(a/s - 1e-9); k*s <= b + 1e-9; k++) r.push(k*s); return r; };
+  return { sup, sci, num, mix, lite, dark, alpha, fit, at, onResize, cached, put, rnd, box, txt, note, arrow, shadow, ball, rod, spring, lab, space, plot, ticks };
+})();
 const el = id => document.getElementById(id);
 const TWO = 2*Math.PI;
 
@@ -297,108 +447,57 @@ function rot(v){
 }
 
 /* ===== 토러스 그리기 ===== */
-const tc = el('tor'), tx = tc.getContext('2d');
+const tc = el('tor');
+const skin = document.createElement('canvas'); let skinKey = '';      // 도넛 겉면은 보는 방향이 바뀔 때만 다시 그린다
 function drawTorus(){
-  tx.fillStyle = '#0f141b'; tx.fillRect(0,0,tc.width,tc.height);
-  const CX = tc.width/2, CY = tc.height/2, S = Math.min(tc.width, tc.height)/((R+rr)*2.3);
+  const o = FX.fit(tc, w => w > 380 ? 450 : 350), c = o.c, W = o.W, H = o.H, CX = W/2, CY = H/2 + 11, S = Math.min(W/((R+rr)*2.12), H/((R+rr)*2.24));
   const P = v => { const q = rot(v); return [CX + q[0]*S, CY - q[2]*S, q[1]]; };
-
-  // 격자 (뒤쪽은 흐리게)
-  const drawLine = (fn, n, col) => {
-    for(let i=0;i<n;i++){
-      const a = P(fn(i)), b = P(fn(i+1));
-      const depth = (a[2] + b[2])/2;
-      const al = depth < 0 ? 0.20 : 0.45;
-      tx.strokeStyle = col; tx.globalAlpha = al; tx.lineWidth = 1;
-      tx.beginPath(); tx.moveTo(a[0], a[1]); tx.lineTo(b[0], b[1]); tx.stroke();
+  const nor = (a, b) => rot([Math.cos(b)*Math.cos(a), Math.cos(b)*Math.sin(a), Math.sin(b)]);
+  const key = [W, H, camA.toFixed(3), camB.toFixed(3)].join();
+  if(key !== skinKey){
+    skinKey = key; skin.width = W*2; skin.height = H*2; const k = skin.getContext('2d'); k.scale(2, 2); k.lineJoin = 'round';
+    FX.lab(k, W, H, 0); FX.shadow(k, CX, CY + S*(R*Math.sin(Math.abs(camA)) + rr) + 4, S*2.5, 16, .22);
+    const N1 = 48, N2 = 24, Q = [];
+    for(let i=0;i<N1;i++) for(let j=0;j<N2;j++){
+      const a = TWO*i/N1, b = TWO*j/N2, a2 = TWO*(i+1)/N1, b2 = TWO*(j+1)/N2, n = nor((a+a2)/2, (b+b2)/2); if(n[1] > .05) continue;      // 뒤쪽 면은 안 보인다
+      const q = [P(pt3(a,b)), P(pt3(a2,b)), P(pt3(a2,b2)), P(pt3(a,b2))]; Q.push({ q:q, z:q[0][2] + q[1][2] + q[2][2] + q[3][2], l:Math.max(0, n[0]*-.45 + n[1]*-.62 + n[2]*.64) });
     }
-    tx.globalAlpha = 1;
-  };
-  for(let k=0;k<18;k++){
-    const th1 = TWO*k/18;
-    drawLine(i => pt3(th1, TWO*i/40), 40, '#2a3946');
+    Q.sort((a, b) => b.z - a.z).forEach(f => { k.beginPath(); f.q.forEach((v, i) => i ? k.lineTo(v[0], v[1]) : k.moveTo(v[0], v[1])); k.closePath(); k.fillStyle = FX.mix('#5f86c9', '#eaf2ff', f.l); k.fill(); k.strokeStyle = 'rgba(56,92,165,.28)'; k.lineWidth = .7; k.stroke(); });
   }
-  for(let k=0;k<24;k++){
-    const th2 = TWO*k/24;
-    drawLine(i => pt3(TWO*i/72, th2), 72, '#22303c');
-  }
+  c.drawImage(skin, 0, 0, W, H);
 
-  // 궤적
-  for(let i=1;i<trail.length;i++){
-    const A = trail[i-1], B = trail[i];
-    if(!A || !B) continue;
-    const a = P(pt3(A[0], A[1])), b = P(pt3(B[0], B[1]));
-    if(Math.hypot(b[0]-a[0], b[1]-a[1]) > 60) continue;
-    const depth = (a[2] + b[2])/2;
-    const f = i/trail.length;
-    tx.strokeStyle = depth < 0 ? 'rgba(90,170,120,' + (0.15+0.35*f).toFixed(3) + ')'
-                               : 'rgba(124,242,155,' + (0.25+0.7*f).toFixed(3) + ')';
-    tx.lineWidth = depth < 0 ? 1.2 : 2;
-    tx.beginPath(); tx.moveTo(a[0], a[1]); tx.lineTo(b[0], b[1]); tx.stroke();
+  // 궤적: 보이는 쪽은 진하게, 도넛 뒤로 돌아간 쪽은 흐리게
+  const pj = trail.map(a => { const q = P(pt3(a[0], a[1])); q[3] = nor(a[0], a[1])[1] < 0; return q; }), n = pj.length, K = 20;
+  for(let k=0;k<K;k++) for(let f=0;f<2;f++){
+    const a = Math.floor(n*k/K), b = Math.min(n - 1, Math.floor(n*(k + 1)/K)); if(b <= a) continue;
+    c.strokeStyle = f ? 'rgba(190,60,20,' + (.45 + .55*(k + 1)/K).toFixed(3) + ')' : 'rgba(190,60,20,.13)'; c.lineWidth = f ? 2.2 : 1.2; c.beginPath(); let pen = false;
+    for(let i=a;i<=b;i++){ if(pj[i][3] !== !!f){ pen = false; continue; } pen ? c.lineTo(pj[i][0], pj[i][1]) : c.moveTo(pj[i][0], pj[i][1]); pen = true; } c.stroke();
   }
-  // 현재 점
-  if(trail.length){
-    const L = trail[trail.length-1];
-    const a = P(pt3(L[0], L[1]));
-    tx.fillStyle = '#fffdf8';
-    tx.beginPath(); tx.arc(a[0], a[1], 4.5, 0, Math.PI*2); tx.fill();
-  }
+  // 출발점과 현재 점
+  const s0 = P(pt3(0, PHI0)); c.globalAlpha = nor(0, PHI0)[1] < 0 ? 1 : .35; FX.ball(c, s0[0], s0[1], 6, '#2f9e6d'); c.globalAlpha = 1;
+  if(n){ const q = pj[n-1]; c.globalAlpha = q[3] ? 1 : .4; FX.ball(c, q[0], q[1], 7, '#e8542f'); c.globalAlpha = 1; }
+  FX.txt(c, '● 출발점', 10, 20, { size:12, bold:true, color:'#14754b' }); FX.txt(c, '● 지금', 76, 20, { size:12, bold:true, color:'#c23f1c' });
+  FX.txt(c, '감은 횟수: θ₁ ' + w1 + '번, θ₂ ' + w2 + '번', W - 10, 20, { size:12, align:'right' });
 }
 
 /* ===== 펼친 면 ===== */
-const fc = el('flat'), fx = fc.getContext('2d');
+const fc = el('flat');
 function drawFlat(){
-  fx.fillStyle = '#0f141b'; fx.fillRect(0,0,fc.width,fc.height);
-  const M = 34, W = fc.width - 2*M, Hh = fc.height - 2*M;
-  const X = a => M + (a/TWO)*W;
-  const Y = a => M + Hh - (a/TWO)*Hh;
-
-  fx.strokeStyle = '#1d2733'; fx.lineWidth = 1;
-  for(let i=0;i<=8;i++){
-    fx.beginPath(); fx.moveTo(M + i/8*W, M); fx.lineTo(M + i/8*W, M+Hh); fx.stroke();
-    fx.beginPath(); fx.moveTo(M, M + i/8*Hh); fx.lineTo(M+W, M + i/8*Hh); fx.stroke();
-  }
-  fx.strokeStyle = '#3a4552'; fx.lineWidth = 1.5;
-  fx.strokeRect(M, M, W, Hh);
+  const o = FX.fit(fc, w => Math.min(w, 400)), c = o.c, W = o.W, x0 = 38, w = Math.min(W - 52, o.H - 76), xs = (W - 52 - w)/2 + x0;
+  const P = FX.plot(c, { x:xs, y:32, w:w, h:w, xr:[0, TWO], yr:[0, TWO], xt:[0, Math.PI/2, Math.PI, Math.PI*1.5, TWO], yt:[0, Math.PI/2, Math.PI, Math.PI*1.5, TWO], fx:v => ({ 0:'0', 2:'π', 4:'2π' }[Math.round(v/Math.PI*2)] || ''), fy:v => ({ 0:'0', 2:'π', 4:'2π' }[Math.round(v/Math.PI*2)] || ''), xl:'θ₁', yl:'θ₂' });
+  const cutAt = pts => { const r = []; let pv = null; pts.forEach(a => { if(pv && (Math.abs(a[0]-pv[0]) > Math.PI || Math.abs(a[1]-pv[1]) > Math.PI)) r.push(null); r.push(a); pv = a; }); return r; };
 
   // φ₀ = 0 기준 궤도 — 모양만 비교하도록 흐린 선으로
   if(showRef){
-    const span = exact ? TWO*(exact[1]/gcd(exact[0], exact[1])) : TWO*14;
-    fx.strokeStyle = 'rgba(200,150,255,.55)'; fx.lineWidth = 1.1;
-    fx.beginPath(); let pv = null;
-    const N = 2600;
-    for(let i=0;i<=N;i++){
-      const tt = span*i/N;
-      const b1 = tt % TWO, b2 = (ratio*tt) % TWO;
-      if(pv && (Math.abs(b1-pv[0]) > Math.PI || Math.abs(b2-pv[1]) > Math.PI)){
-        fx.stroke(); fx.beginPath(); pv = null;
-      }
-      pv ? fx.lineTo(X(b1), Y(b2)) : fx.moveTo(X(b1), Y(b2));
-      pv = [b1, b2];
-    }
-    fx.stroke();
+    const span = exact ? TWO*(exact[1]/gcd(exact[0], exact[1])) : TWO*14, L = [], N = 2600;
+    for(let i=0;i<=N;i++){ const tt = span*i/N; L.push([tt % TWO, (ratio*tt) % TWO]); }
+    P.line(cutAt(L), 'rgba(138,75,184,.6)', 3.4);
+    FX.txt(c, '보라: φ₀ = 0', xs + w, 22, { size:12, align:'right', halo:false, color:'#6540a8' });
   }
-
-  fx.strokeStyle = 'rgba(124,242,155,.8)'; fx.lineWidth = 1.6;
-  fx.beginPath(); let prev = null;
-  trail.forEach(a=>{
-    if(!a) return;
-    if(prev && (Math.abs(a[0]-prev[0]) > Math.PI || Math.abs(a[1]-prev[1]) > Math.PI)){
-      fx.stroke(); fx.beginPath(); prev = null;
-    }
-    prev ? fx.lineTo(X(a[0]), Y(a[1])) : fx.moveTo(X(a[0]), Y(a[1]));
-    prev = a;
-  });
-  fx.stroke();
-
-  fx.fillStyle = '#7f8c99'; fx.font = '11px ui-monospace,monospace';
-  fx.textAlign = 'center';
-  fx.fillText('θ₁', M + W/2, fc.height - 10);
-  fx.save(); fx.translate(13, M + Hh/2); fx.rotate(-Math.PI/2);
-  fx.fillText('θ₂', 0, 0); fx.restore();
-  fx.textAlign = 'right'; fx.fillText('2π', M + W, M - 10);
+  P.line(cutAt(trail), '#c9441b', 1.8);
+  FX.ball(c, P.X(0), P.Y(PHI0), 6, '#2f9e6d');
+  if(trail.length){ const L = trail[trail.length-1]; FX.ball(c, P.X(L[0]), P.Y(L[1]), 7, '#e8542f'); }
 }
-
 /* ===== 상태 갱신 ===== */
 function setRatio(r, ex){
   ratio = r; exact = ex || null;
@@ -445,7 +544,7 @@ function refresh(){
     same = '어떤 φ₀ 에서도 표면 전체';
     v = '닫히지 않음 — 표면을 채워 나감';
     note = `진동수 비가 무리수에 가깝습니다. 가장 가까운 간단한 분수는 <b>${br.p}/${br.q}</b> 이고 ` +
-           `오차가 ${br.err.toExponential(2)} 입니다. 궤적은 <b>절대 닫히지 않고</b> 토러스 표면을 조밀하게 채웁니다. ` +
+           `오차가 ${FX.sci(br.err, 2)} 입니다. 궤적은 <b>절대 닫히지 않고</b> 토러스 표면을 조밀하게 채웁니다. ` +
            `4주차 이중진자에서 "정확히 반복되지 않는다"고 했던 것이 이 이야기입니다.<br>` +
            `무리수 비에서는 φ₀ 가 <b>출발점만</b> 옮깁니다 — 어느 위상에서 출발해도 결국 같은 한 집합(표면 전체)을 채우므로, ` +
            `유리수 때처럼 '다른 곡선'으로 갈라지지 않습니다. 위상을 바꿔 가며 덮는 비율이 모두 100%로 가는지 확인해 보세요.`;
