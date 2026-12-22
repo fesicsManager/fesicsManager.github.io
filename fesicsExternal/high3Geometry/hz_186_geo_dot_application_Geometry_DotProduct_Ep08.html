@@ -149,7 +149,7 @@ tbody tr:nth-child(even){background:rgba(255,255,255,.03)}
 
 <section id="explore" class="panel on">
   <div class="grid">
-    <div class="viz"><canvas id="cv" width="460" height="440" role="img" aria-label="자취 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas></div>
+    <div class="viz"><canvas id="cv" width="1080" height="1434" role="img" aria-label="자취 실험실 실험 그림 — 결과는 옆의 측정 결과 글로 확인할 수 있어요"></canvas></div>
     <div class="side">
       <div class="ctl"><label for="n">찍을 점의 개수 <b><span id="n_v">400</span></b></label><input type="range" id="n" min="50" max="1500" step="1" value="400"></div><div class="pick"><span>조건</span><br><label><input type="radio" name="cond" value="circle" checked>(P−A)·(P−B) = 0</label><label><input type="radio" name="cond" value="line">(P−A)·d = 0</label><label><input type="radio" name="cond" value="sphere">|P−C| = r</label></div><div class="row"><button class="btn go" id="goBtn">🎯 조건을 만족하는 점 찍기</button></div>
       <div class="readout" id="readout"></div>
@@ -167,7 +167,8 @@ tbody tr:nth-child(even){background:rgba(255,255,255,.03)}
 </section>
 </div>
 <script>
-const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),W=cv.width,H=cv.height;
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),W=360,H=478;   /* 그리기 단위 360, 화소는 3배 */
+ctx.scale(3,3);
 const $=i=>document.getElementById(i);
 let rows=[],busy=false;
 function nf(n,d){if(d===undefined)d=2;if(!isFinite(n))return'-';let s=(+n).toFixed(d);if(s.indexOf('.')>=0){s=s.replace(/0+$/,'').replace(/\.$/,'');}return s==='-0'?'0':s;}
@@ -186,20 +187,93 @@ if(m===0)return nf(r,d);if(r===0)return(m===1?'':(m===-1?'-':nf(m,d)))+'i';
 return nf(r,d)+(m>0?' + ':' - ')+(Math.abs(m)===1?'':nf(Math.abs(m),d))+'i';}
 function anim(ms,step){return new Promise(function(res){const t0=performance.now();function f(t){const p=Math.min(1,(t-t0)/ms);step(p);if(p<1)requestAnimationFrame(f);else res();}requestAnimationFrame(f);});}
 function lock(b){busy=b;document.querySelectorAll('#explore input,#explore button').forEach(function(e){e.disabled=b;});}
-function clr(bg){ctx.fillStyle=bg||'#0c1220';ctx.fillRect(0,0,W,H);}
-function plot(xmin,xmax,ymin,ymax,pad){pad=pad||42;
-return{X:function(x){return pad+(x-xmin)/(xmax-xmin)*(W-2*pad);},Y:function(y){return H-pad-(y-ymin)/(ymax-ymin)*(H-2*pad);},xmin:xmin,xmax:xmax,ymin:ymin,ymax:ymax};}
-function axes(p,xlab,ylab){ctx.strokeStyle='#22304d';ctx.lineWidth=1;ctx.font='13px sans-serif';ctx.fillStyle='#7f92b8';ctx.textAlign='center';ctx.textBaseline='middle';
-for(let x=Math.ceil(p.xmin);x<=p.xmax;x++){const px=p.X(x);ctx.beginPath();ctx.moveTo(px,p.Y(p.ymin));ctx.lineTo(px,p.Y(p.ymax));ctx.stroke();}
-for(let y=Math.ceil(p.ymin);y<=p.ymax;y++){const py=p.Y(y);ctx.beginPath();ctx.moveTo(p.X(p.xmin),py);ctx.lineTo(p.X(p.xmax),py);ctx.stroke();}
-ctx.strokeStyle='#6d80a8';ctx.lineWidth=2;
-ctx.beginPath();ctx.moveTo(p.X(p.xmin),p.Y(0));ctx.lineTo(p.X(p.xmax),p.Y(0));ctx.stroke();
-ctx.beginPath();ctx.moveTo(p.X(0),p.Y(p.ymin));ctx.lineTo(p.X(0),p.Y(p.ymax));ctx.stroke();
-ctx.fillStyle='#9db0d4';ctx.font='bold 14px sans-serif';
-if(xlab)ctx.fillText(xlab,W-22,p.Y(0)-14);
-if(ylab)ctx.fillText(ylab,p.X(0)+ctx.measureText(ylab).width/2+8,p.Y(p.ymax)+12);}
-function dot(x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();}
-function label(t,x,y,col,size,align){ctx.fillStyle=col||'#e9eefb';ctx.font=(size||14)+'px sans-serif';ctx.textAlign=align||'center';ctx.textBaseline='middle';var _w=ctx.measureText(t).width,_a=ctx.textAlign;var _L=(_a==='center')?x-_w/2:((_a==='right'||_a==='end')?x-_w:x);if(_w<W-4){if(_L<2)x+=2-_L;else if(_L+_w>W-2)x-=(_L+_w)-(W-2);}if(y<10){if(y>-24)y=10;}else if(y>H-10){if(y<H+24)y=H-10;}ctx.fillText(t,x,y);}
+/* ================= 그림 도구 ================= */
+const C_TX='#e9eefb',C_MUT='#a9bbdc',C_OK='#5ee0c8',C_X='#7aa2ff',C_Y='#ffb86b',C_BAD='#ff7a8a',FT="'Pretendard','Noto Sans KR',system-ui,sans-serif";
+function mi(s){return String(s).replace(/-/g,'−');}
+function lin(x1,y1,x2,y2,cs){var g=ctx.createLinearGradient(x1,y1,x2,y2);cs.forEach(function(c,i){g.addColorStop(i/(cs.length-1),c);});return g;}
+/* 바탕: 남색 칠판 + 옅은 모눈 */
+function bg(){ctx.clearRect(0,0,W,H);ctx.fillStyle=lin(0,0,0,H,['#17223a','#0f1729']);ctx.fillRect(0,0,W,H);
+ctx.strokeStyle='rgba(150,180,255,.055)';ctx.lineWidth=1;ctx.beginPath();for(var i=18;i<W;i+=18){ctx.moveTo(i,0);ctx.lineTo(i,H);}for(i=18;i<H;i+=18){ctx.moveTo(0,i);ctx.lineTo(W,i);}ctx.stroke();}
+function rr(x,y,w,h,r){r=Math.max(0,Math.min(r,w/2,h/2));ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function fs(f,s,lw){if(f){ctx.fillStyle=f;ctx.fill();}if(s){ctx.strokeStyle=s;ctx.lineWidth=lw||1.5;ctx.stroke();}}
+function box(x,y,w,h,r,f,s,lw){rr(x,y,w,h,r);fs(f,s,lw);}
+function el(x,y,a,b,f,s,lw){ctx.beginPath();ctx.ellipse(x,y,a,b,0,0,Math.PI*2);fs(f,s,lw);}
+function ln(x1,y1,x2,y2,c,w,d){ctx.strokeStyle=c;ctx.lineWidth=w||1.5;ctx.setLineDash(d||[]);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);}
+function ar(x1,y1,x2,y2,c,w,h){var a=Math.atan2(y2-y1,x2-x1);h=h||8;if(Math.hypot(x2-x1,y2-y1)<2)return;ln(x1,y1,x2-h*.6*Math.cos(a),y2-h*.6*Math.sin(a),c,w);
+ctx.beginPath();ctx.moveTo(x2,y2);ctx.lineTo(x2-h*Math.cos(a-.42),y2-h*Math.sin(a-.42));ctx.lineTo(x2-h*Math.cos(a+.42),y2-h*Math.sin(a+.42));ctx.closePath();fs(c);}
+function font(sz,b){ctx.font=(b?'700 ':'500 ')+sz+'px '+FT;}
+/* 수식 글: ~{벡터 화살표} ^{위첨자} _{아래첨자} √{근호 안} √[n]{…} §{분자}{분모} */
+function prs(s){var i=0;function grp(){i++;var o=seq(1);i++;return o;}
+function seq(dp){var o=[],t='';function fl(){if(t)o.push({t:t});t='';}
+while(i<s.length&&!(dp&&s[i]==='}')){var c=s[i],n=s[i+1],a,b,j,q;
+if((c==='^'||c==='_')&&n==='{'){fl();i++;o.push({k:c,a:grp()});}
+else if(c==='~'&&n==='{'){fl();i++;o.push({k:'~',a:grp()});}
+else if(c==='√'&&(n==='{'||n==='[')){fl();i++;q='';if(n==='['){j=s.indexOf(']',i);q=s.slice(i+1,j);i=j+1;}a=grp();o.push({k:'√',n:q,a:a});}
+else if(c==='§'&&n==='{'){fl();i++;a=grp();b=grp();o.push({k:'/',a:a,b:b});}
+else{t+=c;i++;}}fl();return o;}
+return seq(0);}
+/* 수식 조각의 폭(w)과 가운데 줄에서 위(u)·아래(d) 높이 */
+function mea(L,sz,b){var r={w:0,u:.55*sz,d:.5*sz};L.forEach(function(q){var A,B;
+if(q.t!==undefined){font(sz,b);q.w=ctx.measureText(q.t).width;}
+else if(q.k==='/'){A=mea(q.a,sz*.86,b);B=mea(q.b,sz*.86,b);q.A=A;q.B=B;q.w=Math.max(A.w,B.w)+sz*.3;r.u=Math.max(r.u,A.u+A.d+sz*.1);r.d=Math.max(r.d,B.u+B.d+sz*.1);}
+else if(q.k==='~'){A=mea(q.a,sz,b);q.A=A;q.w=A.w+sz*.1;r.u=Math.max(r.u,sz*.92);}
+else if(q.k==='√'){A=mea(q.a,sz,b);q.A=A;q.i=q.n?sz*.2:0;q.w=A.w+sz*.76+q.i;r.u=Math.max(r.u,A.u+sz*.12);r.d=Math.max(r.d,A.d);}
+else{A=mea(q.a,sz*.7,b);q.w=A.w+sz*.04;if(q.k==='^')r.u=Math.max(r.u,A.u+sz*.42);else r.d=Math.max(r.d,A.d+sz*.32);}
+r.w+=q.w;});return r;}
+function dr(L,x,y,sz,c,b,halo){L.forEach(function(q){
+if(q.t!==undefined){font(sz,b);if(halo){ctx.lineJoin='round';ctx.strokeStyle='#131c30';ctx.lineWidth=sz*.34;ctx.strokeText(q.t,x,y);}ctx.fillStyle=c;ctx.fillText(q.t,x,y);}
+else if(q.k==='/'){dr(q.a,x+(q.w-q.A.w)/2,y-q.A.d-sz*.06,sz*.86,c,b,halo);dr(q.b,x+(q.w-q.B.w)/2,y+q.B.u+sz*.08,sz*.86,c,b,halo);ln(x+sz*.05,y,x+q.w-sz*.05,y,c,Math.max(1.1,sz*.075));}
+else if(q.k==='~'){var y9=y-sz*(/[A-Zbdk]/.test(q.a[0].t)?.66:.5),x9=x+sz*.02,e9=x+q.w-sz*.02,h9=sz*.2;if(q.w<sz*.75){x9-=sz*.06;e9+=sz*.08;}ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(x9,y9);ctx.lineTo(e9,y9);ctx.moveTo(e9-h9,y9-h9*.72);ctx.lineTo(e9,y9);ctx.lineTo(e9-h9,y9+h9*.72);if(halo){ctx.strokeStyle='#131c30';ctx.lineWidth=sz*.3;ctx.stroke();}ctx.strokeStyle=c;ctx.lineWidth=Math.max(1.1,sz*.08);ctx.stroke();dr(q.a,x+sz*.05,y,sz,c,b,halo);}
+else if(q.k==='√'){var u=q.A.u,x0=x+q.i;if(q.n){font(sz*.62,b);ctx.fillStyle=c;ctx.fillText(q.n,x,y-sz*.36);}
+ctx.strokeStyle=c;ctx.lineWidth=Math.max(1.2,sz*.08);ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(x0+sz*.06,y+sz*.05);ctx.lineTo(x0+sz*.17,y-sz*.03);ctx.lineTo(x0+sz*.34,y+sz*.45);ctx.lineTo(x0+sz*.54,y-u-sz*.04);ctx.lineTo(x0+sz*.7+q.A.w,y-u-sz*.04);ctx.stroke();dr(q.a,x0+sz*.62,y,sz,c,b,halo);}
+else dr(q.a,x+sz*.03,y+(q.k==='^'?-.42:.34)*sz,sz*.7,c,b,halo);
+x+=q.w;});}
+function tw(s,sz,b){return mea(prs(mi(s)),sz,b).w;}
+function tx(s,x,y,sz,c,al,b,halo){var L=prs(mi(s)),w=mea(L,sz,b).w;if(al!=='left')x-=(al==='right'?w:w/2);ctx.textAlign='left';ctx.textBaseline='middle';dr(L,x,y,sz,c||C_TX,b,halo);return w;}
+/* 폭 w 안에서 낱말 단위로 줄을 바꿔 가운데(또는 왼쪽) 쓴다. y = 글 묶음의 세로 가운데 */
+function para(s,x,y,w,sz,c,al,b){var L=[],l='';mi(s).split(' ').forEach(function(t){var n=l?l+' '+t:t;if(l&&tw(n,sz,b)>w){L.push(l);l=t;}else l=n;});if(l)L.push(l);
+var h=sz*1.42,y0=y-(L.length-1)*h/2;L.forEach(function(q,i){tx(q,x,y0+i*h,sz,c,al,b);});return L.length*h;}
+function card(x,y,w,h,ac){box(x+1,y+2,w,h,9,'rgba(0,0,0,.28)');box(x,y,w,h,9,lin(0,y,0,y+h,['#1e2a45','#182238']),'#34456b',1);if(ac)box(x+6,y+8,3.5,h-16,2,ac);}
+/* 이름표: 가운데 (x,y) */
+function tag(s,x,y,sz,c){s=mi(s);var w=tw(s,sz,true)+14,h=sz+9;x=Math.max(w/2+2,Math.min(W-w/2-2,x));box(x-w/2,y-h/2,w,h,h/2,'#121b2e',c,1.3);tx(s,x,y+.5,sz,c,'center',true);}
+/* 점 (x,y) 둘레의 빈 자리를 찾아 이름표를 붙인다. OB = 피할 네모 [왼,위,오,아래] */
+function put(s,x,y,sz,c,OB,R){s=mi(s);var w=tw(s,sz,true)+14,h=sz+9,best=null,bs=1e9;
+for(var d=0;d<3;d++)for(var i=0;i<16;i++){var a=-Math.PI/2+i*Math.PI/8,cx=x+Math.cos(a)*(w/2+9+d*13),cy=y+Math.sin(a)*(h/2+9+d*13),r=[cx-w/2,cy-h/2,cx+w/2,cy+h/2],sc=d*6+i*.05;
+if(r[0]<R[0]||r[1]<R[1]||r[2]>R[2]||r[3]>R[3])sc+=1000;
+OB.forEach(function(o){var ox=Math.min(r[2],o[2])-Math.max(r[0],o[0]),oy=Math.min(r[3],o[3])-Math.max(r[1],o[1]);if(ox>0&&oy>0)sc+=(o[4]||60)+ox*oy*.05;});
+if(sc<bs){bs=sc;best=[cx,cy,r];}}
+OB.push(best[2]);ln(x,y,best[0],best[1],c,1);tag(s,best[0],best[1],sz,c);}
+function pt(x,y,r,c,hol){if(hol){el(x,y,r,r,'#121b2e',c,2.4);return;}el(x,y,r+3.5,r+3.5,c+'33');el(x,y,r,r,c,'#fff',1.3);}
+/* 좌표평면: xr,yr = [처음,끝,숫자 간격,모눈 간격] */
+function plane(x,y,w,h,xr,yr,xl,yl){var X=function(v){return x+(v-xr[0])/(xr[1]-xr[0])*w;},Y=function(v){return y+h-(v-yr[0])/(yr[1]-yr[0])*h;},i;
+box(x+1,y+2,w,h,6,'rgba(0,0,0,.3)');box(x,y,w,h,6,lin(0,y,0,y+h,['#111a2d','#0e1626']));
+ctx.save();rr(x,y,w,h,6);ctx.clip();
+var each=function(q,s,f){for(var k=Math.ceil(q[0]/s-1e-9);k*s<=q[1]+1e-9;k++)f(k*s);};
+ctx.strokeStyle='#22304f';ctx.lineWidth=1;ctx.beginPath();each(xr,xr[3]||1,function(v){ctx.moveTo(X(v),y);ctx.lineTo(X(v),y+h);});each(yr,yr[3]||1,function(v){ctx.moveTo(x,Y(v));ctx.lineTo(x+w,Y(v));});ctx.stroke();ctx.restore();
+box(x,y,w,h,6,null,'#34456b',1.2);
+ar(x,Y(0),x+w-1,Y(0),'#93a7cf',1.7,8);ar(X(0),y+h,X(0),y+1,'#93a7cf',1.7,8);
+each(xr,xr[2],function(v){if(Math.abs(v)>1e-9&&X(v)>x+8&&X(v)<x+w-14){ln(X(v),Y(0)-3,X(v),Y(0)+3,'#93a7cf',1.2);}});
+each(yr,yr[2],function(v){if(Math.abs(v)>1e-9&&Y(v)>y+14&&Y(v)<y+h-7){ln(X(0)-3,Y(v),X(0)+3,Y(v),'#93a7cf',1.2);}});
+tx(xl,x+w-5,Y(0)-11,13,C_TX,'right',true,true);tx(yl,X(0)+7,y+10,13,C_TX,'left',true,true);
+return{xr:xr,yr:yr,X:X,Y:Y,x:x,y:y,w:w,h:h,R:[x+3,y+3,x+w-3,y+h-3]};}
+/* 축 숫자: 곡선을 그린 뒤에 불러 선에 묻히지 않게 한다 */
+function nums(P,noO,sk){[[P.xr,0],[P.yr,1]].forEach(function(q){var r=q[0],s=r[2];for(var k=Math.ceil(r[0]/s-1e-9);k*s<=r[1]+1e-9;k++){var v=k*s,X=P.X(v),Y=P.Y(v);if(!k||(sk&&!q[1]&&sk.indexOf(v)>=0))continue;
+if(q[1]){if(Y>P.y+14&&Y<P.y+P.h-7)tx(nf(v,2),P.X(0)-6,Y,12.5,'#a3b5da','right',false,true);}else if(X>P.x+8&&X<P.x+P.w-14)tx(nf(v,2),X,P.Y(0)+12,12.5,'#a3b5da','center',false,true);}});
+if(!noO)tx('O',P.X(0)-8,P.Y(0)+12,12.5,'#a3b5da','center',false,true);}
+/* 축 숫자와 축 이름이 있는 자리(이름표가 피한다) */
+function axOb(P){return[[P.x,P.Y(0)-2,P.x+P.w,P.Y(0)+19,8],[P.X(0)-22,P.y,P.X(0)+2,P.y+P.h,8],[P.x+P.w-50,P.Y(0)-20,P.x+P.w,P.Y(0)],[P.X(0),P.y,P.X(0)+50,P.y+20]];}
+function clipP(P){ctx.save();rr(P.x,P.y,P.w,P.h,6);ctx.clip();}
+/* 아래 결과 칸: 누르기 전 물음 / 누른 뒤 판정 */
+function ask(y,h,s){card(12,y,W-24,h,C_X);el(38,y+h/2,12,12,C_X+'2a',C_X,1.6);ctx.beginPath();ctx.moveTo(34.5,y+h/2-6);ctx.lineTo(44,y+h/2);ctx.lineTo(34.5,y+h/2+6);ctx.closePath();fs(C_X);para(s,200,y+h/2,280,14.5,C_TX,'center',true);}
+function fitS(s,w,sz,b){while(sz>12.5&&tw(s,sz,b)>w)sz-=.5;return sz;}
+/* 좌표평면 위 화살표: a 에서 b 까지 */
+function vec(P,a,b,c,w,h){ar(P.X(a[0]),P.Y(a[1]),P.X(b[0]),P.Y(b[1]),c,w||3,h||12);}
+function lnP(P,a,b,c,w,d){ln(P.X(a[0]),P.Y(a[1]),P.X(b[0]),P.Y(b[1]),c,w,d);}
+/* 선분이 지나는 자리를 이름표가 피하게 한다 */
+function sOb(OB,P,a,b){var x1=P.X(a[0]),y1=P.Y(a[1]),x2=P.X(b[0]),y2=P.Y(b[1]),n=Math.max(1,Math.ceil(Math.hypot(x2-x1,y2-y1)/8)),i;for(i=0;i<=n;i++){var x=x1+(x2-x1)*i/n,y=y1+(y2-y1)*i/n;OB.push([x-4,y-4,x+4,y+4,12]);}}
+function lab(P,s,q,c,OB,sz){put(s,P.X(q[0]),P.Y(q[1]),sz||13.5,c,OB,P.R);}
+/* 직각 표시: q 에서 u, v 쪽으로 화소 r */
+function rgt(P,q,u,v,r,c){var f=function(d){var n=Math.hypot(d[0],d[1])||1;return[d[0]/n*r,-d[1]/n*r];},a=f(u),b=f(v),x=P.X(q[0]),y=P.Y(q[1]);ctx.beginPath();ctx.moveTo(x+a[0],y+a[1]);ctx.lineTo(x+a[0]+b[0],y+a[1]+b[1]);ctx.lineTo(x+b[0],y+b[1]);fs(null,c,1.6);}
 function addRow(cells){const tb=document.querySelector('#tbl tbody');const tr=document.createElement('tr');
 let h='<td>'+rows.length+'</td>';for(let i=0;i<cells.length;i++)h+='<td>'+cells[i]+'</td>';tr.innerHTML=h;tb.appendChild(tr);
 tb.parentElement.parentElement.scrollTop=tb.parentElement.parentElement.scrollHeight;}
@@ -220,13 +294,11 @@ function nint(f,a,b,n){n=n||8000;let s=0;const h=(b-a)/n;
 for(let i=0;i<n;i++)s+=f(a+h*(i+0.5))*h;return s;}
 function nder(f,x){const h=1e-5;return (f(x+h)-f(x-h))/(2*h);}
 
-let gr=1;
+/* gr: 세기 전 0 → 세는 동안 0~1 → 다 센 뒤 1. 조건을 바꾸면 다시 0 */
+let gr=0;
+['input','change'].forEach(function(k){document.addEventListener(k,function(e){if(e.target&&/^(range|radio)$/.test(e.target.type))gr=0;},true);});
 function rv(n){var e=document.querySelector('input[name="'+n+'"]:checked');return e?e.value:null;}
-function seg(a,b,col,wd){ctx.strokeStyle=col;ctx.lineWidth=wd||2;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
-function arrow(a,b,col,wd){seg(a,b,col,wd);var an=Math.atan2(b[1]-a[1],b[0]-a[0]);ctx.fillStyle=col;ctx.beginPath();
-ctx.moveTo(b[0],b[1]);ctx.lineTo(b[0]-11*Math.cos(an-0.4),b[1]-11*Math.sin(an-0.4));ctx.lineTo(b[0]-11*Math.cos(an+0.4),b[1]-11*Math.sin(an+0.4));ctx.closePath();ctx.fill();}
-function panel(x,y,w,h,c){ctx.fillStyle=c||"#0f1727";ctx.fillRect(x,y,w,h);ctx.strokeStyle="#2b3550";ctx.lineWidth=1;ctx.strokeRect(x,y,w,h);}
-function ro(h){$("readout").innerHTML=h;}
+function ro(h){$("readout").innerHTML=gr>=1?h:'<span style="opacity:.8">단추를 누르면 결과 값이 여기에 나와요.</span>';}
 function kv(k,v2){return '<span class="k">'+k+'</span> <span class="v">'+v2+'</span>';}
 function fact(n){var r=1;for(var i=2;i<=n;i++)r*=i;return r;}
 function nPr(n,r){return fact(n)/fact(n-r);}
@@ -236,11 +308,11 @@ if(busy)return;lock(true);gr=0;draw();await anim(1500,function(t){gr=t;draw();})
 
 
 var Aa=[-2,0],Bb=[2,0],Cc=[0,0];
-var _pts=null,_pkey='';
+var _pts=null,_rej=[],_pkey='';
 function st(){var c=rv('cond'),n=v('n');
 var kk=c+'/'+n;
 if(_pts&&_pkey===kk){var pts=_pts;}else{
-var pts=[];
+var pts=[],rej=[];
 for(var i=0;i<n;i++){
 var x=-6+12*Math.random(),y=-5+10*Math.random();
 var ok=false;
@@ -253,39 +325,31 @@ ok=(Math.abs(dd)<0.25);}
 else{
 var r=Math.sqrt((x-Cc[0])*(x-Cc[0])+(y-Cc[1])*(y-Cc[1]));
 ok=(Math.abs(r-3)<0.09);}
-if(ok)pts.push([x,y]);}
-_pts=pts;_pkey=kk;}
+(ok?pts:rej).push([x,y]);}
+_pts=pts;_rej=rej;_pkey=kk;}
 var shape=(c==='circle')?'AB 를 지름으로 하는 원':((c==='line')?'A 를 지나고 d 에 수직인 직선':'중심 C, 반지름 3 인 원');
 var eq=(c==='circle')?'x² + y² = 4':((c==='line')?'x + 2y + 2 = 0':'x² + y² = 9');
 return{c:c,n:n,pts:pts,shape:shape,eq:eq};}
-function draw(){clr();var o=st();
-var pl=plot(-6,6,-5,5,44);axes(pl,'x','y');
-var shown=Math.round(gr*o.pts.length);
-o.pts.forEach(function(p,i){
-if(i>=shown)return;
-dot(pl.X(p[0]),pl.Y(p[1]),2.6,'rgba(94,224,200,.8)');});
-if(o.c==='circle'){
-dot(pl.X(Aa[0]),pl.Y(Aa[1]),7,'#ffb86b');
-dot(pl.X(Bb[0]),pl.Y(Bb[1]),7,'#ffb86b');
-label('A',pl.X(Aa[0])-14,pl.Y(Aa[1])+16,'#ffb86b',13);
-label('B',pl.X(Bb[0])+14,pl.Y(Bb[1])+16,'#ffb86b',13);
-if(o.pts.length&&gr>0.9){
-var P=o.pts[0];
-seg([pl.X(Aa[0]),pl.Y(Aa[1])],[pl.X(P[0]),pl.Y(P[1])],'rgba(255,122,138,.6)',1.8);
-seg([pl.X(Bb[0]),pl.Y(Bb[1])],[pl.X(P[0]),pl.Y(P[1])],'rgba(255,122,138,.6)',1.8);}}
-else if(o.c==='line'){
-dot(pl.X(Aa[0]),pl.Y(Aa[1]),7,'#ffb86b');
-label('A',pl.X(Aa[0])-14,pl.Y(Aa[1])+16,'#ffb86b',13);
-arrow([pl.X(Aa[0]),pl.Y(Aa[1])],[pl.X(Aa[0]+1),pl.Y(Aa[1]+2)],'#7aa2ff',2.4);
-label('d',pl.X(Aa[0]+1)+10,pl.Y(Aa[1]+2)-10,'#7aa2ff',13,'left');}
-else{dot(pl.X(Cc[0]),pl.Y(Cc[1]),7,'#ffb86b');
-label('C',pl.X(Cc[0])+12,pl.Y(Cc[1])+16,'#ffb86b',13);}
-var name=(o.c==='circle')?'(P − A)·(P − B) = 0':((o.c==='line')?'(P − A)·d = 0':'|P − C| = 3');
-label(name,W/2,26,'#e9eefb',17);
-panel(24,H-110,W-48,94);
-label('조건을 만족하는 점 '+o.pts.length+'개',W/2,H-84,'#5ee0c8',15);
-label('자취 :  '+o.shape,W/2,H-52,'#5ee0c8',17);
-label('식으로 정리하면  '+o.eq,W/2,H-22,'#ffb86b',16);
+function draw(){bg();var o=st(),done=gr>=1,ci=o.c==='circle',li=o.c==='line',nm=ci?'(P − A) · (P − B) = 0':(li?'(P − A) · ~{d} = 0':'|P − C| = 3'),PU='#d59bff',name=nm.replace('~{d}','d');
+tx(nm+' 인 점 P 의 자취는?',180,20,16.5,C_TX,'center',true);
+var P=plane(12,38,336,280,[-6,6,1,1],[-5,5,1,1],'x','y'),OB=axOb(P),fr=-6+12*gr*1.01,big=o.n>700?1.35:1.8;
+/* 마구 찍은 점 n 개: 왼쪽부터 조건을 확인한다 */
+var dots=function(L,c,r,f){ctx.fillStyle=c;ctx.beginPath();L.forEach(function(q){if(f(q)){var x=P.X(q[0]),y=P.Y(q[1]);ctx.moveTo(x+r,y);ctx.arc(x,y,r,0,7);}});ctx.fill();};
+var wait=function(q){return gr<1&&(gr===0||q[0]>fr);},seen=function(q){return!wait(q);};
+clipP(P);dots(_rej,'rgba(169,187,220,.13)',big,seen);dots(_rej,'rgba(169,187,220,.55)',big,wait);dots(o.pts,'rgba(169,187,220,.55)',big,wait);
+if(done){ctx.setLineDash([6,4]);ctx.beginPath();if(li){ctx.moveTo(P.X(-7),P.Y(2.5));ctx.lineTo(P.X(7),P.Y(-4.5));}else ctx.arc(P.X(0),P.Y(0),(ci?2:3)*28,0,7);fs(null,C_Y,1.8);ctx.setLineDash([]);}
+dots(o.pts,C_OK,2.6,seen);if(gr>0&&!done)ln(P.X(fr),P.y,P.X(fr),P.y+P.h,'rgba(94,224,200,.6)',1.5);ctx.restore();
+var K=null,th=.95;if(done){if(ci){K=[2*Math.cos(th),2*Math.sin(th)];lnP(P,Aa,K,C_BAD,2.2);lnP(P,Bb,K,C_BAD,2.2);rgt(P,K,[Aa[0]-K[0],-K[1]],[Bb[0]-K[0],-K[1]],10,'#fff');}
+else if(li){K=[2,-2];lnP(P,Aa,K,C_BAD,2.2);rgt(P,Aa,[2,-1],[1,2],10,'#fff');}else{K=[3*Math.cos(th),3*Math.sin(th)];lnP(P,Cc,K,C_BAD,2.2);}}
+if(li)vec(P,Aa,[Aa[0]+1,Aa[1]+2],C_X,3.4);nums(P);
+if(ci){sOb(OB,P,Aa,Bb);[Aa,Bb].forEach(function(q){pt(P.X(q[0]),P.Y(q[1]),6,C_Y);});}else if(li)pt(P.X(Aa[0]),P.Y(Aa[1]),6,C_Y);else pt(P.X(0),P.Y(0),6,C_Y);
+if(done&&!li)for(var i=0;i<48;i++){var t=i*Math.PI/24,rr9=(ci?2:3)*28;OB.push([P.X(0)+rr9*Math.cos(t)-6,P.Y(0)-rr9*Math.sin(t)-6,P.X(0)+rr9*Math.cos(t)+6,P.Y(0)-rr9*Math.sin(t)+6,14]);}
+if(li){sOb(OB,P,[-6,2],[6,-4]);sOb(OB,P,Aa,[-1,2]);}
+if(ci){lab(P,'A (-2, 0)',Aa,C_Y,OB);lab(P,'B (2, 0)',Bb,C_Y,OB);}else if(li){lab(P,'A (-2, 0)',Aa,C_Y,OB);lab(P,'~{d} = (1, 2)',[-1.1,1.8],C_X,OB);}else lab(P,'C (0, 0)',Cc,C_Y,OB);
+if(K){pt(P.X(K[0]),P.Y(K[1]),5.5,C_BAD);if(o.c==='sphere')sOb(OB,P,Cc,K);lab(P,ci?'P, 각 APB = 90°':(li?'P, AP ⊥ ~{d}':'P, 거리 3'),K,'#ff9dab',OB);}
+if(!done)ask(328,140,'마구 찍은 점 '+o.n+'개 가운데 조건에 맞는 점만 남기면 어떤 모양이 될까요?');
+else{card(12,326,336,144,C_OK);tx('점 '+o.n+'개 중 조건에 거의 맞는 점 '+o.pts.length+'개',184,349,15,C_OK,'center',true);tx('자취: '+o.shape.replace(/ d 에/,' ~{d} 에'),184,380,fitS('자취: '+o.shape,310,17,true),C_TX,'center',true);tx('식으로 정리하면 '+o.eq,184,411,16.5,C_Y,'center',true);
+ln(28,430,336,430,'#34456b',1);tx(ci?'지름의 양 끝을 보는 각이 늘 직각입니다':(li?'P − A 가 늘 ~{d} 와 수직입니다':'중심에서 거리가 늘 3 입니다'),184,449,14.5,C_MUT,'center',true);}
 ro(kv('조건',name)+'<br>'+kv('자취',o.shape)+' &nbsp;'+kv('식',o.eq));}
 function record(){var o=st();
 var name=(o.c==='circle')?'(P−A)·(P−B)=0':((o.c==='line')?'(P−A)·d=0':'|P−C|=3');
