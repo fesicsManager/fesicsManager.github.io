@@ -429,12 +429,93 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z;
+  c.fillStyle = KG(c, 0, 0, 0, H, ['#F5F9FD', '#FCFBF6']); c.fillRect(0, 0, W, H);
+  w = Math.min(W, 440); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+/* 수식 글: √ 는 가로줄까지 그리고, 1/3 은 분수 꼴로 그린다 */
+function KMP(s){ return String(s).match(/√\([^)]*\)|√\d+|\d+\/\d+|[^√\d]+|\d+|./g) || []; }
+function KMW(c, s, sz, b){ return KMP(s).reduce(function(t, q){
+  if (q[0] === '√' && q.length > 1) return t + KW(c, q.slice(1).replace(/[()]/g, ''), sz, b) + sz * 0.72;
+  if (/^\d+\/\d+$/.test(q)) return t + Math.max.apply(null, q.split('/').map(function(u){ return KW(c, u, sz * 0.8, b); })) + 5;
+  return t + KW(c, q, sz, b); }, 0); }
+function KM(c, s, x, y, sz, col, al, b, halo){
+  s = String(s); if (!/√|\d\/\d/.test(s)){ KT(c, s, x, y, sz, col, al, b, halo); return; }
+  var w = KMW(c, s, sz, b); if (al === 'center') x -= w / 2; else if (al === 'right') x -= w;
+  if (halo) KB(c, x - 3, y - sz * 1.05, w + 6, sz * 1.35, 4, 'rgba(255,255,255,.9)');
+  KMP(s).forEach(function(q){
+    if (q[0] === '√' && q.length > 1){ var u = q.slice(1).replace(/[()]/g, ''), uw = KW(c, u, sz, b), t = y - sz * 0.92;
+      c.strokeStyle = col || '#1E2833'; c.lineWidth = Math.max(1.2, sz * (b ? 0.1 : 0.075)); c.lineJoin = 'round'; c.beginPath();
+      c.moveTo(x + sz * 0.06, y - sz * 0.34); c.lineTo(x + sz * 0.18, y - sz * 0.42); c.lineTo(x + sz * 0.33, y + sz * 0.06); c.lineTo(x + sz * 0.52, t); c.lineTo(x + sz * 0.64 + uw, t); c.stroke();
+      KT(c, u, x + sz * 0.58, y, sz, col, 'left', b); x += uw + sz * 0.72; }
+    else if (/^\d+\/\d+$/.test(q)){ var v = q.split('/'), z = sz * 0.8, fw = Math.max(KW(c, v[0], z, b), KW(c, v[1], z, b)) + 5;
+      KT(c, v[0], x + fw / 2, y - sz * 0.5, z, col, 'center', b); KT(c, v[1], x + fw / 2, y + sz * 0.45, z, col, 'center', b); seg(c, x + 1, y - sz * 0.38, x + fw - 1, y - sz * 0.38, col || '#1E2833', 1.3); x += fw; }
+    else { KT(c, q, x, y, sz, col, 'left', b); x += KW(c, q, sz, b); }
+  });
+}
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KMW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ var lh = sz * (/\d\/\d/.test(s) ? 1.75 : 1.42); L.push([s, q[1], q[2], sz, lh]); tot += lh; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[4]; KM(c, q[0], x + 19, yy - q[4] * 0.27, q[3], q[1], 'left', q[2]); });
+}
+/* 이름표: (x, y) = 가운데, o = {lo, hi: 벗어나지 않을 좌우, fill, fg} */
+function KTAG(c, s, x, y, sz, col, o){
+  o = o || {}; var w = KMW(c, s, sz, true) + 14, h = sz + 9; if (o.lo != null) x = Math.max(o.lo + w / 2, Math.min(o.hi - w / 2, x));
+  KB(c, x - w / 2, y - h / 2, w, h, h / 2, o.fill || '#fff', col, 1.4); KM(c, s, x, y + sz * 0.36, sz, o.fg || col, 'center', true); return w;
+}
+function KDOT(c, x, y, r, col, hollow){ KE(c, x, y, r, r, hollow ? '#fff' : col, hollow ? col : '#fff', hollow ? 2.6 : 1.6); }
+/* 모눈 좌표평면: xr, yr = [처음, 끝, 눈금 숫자 간격, 모눈 간격] */
+function KPLOT(c, x, y, w, h, xr, yr, xl, yl){
+  var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; };
+  var each = function(q, st, fn){ if (st) for (var i = Math.ceil(q[0] / st - 1e-9); i * st <= q[1] + 1e-9; i++) fn(i * st); };
+  KB(c, x + 1, y + 2, w, h, 4, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 4, '#fff');
+  c.strokeStyle = '#E3EAF1'; c.lineWidth = 1; c.beginPath(); each(xr, xr[3] || xr[2], function(v){ c.moveTo(X(v), y); c.lineTo(X(v), y + h); }); each(yr, yr[3] || yr[2], function(v){ c.moveTo(x, Y(v)); c.lineTo(x + w, Y(v)); }); c.stroke();
+  KB(c, x, y, w, h, 4, null, '#C3CFDB', 1.2);
+  if (yr[0] <= 0) arrow(c, x, Y(0), x + w + 5, Y(0), '#5C6B7A', 1.6);
+  if (xr[0] <= 0) arrow(c, X(0), y + h, X(0), y - 5, '#5C6B7A', 1.6);
+  each(xr, xr[2], function(v){ KT(c, f(v, decOf(xr[2])), X(v), y + h + 15, 12, '#4A5868', 'center'); });
+  each(yr, yr[2], function(v){ KT(c, f(v, decOf(yr[2])), x - 5, Y(v) + 4, 12, '#4A5868', 'right'); });
+  KT(c, xl || 'x', x + w + 9, Y(Math.max(0, yr[0])) + 16, 14, '#26313D', 'center', true); KT(c, yl || 'y', X(Math.max(0, xr[0])) + 13, y - 1, 14, '#26313D', 'center', true);
+  return {X:X, Y:Y, x:x, y:y, w:w, h:h};
+}
+function KCLIP(c, P){ c.save(); c.beginPath(); c.rect(P.x, P.y, P.w, P.h); c.clip(); }
+/* 함수의 그래프: x0 부터 x1 까지 */
+function KCURVE(c, P, fn, x0, x1, col, lw, dash){
+  KCLIP(c, P); c.strokeStyle = col; c.lineWidth = lw || 3; c.lineJoin = 'round'; c.setLineDash(dash || []); c.beginPath();
+  for (var i = 0; i <= 160; i++){ var u = x0 + (x1 - x0) * i / 160, yy = Math.max(P.y - 400, Math.min(P.y + P.h + 400, P.Y(fn(u)))); if (i) c.lineTo(P.X(u), yy); else c.moveTo(P.X(u), yy); }
+  c.stroke(); c.setLineDash([]); c.restore();
+}
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var K = [0, 2, 6, 12, 20], MT = ['A = k 또는 B = k 로 풀기', '전개해서 한쪽을 0으로'];
       var fx = function(x){ return (x - 2) * (x - 3); }, F0 = function(x){ return f(x, 0); };
       return {
-        sceneHeight: function(w){ return w < 420 ? 486 : 450; },
+        sceneHeight: KH(476),
         idle: 'k와 방법을 고른 뒤 <b>풀고 대입하기</b>를 누르세요.',
         shortHint: 'k = 0 에서 두 방법의 답을 비교하고, k = 6, 12 에서도 해 보세요. 대입 결과가 k와 같은 것은 어느 쪽인가요?',
         params: [
@@ -447,26 +528,19 @@ var LAB = (function(){
           var chk = xs.map(function(x){ return {x:x, v:fx(x), ok:fx(x) === k}; });
           return {k:k, tr:tr, xs:xs, chk:chk, pass:chk.filter(function(q){ return q.ok; }).length, eq:'x² − 5x' + (6 - k > 0 ? ' + ' + (6 - k) : 6 - k < 0 ? ' − ' + (k - 6) : '') + ' = 0'};
         },
-        draw: function(c, W, H, p, r, tau){
-          var nar = W < 420, ph = nar ? H - 126 : H - 90; /* 휴대폰 폭: 그림 밖 값 글은 그래프 아래 줄로 */
-          var k = K[p.k], bx = W >= 620 ? 80 : 62, bw = W - bx - 24, P = plotBox(c, bx, 20, bw, ph, [-3, 8, 1], [-5, 35, 5], 'x', 'y');
-          c.save(); c.beginPath(); c.rect(bx, 20, bw, ph); c.clip();
-          c.strokeStyle = PAL[0]; c.lineWidth = 3; c.beginPath(); for (var i = 0; i <= 110; i++){ var x = -3 + i / 10; if (i) c.lineTo(P.X(x), P.Y(fx(x))); else c.moveTo(P.X(x), P.Y(fx(x))); } c.stroke();
-          seg(c, bx, P.Y(k), bx + bw, P.Y(k), PAL[6], 2.5, [8, 5]);
-          c.restore();
-          txt(c, 'y = ' + k, bx + bw - 6, P.Y(k) - 8, {align:'right', bold:true, color:PAL[6]});
-          if (!r) return;
-          var a = Math.min(tau / 0.7, 1);
-          r.chk.forEach(function(q, j){
-            var col = q.ok ? PAL[1] : PAL[4];
-            if (q.x > 8){ if (nar) txt(c, 'x = ' + F0(q.x) + ' → (그림 밖)  값 ' + F0(q.v), 16, H - 24 + j * 18, {bold:true, color:col, size:14}); else txt(c, 'x = ' + F0(q.x) + ' → (그림 밖)  값 ' + F0(q.v), bx + bw - 6, 44 + j * 24, {align:'right', bold:true, color:col}); return; }
-            var yv = Math.min(q.v, 35) * a;
-            seg(c, P.X(q.x), P.Y(0), P.X(q.x), P.Y(yv), col, 4);
-            c.fillStyle = col; c.beginPath(); c.arc(P.X(q.x), P.Y(yv), 7, 0, Math.PI * 2); c.fill();
-            if (tau > 0.7){ var ql = 'x=' + F0(q.x) + ': ' + F0(q.v); c.font = '700 18px ' + FONT; var qr = nar && P.X(q.x) + 8 + c.measureText(ql).width > W - 4; txt(c, ql, qr ? P.X(q.x) - 10 : P.X(q.x) + 8, P.Y(Math.min(q.v, 33)) - 10 - j * 20, {bold:true, color:col, align:qr ? 'right' : 'left'}); }
-          });
-          r.tr.forEach(function(x){ c.strokeStyle = PAL[1]; c.lineWidth = 2; c.beginPath(); c.arc(P.X(x), P.Y(k), 11, 0, Math.PI * 2); c.stroke(); });
-        },
+        draw: KDRAW(function(c, W, H, p, r, tau){
+          var k = K[p.k], P, lim, exp = p.m === 1; KT(c, '(x − 2)(x − 3) = ' + k, 14, 32, 20, '#26313D', 'left', true);
+          P = KPLOT(c, 38, 58, W - 66, 296, [-3, 8.5, 1, 1], [-5, 35, 5, 5]); lim = {lo:P.x + 3, hi:P.x + P.w - 3};
+          KCURVE(c, P, fx, -3, 8.5, PAL[0], 3); seg(c, P.x, P.Y(k), P.x + P.w, P.Y(k), PAL[6], 2.6, [8, 5]);
+          KTAG(c, 'y = ' + k, P.X(k ? 2.5 : -1.6), P.Y(k) - 15, 14, '#A86E00'); KTAG(c, 'y = (x − 2)(x − 3)', P.X(3.2), P.Y(32.5), 13, PAL[0]);
+          if (r){ var a = Math.min(tau / 0.7, 1);
+            r.tr.forEach(function(x){ if (tau > 0.5){ if (!exp && k) seg(c, P.X(x), P.Y(k), P.X(x), P.Y(0), PAL[1], 1.4, [4, 3]); KE(c, P.X(x), P.Y(k), 9, 9, 'rgba(46,158,120,.15)', PAL[1], 2.4); } });
+            r.chk.forEach(function(q, j){ var col = q.ok ? PAL[1] : PAL[4]; if (q.x > 8.5) return; seg(c, P.X(q.x), P.Y(0), P.X(q.x), P.Y(q.v * a), col, 4); KDOT(c, P.X(q.x), P.Y(q.v * a), 6, col); if (tau > 0.7 && !q.ok) KTAG(c, '값 ' + F0(q.v), P.X(q.x) + (j ? 14 : 2), P.Y(q.v) - (j ? 22 : 40), 13, col, lim); });
+            var far = r.chk.filter(function(q){ return q.x > 8.5; }); if (far.length && tau > 0.5){ arrow(c, P.x + P.w - 34, P.Y(-2.4), P.x + P.w - 5, P.Y(-2.4), PAL[4], 2.4); KT(c, 'x = ' + far.map(function(q){ return F0(q.x); }).join(', ') + '은 그림 밖', P.x + P.w - 40, P.Y(-2.4) + 5, 13, PAL[4], 'right', true, true); } }
+          var cy = 382, h1 = exp ? 'x² − 5x + 6 − ' + k + ' = 0 으로 정리해서 풀기' : 'x − 2 = ' + k + ' 또는 x − 3 = ' + k; if (exp && !k) h1 = 'x² − 5x + 6 = 0 으로 정리해서 풀기';
+          if (!r) KCAP(c, 10, cy, W - 20, H - cy - 8, [['내 방법: ' + h1, '#26313D', true, 14], ['이렇게 구한 x를 (x − 2)(x − 3)에 넣으면 정말 ' + k + (k === 2 || k === 12 ? '가' : '이') + ' 될까요?', '#4A5868', false, 14]], PAL[6]);
+          else if (tau > 0.7) KCAP(c, 10, cy, W - 20, H - cy - 8, r.chk.map(function(q){ return ['x = ' + F0(q.x) + ' → (' + F0(q.x - 2) + ')×(' + F0(q.x - 3) + ') = ' + F0(q.v) + (q.ok ? ' ✔' : ' ✘'), q.ok ? '#1F7A5C' : PAL[4], true, 15]; }).concat([[r.pass === 2 ? '대입한 값이 모두 k와 같아요 (k = ' + k + ')' : '진짜 해는 초록 고리: x = ' + F0(r.tr[0]) + ', ' + F0(r.tr[1]), '#26313D', false, 13]]), r.pass === 2 ? PAL[1] : PAL[4]);
+        }),
         stats: function(p, r){
           return [['방정식', '(x − 2)(x − 3) = ' + r.k], ['내 방법의 답', 'x = ' + F0(r.xs[0]) + ' 또는 ' + F0(r.xs[1])],
             ['대입 확인', r.chk.map(function(q){ return '(' + F0(q.x - 2) + ')×(' + F0(q.x - 3) + ') = ' + F0(q.v) + (q.ok ? ' ✔' : ' ✘'); }).join(',  '), r.pass === 2 ? PAL[1] : PAL[4]],
@@ -572,7 +646,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }

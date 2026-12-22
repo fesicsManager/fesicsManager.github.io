@@ -440,13 +440,76 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z;
+  c.fillStyle = KG(c, 0, 0, 0, H, ['#F5F9FD', '#FCFBF6']); c.fillRect(0, 0, W, H);
+  w = Math.min(W, 440); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+/* 수식 글: √ 는 가로줄까지 그리고, 1/3 은 분수 꼴로 그린다 */
+function KMP(s){ return String(s).match(/√\([^)]*\)|√\d+|\d+\/\d+|[^√\d]+|\d+|./g) || []; }
+function KMW(c, s, sz, b){ return KMP(s).reduce(function(t, q){
+  if (q[0] === '√' && q.length > 1) return t + KW(c, q.slice(1).replace(/[()]/g, ''), sz, b) + sz * 0.72;
+  if (/^\d+\/\d+$/.test(q)) return t + Math.max.apply(null, q.split('/').map(function(u){ return KW(c, u, sz * 0.8, b); })) + 5;
+  return t + KW(c, q, sz, b); }, 0); }
+function KM(c, s, x, y, sz, col, al, b, halo){
+  s = String(s); if (!/√|\d\/\d/.test(s)){ KT(c, s, x, y, sz, col, al, b, halo); return; }
+  var w = KMW(c, s, sz, b); if (al === 'center') x -= w / 2; else if (al === 'right') x -= w;
+  if (halo) KB(c, x - 3, y - sz * 1.05, w + 6, sz * 1.35, 4, 'rgba(255,255,255,.9)');
+  KMP(s).forEach(function(q){
+    if (q[0] === '√' && q.length > 1){ var u = q.slice(1).replace(/[()]/g, ''), uw = KW(c, u, sz, b), t = y - sz * 0.92;
+      c.strokeStyle = col || '#1E2833'; c.lineWidth = Math.max(1.2, sz * (b ? 0.1 : 0.075)); c.lineJoin = 'round'; c.beginPath();
+      c.moveTo(x + sz * 0.06, y - sz * 0.34); c.lineTo(x + sz * 0.18, y - sz * 0.42); c.lineTo(x + sz * 0.33, y + sz * 0.06); c.lineTo(x + sz * 0.52, t); c.lineTo(x + sz * 0.64 + uw, t); c.stroke();
+      KT(c, u, x + sz * 0.58, y, sz, col, 'left', b); x += uw + sz * 0.72; }
+    else if (/^\d+\/\d+$/.test(q)){ var v = q.split('/'), z = sz * 0.8, fw = Math.max(KW(c, v[0], z, b), KW(c, v[1], z, b)) + 5;
+      KT(c, v[0], x + fw / 2, y - sz * 0.5, z, col, 'center', b); KT(c, v[1], x + fw / 2, y + sz * 0.45, z, col, 'center', b); seg(c, x + 1, y - sz * 0.38, x + fw - 1, y - sz * 0.38, col || '#1E2833', 1.3); x += fw; }
+    else { KT(c, q, x, y, sz, col, 'left', b); x += KW(c, q, sz, b); }
+  });
+}
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KMW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ var lh = sz * (/\d\/\d/.test(s) ? 1.75 : 1.42); L.push([s, q[1], q[2], sz, lh]); tot += lh; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[4]; KM(c, q[0], x + 19, yy - q[4] * 0.27, q[3], q[1], 'left', q[2]); });
+}
+/* 이름표: (x, y) = 가운데, o = {lo, hi: 벗어나지 않을 좌우, fill, fg} */
+function KTAG(c, s, x, y, sz, col, o){
+  o = o || {}; var w = KMW(c, s, sz, true) + 14, h = sz + 9; if (o.lo != null) x = Math.max(o.lo + w / 2, Math.min(o.hi - w / 2, x));
+  KB(c, x - w / 2, y - h / 2, w, h, h / 2, o.fill || '#fff', col, 1.4); KM(c, s, x, y + sz * 0.36, sz, o.fg || col, 'center', true); return w;
+}
+/* 치수선: 두 점 사이 양쪽 화살표 */
+function KDIM(c, x1, y1, x2, y2, col){
+  var a = Math.atan2(y2 - y1, x2 - x1), d = Math.hypot(x2 - x1, y2 - y1), h = Math.min(6, d / 3);
+  seg(c, x1, y1, x2, y2, col, 1.3); [[x1, y1, a], [x2, y2, a + Math.PI]].forEach(function(q){ [-0.45, 0.45].forEach(function(t){ seg(c, q[0], q[1], q[0] + h * Math.cos(q[2] + t), q[1] + h * Math.sin(q[2] + t), col, 1.3); }); seg(c, q[0] - 4 * Math.sin(a), q[1] + 4 * Math.cos(a), q[0] + 4 * Math.sin(a), q[1] - 4 * Math.cos(a), col, 1.3); });
+}
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var PR = [[53, 47], [28, 22], [75, 25], [101, 99], [15, 5], [36, 14]];
       var MT = ['제곱 두 번 하고 빼기', '(a + b)(a − b)로 쪼개기'];
       var nz = function(n){ return String(n).split('').filter(function(ch){ return ch !== '0'; }).length; };
       return {
-        sceneHeight: function (w){ return w < 560 ? 494 : 440; },
+        sceneHeight: KH(448),
         idle: '두 수와 방법을 고른 뒤 <b>잘라서 붙이기</b>를 누르세요.',
         shortHint: '같은 문제를 두 방법으로 한 번씩 해 보고, 곱셈 횟수를 비교하세요.',
         params: [
@@ -457,33 +520,29 @@ var LAB = (function(){
           var a = PR[p.q][0], b = PR[p.q][1], d1 = nz(a) * nz(a) + nz(b) * nz(b), d2 = nz(a + b) * nz(a - b);
           return {a:a, b:b, v:a * a - b * b, sq:[a * a, b * b], s:a + b, d:a - b, mults:p.m === 0 ? d1 : d2, d1:d1, d2:d2};
         },
-        draw: function(c, W, H, p, r, tau){
-          var a = PR[p.q][0], b = PR[p.q][1], d = a - b, sc = Math.min((W - 60) / (a + b), (H - 150) / a);
-          var X = function(u){ return 30 + u * sc; }, Y = function(v){ return H - 90 - v * sc; };
-          txt(c, a + '² − ' + b + '²', 20, 26, {bold:true});
-          c.fillStyle = 'rgba(43,95,163,.3)'; c.fillRect(X(0), Y(d), a * sc, d * sc); c.strokeStyle = '#1E2833'; c.lineWidth = 1.5; c.strokeRect(X(0), Y(d), a * sc, d * sc);
-          c.setLineDash([6, 4]); c.strokeStyle = '#8C99A8'; c.strokeRect(X(d), Y(a), b * sc, b * sc); c.setLineDash([]);
-          var k = r ? Math.max(0, Math.min(1, (tau - 0.2) / 0.7)) : 0;
-          var cx0 = d / 2, cy0 = d + b / 2, cx1 = a + b / 2, cy1 = d / 2, cx = cx0 + (cx1 - cx0) * k, cy = cy0 + (cy1 - cy0) * k, th = -Math.PI / 2 * k;
-          c.save(); c.translate(X(cx), Y(cy)); c.rotate(th); c.fillStyle = 'rgba(217,142,4,.45)'; c.fillRect(-d * sc / 2, -b * sc / 2, d * sc, b * sc);
-          c.strokeStyle = '#1E2833'; c.strokeRect(-d * sc / 2, -b * sc / 2, d * sc, b * sc); c.restore();
-          if (!r){ txt(c, '한 변 ' + a + ' 에서 ' + b + ' 를 떼어 낸 ㄱ자', 20, H - 50, {color:'#4A5868'}); return; }
-          if (tau > 0.9){ c.strokeStyle = PAL[1]; c.lineWidth = 3; c.strokeRect(X(0), Y(d), (a + b) * sc, d * sc); }
-          var s1 = p.m === 0 ? a + '² − ' + b + '² = ' + r.sq[0] + ' − ' + r.sq[1] + ' = ' + r.v : '(' + a + ' + ' + b + ')(' + a + ' − ' + b + ') = ' + r.s + ' × ' + r.d + ' = ' + r.v;
-          var s2 = '가로 ' + r.s + ', 세로 ' + r.d + ' 직사각형 · 한 자리 곱셈 ' + r.mults + '번';
-          if (W < 480){   /* 좁은 화면: 식은 폭에 맞게 줄이고, 설명은 줄 수만큼 올려 두 줄로 */
-            c.font = '18px ' + FONT;
-            var ws2 = String(s2).split(' '), ln2 = '', n2 = 1;
-            for (var i2 = 0; i2 < ws2.length; i2++){ var t2 = ln2 ? ln2 + ' ' + ws2[i2] : ws2[i2];
-              if (ln2 && c.measureText(t2).width > W - 28){ n2++; ln2 = ws2[i2]; } else ln2 = t2; }
-            var y2 = H - 12 - (n2 - 1) * 22;
-            txt(c, s1, 14, y2 - 24, {bold:true, color:PAL[1], max:W - 28});
-            wrapT(c, s2, 14, y2, W - 28, 22, {color:'#4A5868'});
-            return;
-          }
-          txt(c, s1, 20, H - 50, {bold:true, color:PAL[1]});
-          txt(c, s2, 20, H - 20, {color:'#4A5868'});
-        },
+        draw: KDRAW(function(c, W, H, p, r, tau){
+          var a = PR[p.q][0], b = PR[p.q][1], d = a - b, sc = Math.min((W - 94) / (a + b), 206 / a), ox = 48 + (W - 94 - (a + b) * sc) / 2, base = 270 - (206 - a * sc) * 0.35;
+          var X = function(u){ return ox + u * sc; }, Y = function(v){ return base - v * sc; }, k = r ? Math.max(0, Math.min(1, (tau - 0.2) / 0.7)) : 0, done = k >= 1, thin = d * sc < 24;
+          KT(c, a + '² − ' + b + '²', 16, 34, 21, '#26313D', 'left', true); KB(c, W - 184, 12, 172, 28, 8, '#EEF3FA', '#B9CBE2', 1.2); KT(c, MT[p.m], W - 98, 31, 13, PAL[0], 'center', true);
+          /* 떼어 낸 정사각형 b² */
+          c.fillStyle = 'rgba(200,70,61,.07)'; c.fillRect(X(d), Y(a), b * sc, b * sc); c.setLineDash([5, 4]); c.strokeStyle = PAL[4]; c.lineWidth = 1.5; c.strokeRect(X(d), Y(a), b * sc, b * sc); c.setLineDash([]);
+          if (b * sc > 60) KT(c, '떼어 낸', X(d + b / 2), Y(d + b / 2) - 5, 13, '#A63A32', 'center'); KT(c, b + '²', X(d + b / 2), Y(d + b / 2) + (b * sc > 60 ? 15 : 6), 16, '#A63A32', 'center', true);
+          c.fillStyle = 'rgba(40,50,65,.14)'; c.fillRect(X(0) + 2, base, (a + (done ? b : 0)) * sc, 3);
+          c.fillStyle = KG(c, X(0), Y(d), X(a), base, ['#C3D8F1', '#93B7E2']); c.fillRect(X(0), Y(d), a * sc, d * sc); c.strokeStyle = '#1F4A82'; c.lineWidth = d * sc < 6 ? 0.8 : 1.6; c.strokeRect(X(0), Y(d), a * sc, d * sc);
+          if (k > 0){ c.setLineDash([4, 3]); c.strokeStyle = '#A9B6C4'; c.lineWidth = 1.2; c.strokeRect(X(0), Y(a), d * sc, b * sc); c.setLineDash([]); }
+          var x0 = d / 2, y0 = d + b / 2, cx = x0 + (a + b / 2 - x0) * k, cy0 = y0 + (d / 2 - y0) * k + Math.sin(Math.PI * k) * a * 0.12;
+          c.save(); c.translate(X(cx), Y(cy0)); c.rotate(Math.PI / 2 * k); c.fillStyle = KG(c, -d * sc / 2, 0, d * sc / 2, 0, ['#FBE0A2', '#EDB850']); c.fillRect(-d * sc / 2, -b * sc / 2, d * sc, b * sc); c.strokeStyle = '#9A6200'; c.lineWidth = d * sc < 6 ? 0.8 : 1.6; c.strokeRect(-d * sc / 2, -b * sc / 2, d * sc, b * sc); c.restore();
+          if (!thin && k === 0){ seg(c, X(0) - 6, Y(d), X(d) + 6, Y(d), PAL[4], 2.4, [5, 3]); }
+          if (done){ c.strokeStyle = PAL[1]; c.lineWidth = d * sc < 6 ? 1.2 : 2.6; c.strokeRect(X(0), Y(d), (a + b) * sc, d * sc); }
+          /* 길이 */
+          KDIM(c, X(0) - 10, base, X(0) - 10, Y(a), PAL[0]); KT(c, String(a), X(0) - 18, Y(a / 2) + 5, 15, PAL[0], 'right', true);
+          KDIM(c, X(0), base + 11, X(a), base + 11, PAL[0]); KT(c, String(a), X(a / 2), base + 28, 15, PAL[0], 'center', true);
+          if (done){ KDIM(c, X(a), base + 11, X(a + b), base + 11, '#B07300'); KT(c, String(b), X(a + b / 2), base + 28, 15, '#9A6200', 'center', true); KDIM(c, X(0), base + 46, X(a + b), base + 46, '#1F7A5C'); KTAG(c, a + ' + ' + b + ' = ' + r.s, X((a + b) / 2), base + 46, 14, '#1F7A5C'); }
+          var rx = done ? X(a + b) : X(a); if (d * sc >= 12) KDIM(c, rx + 9, base, rx + 9, Y(d), '#1F7A5C'); else seg(c, rx + 3, Y(d / 2), rx + 11, Y(d / 2), '#1F7A5C', 1.4); KT(c, String(d), rx + 15, Y(d / 2) + 5, 15, '#1F7A5C', 'left', true);
+          var cy = 336;
+          if (!r) KCAP(c, 10, cy, W - 20, H - cy - 10, [['한 변 ' + a + '인 정사각형에서 한 변 ' + b + '인 정사각형을 떼어 낸 ㄱ자 모양', '#26313D', true, 14], ['주황 조각을 잘라 90° 돌려 파란 조각의 오른쪽에 붙여 봐요. 실제 비율로 그렸어요.', '#4A5868', false, 13]], PAL[6]);
+          else if (tau > 0.9) KCAP(c, 10, cy, W - 20, H - cy - 10, [[p.m === 0 ? a + '² − ' + b + '² = ' + r.sq[0] + ' − ' + r.sq[1] + ' = ' + r.v : '(' + a + ' + ' + b + ')(' + a + ' − ' + b + ') = ' + r.s + ' × ' + r.d + ' = ' + r.v, '#1F7A5C', true, 15], ['가로 ' + r.s + ', 세로 ' + r.d + '인 직사각형의 넓이와 같아요', '#26313D', false, 14], ['한 자리 곱셈 ' + r.mults + '번', '#9A6200', true, 14]], PAL[1]);
+        }),
         stats: function(p, r){
           return [['계산', r.a + '² − ' + r.b + '² = ' + r.v, PAL[1]],
             ['제곱 두 번', r.sq[0] + ' − ' + r.sq[1] + ' (한 자리 곱셈 ' + r.d1 + '번)'],
@@ -591,7 +650,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }
