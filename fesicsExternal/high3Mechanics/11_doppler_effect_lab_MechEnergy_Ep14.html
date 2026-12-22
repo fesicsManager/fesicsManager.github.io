@@ -320,7 +320,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -440,6 +440,104 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 입체감 있게 그리는 공통 붓) ================= */
+var ART = (function(){
+  var store = {}, order = [];
+  function put(g, cols){ cols.forEach(function(s, i){ if (typeof s === 'string') g.addColorStop(cols.length < 2 ? 0 : i / (cols.length - 1), s); else g.addColorStop(s[0], s[1]); }); return g; }
+  var A = {
+    rnd: function(i, s){ var x = Math.sin(i * 127.1 + (s || 1) * 311.7) * 43758.5453; return x - Math.floor(x); },
+    lg: function(c, x0, y0, x1, y1, cols){ return put(c.createLinearGradient(x0, y0, x1, y1), cols); },
+    rg: function(c, x, y, r, cols, ox, oy){ return put(c.createRadialGradient(x + (ox || 0), y + (oy || 0), 0, x, y, r), cols); },
+    rr: function(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); },
+    box: function(c, x, y, w, h, r, fill, stroke, lw){ A.rr(c, x, y, w, h, r); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    ell: function(c, x, y, rx, ry, fill, stroke, lw){ c.beginPath(); c.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), 0, 0, Math.PI * 2); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    sh: function(c, x, y, rx, ry, a){ A.ell(c, x, y, rx, ry, 'rgba(30,40,51,' + (a || 0.16) + ')'); },
+    poly: function(c, pts, fill, stroke, lw){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.closePath(); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } },
+    ball: function(c, x, y, r, hi, mid, lo){ A.ell(c, x, y, r, r, A.rg(c, x, y, r, [hi, [0.55, mid], lo], -r * 0.35, -r * 0.4)); },
+    /* 흰 테두리를 두른 화살표 — 배경 위에서도 또렷하게 */
+    vec: function(c, x1, y1, x2, y2, col, w){
+      var L = Math.hypot(x2 - x1, y2 - y1); if (L < 2) return; w = w || 3.5;
+      var a = Math.atan2(y2 - y1, x2 - x1), h = Math.min(L * 0.7, 6 + w * 1.7), b = h * 0.62;
+      c.save(); c.translate(x1, y1); c.rotate(a); c.beginPath();
+      c.moveTo(0, -w / 2); c.lineTo(L - h, -w / 2); c.lineTo(L - h, -b); c.lineTo(L, 0); c.lineTo(L - h, b); c.lineTo(L - h, w / 2); c.lineTo(0, w / 2); c.closePath();
+      c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = 2.5; c.stroke(); c.fillStyle = col; c.fill(); c.restore();
+    },
+    /* 흰 후광 글자. o.W 를 주면 그림 폭 안으로 밀어 넣는다 */
+    lb: function(c, s, x, y, o){
+      o = o || {}; var sz = o.size || 14, al = o.align || 'center'; c.font = (o.bold === false ? '' : '700 ') + sz + 'px ' + FONT;
+      var w = c.measureText(s).width, l = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
+      if (o.W) l = Math.max(o.L || 5, Math.min(o.W - 5 - w, l));
+      c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+      if (o.halo !== null){ c.strokeStyle = o.halo || 'rgba(255,255,255,.92)'; c.lineWidth = o.hw || 4; c.strokeText(s, l, y); }
+      c.fillStyle = o.color || '#1E2833'; c.fillText(s, l, y); c.textBaseline = 'alphabetic';
+      return {x:l, y:y - sz * 0.62, w:w, h:sz * 1.24};
+    },
+    /* 후보 자리 가운데 이미 놓인 글자·화살표와 겹치지 않는 첫 자리에 쓴다 */
+    fit: function(c, s, cand, occ, segs, o){
+      o = o || {}; var sz = o.size || 14; c.font = '700 ' + sz + 'px ' + FONT; var w = c.measureText(s).width + 4, h = sz * 1.2, best = cand[0], bs = 1e9;
+      cand.forEach(function(q, qi){
+        var x = q[0] - w / 2, y = q[1] - h / 2, bad = qi * 0.01;
+        if (o.area){ var z = o.area; if (x < z[0] || y < z[1] || x + w > z[2] || y + h > z[3]) bad += 30; }
+        occ.forEach(function(b){ if (x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y) bad += 10; });
+        segs.forEach(function(g){ for (var i = 0; i <= 24; i++){ var u = i / 24, gx = g[0] + (g[2] - g[0]) * u, gy = g[1] + (g[3] - g[1]) * u; if (gx > x - 3 && gx < x + w + 3 && gy > y - 2 && gy < y + h + 2){ bad += 1; } } });
+        if (bad < bs){ bs = bad; best = q; }
+      });
+      var r = A.lb(c, s, best[0], best[1], o); occ.push(r); return r;
+    },
+    wrap: function(c, s, x, y, mw, o, lh){
+      o = o || {}; var sz = o.size || 14, ln = ''; lh = lh || Math.round(sz * 1.35);
+      c.font = (o.bold ? '700 ' : '') + sz + 'px ' + FONT; c.fillStyle = o.color || '#4A5868'; c.textAlign = o.align || 'left'; c.textBaseline = 'alphabetic';
+      String(s).split(' ').forEach(function(w){ var t = ln ? ln + ' ' + w : w; if (ln && c.measureText(t).width > mw){ c.fillText(ln, x, y); y += lh; ln = w; } else ln = t; });
+      c.fillText(ln, x, y); return y + lh;
+    },
+    /* 바뀌지 않는 배경은 한 번만 그려 두고 다시 쓴다 */
+    bg: function(c, key, x, y, w, h, fn){
+      var s = c.getTransform().a || 1; key = key + '|' + [x, y, w, h, s].map(function(v){ return Math.round(v * 100); }).join();
+      var cv = store[key];
+      if (!cv){ cv = document.createElement('canvas'); cv.width = Math.max(1, Math.ceil(w * s)); cv.height = Math.max(1, Math.ceil(h * s)); var k = cv.getContext('2d'); k.setTransform(s, 0, 0, s, -x * s, -y * s); fn(k, x, y, w, h); store[key] = cv; order.push(key); if (order.length > 10) delete store[order.shift()]; }
+      c.drawImage(cv, x, y, cv.width / s, cv.height / s);
+    },
+    stars: function(c, x, y, w, h, n, r){ A.box(c, x, y, w, h, r == null ? 12 : r, A.lg(c, x, y, x, y + h, ['#0F1B33', '#1B2C4E', '#27406B'])); for (var i = 0; i < n; i++){ var q = A.rnd(i, 3); A.ell(c, x + 4 + A.rnd(i, 1) * (w - 8), y + 4 + A.rnd(i, 2) * (h - 8), 0.4 + q, 0.4 + q, 'rgba(255,255,255,' + (0.35 + 0.5 * q).toFixed(2) + ')'); } },
+    cloud: function(c, x, y, s, a){ c.fillStyle = 'rgba(255,255,255,' + (a || 0.85) + ')'; c.beginPath(); [[0, 0, 12], [13, -6, 14], [28, -2, 12], [39, 3, 8], [14, 4, 12], [27, 4, 10]].forEach(function(q){ c.moveTo((x + q[0] * s) + q[2] * s, y + q[1] * s); c.arc(x + q[0] * s, y + q[1] * s, q[2] * s, 0, 7); }); c.fill(); },
+    coil: function(c, x1, y1, x2, y2, n, amp, lw){
+      var L = Math.hypot(x2 - x1, y2 - y1), a = Math.atan2(y2 - y1, x2 - x1), e = Math.min(10, L * 0.12), i, N = n * 24;
+      c.save(); c.translate(x1, y1); c.rotate(a); c.lineJoin = 'round'; c.lineCap = 'round';
+      [['#4A5663', lw + 1.6], ['#AEBAC6', lw], ['rgba(255,255,255,.75)', Math.max(0.6, lw * 0.35)]].forEach(function(st, si){
+        c.strokeStyle = st[0]; c.lineWidth = st[1]; c.beginPath(); c.moveTo(0, 0); c.lineTo(e, 0);
+        for (i = 0; i <= N; i++){ var u = i / N, t = u * n * 2 * Math.PI, en = Math.min(1, u * n * 2, (1 - u) * n * 2); c.lineTo(e + u * (L - 2 * e) + amp * 0.32 * (1 - Math.cos(t)) * en * 0.9 - (si === 2 ? 0.6 : 0), -amp * Math.sin(t) * en - (si === 2 ? 0.6 : 0)); }
+        c.lineTo(L, 0); c.stroke(); });
+      c.restore();
+    },
+    clock: function(c, x, y, r, ang){
+      A.sh(c, x + 1, y + 2, r, r, 0.2); A.ell(c, x, y, r, r, A.lg(c, x - r, y - r, x + r, y + r, ['#F6D58A', '#C98E1F'])); A.ell(c, x, y, r * 0.8, r * 0.8, '#FFFEFA', '#8A5E12', 0.8);
+      for (var i = 0; i < 12; i++){ var b = i * Math.PI / 6, q = i % 3 ? 0.68 : 0.58; c.strokeStyle = '#5B4630'; c.lineWidth = i % 3 ? 0.7 : 1.3; c.beginPath(); c.moveTo(x + Math.cos(b) * r * q, y + Math.sin(b) * r * q); c.lineTo(x + Math.cos(b) * r * 0.76, y + Math.sin(b) * r * 0.76); c.stroke(); }
+      c.lineCap = 'round'; c.strokeStyle = '#1E2833'; c.lineWidth = Math.max(1.2, r * 0.11); c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.sin(ang / 12 + 5.2) * r * 0.4, y - Math.cos(ang / 12 + 5.2) * r * 0.4); c.moveTo(x, y); c.lineTo(x + Math.sin(ang) * r * 0.6, y - Math.cos(ang) * r * 0.6); c.stroke(); c.lineCap = 'butt'; A.ell(c, x, y, r * 0.09, r * 0.09, '#C8463D');
+    },
+    /* 사람: (x, y) 는 발 가운데, h 는 키. o.face 1 오른쪽 −1 왼쪽, o.arms 'down'·'up'·'ear' */
+    man: function(c, x, y, h, o){
+      o = o || {}; var S = '#F3C9A5', s2 = '#DDA57C', H = '#3B2A22', T = o.shirt || '#2B5FA3', T2 = o.shirt2 || '#1E4579', P = '#4B5666', P2 = '#38414E', fc = o.face || 1, arms = o.arms || 'down';
+      c.save(); c.translate(x, y); if (o.rot) { c.translate(0, -h / 2); c.rotate(o.rot); c.translate(0, h / 2); } c.scale(h / 100 * fc, h / 100); c.lineCap = 'round'; c.lineJoin = 'round';
+      [[-6, -9 - (o.bend ? 3 : 0), P2], [6, 8 + (o.bend ? 4 : 0), P]].forEach(function(l){ c.strokeStyle = l[2]; c.lineWidth = 10; c.beginPath(); c.moveTo(l[0] * 0.8, -42); c.quadraticCurveTo(l[0] + (o.bend ? 7 : 0.5), -22, l[1] * 0.8, -5); c.stroke(); A.rr(c, l[1] * 0.8 - 5, -5, 14, 6, 3); c.fillStyle = '#2A2F37'; c.fill(); });
+      function arm(sx, ex, ey, hx, hy, col){ c.strokeStyle = col; c.lineWidth = 7.5; c.beginPath(); c.moveTo(sx, -69); c.quadraticCurveTo(ex, ey, hx, hy); c.stroke(); A.ell(c, hx, hy, 4, 4.4, S, s2, 0.6); c.strokeStyle = s2; c.lineWidth = 0.7; c.beginPath(); c.moveTo(hx - 1, hy + 1); c.lineTo(hx - 1, hy + 4); c.moveTo(hx + 1.2, hy + 1); c.lineTo(hx + 1.2, hy + 4); c.stroke(); }
+      if (arms === 'up') arm(-10, -22, -76, -24, -92, T2); else arm(-10, -18, -56, -15, -42, T2);
+      A.rr(c, -14, -76, 28, 38, 8); c.fillStyle = A.lg(c, -14, 0, 14, 0, [T2, T, T]); c.fill(); c.strokeStyle = 'rgba(0,0,0,.18)'; c.lineWidth = 0.8; c.beginPath(); c.moveTo(0, -74); c.lineTo(0, -40); c.stroke();
+      c.fillStyle = s2; c.fillRect(-4, -81, 8, 8);
+      if (arms === 'up') arm(10, 22, -76, 24, -92, T); else if (arms === 'ear') arm(10, 24, -66, 11, -86, T); else if (arms === 'wheel') arm(8, 14, -58, 22, -58, T); else arm(10, 19, -56, 15, -42, T);
+      A.ell(c, 0, -89, 9.6, 11, A.rg(c, 0, -89, 12, ['#FBDDC2', S, '#E3B08A'], 3, -3));
+      c.fillStyle = H; c.beginPath(); c.moveTo(9.4, -92); c.quadraticCurveTo(10, -102, 0, -102.5); c.quadraticCurveTo(-11.5, -102, -10.4, -86); c.quadraticCurveTo(-7.5, -86, -6.6, -92.5); c.quadraticCurveTo(1, -93, 4, -96); c.quadraticCurveTo(6, -93, 9.4, -92); c.fill();
+      A.ell(c, -5.4, -88, 2, 2.8, S, s2, 0.6); A.ell(c, 1.6, -89, 1.1, 1.5, '#1E2833'); A.ell(c, 6.6, -89, 1, 1.5, '#1E2833'); A.ell(c, 0.6, -84.6, 1.9, 1.2, 'rgba(224,110,90,.45)');
+      c.strokeStyle = '#A0563F'; c.lineWidth = 1; c.beginPath(); if (o.sad){ c.arc(4.6, -81.4, 2.4, Math.PI * 1.15, Math.PI * 1.85); } else c.arc(4.4, -84.6, 2.6, 0.25, Math.PI - 0.35); c.stroke();
+      c.restore();
+    },
+    meter: function(c, x, y, w, s, name){
+      A.sh(c, x + w / 2, y + 37, w / 2 - 4, 3, 0.14); A.box(c, x, y, w, 36, 8, A.lg(c, x, y, x, y + 36, ['#4A5868', '#2B3542', '#1D2530']), '#1D2530', 1); A.box(c, x + 7, y + 5, w - 14, 26, 5, A.lg(c, x, y + 5, x, y + 31, ['#0F1A18', '#17302A']), '#0A1210', 1);
+      if (name) txt(c, name, x + 15, y + 18.5, {size:13, color:'#A9D9C4', base:'middle'}); txt(c, s, x + w - 16, y + 18.5, {bold:true, color:'#7CF0B0', align:'right', base:'middle'});
+    },
+    bar: function(c, x, y, w, h, col){ if (w < 0){ x += w; w = -w; } if (w < 0.5) return; A.box(c, x, y, w, h, 4, col); A.box(c, x + 1, y + 2, Math.max(0, w - 2), h * 0.36, 3, 'rgba(255,255,255,.25)'); }
+  };
+  return A;
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 var V = 343;
@@ -451,13 +549,27 @@ function dop(f0, vs, vo, away){
   if (den <= 0) return {fail:'음원의 속력이 음속보다 빠릅니다. 이때는 앞쪽에 충격파(소닉 붐)가 생겨 이 식을 쓸 수 없습니다.'};
   return {f:f0 * num / den, num:num, den:den};
 }
+function ambulance(c, x, y, face, lamp){
+  c.save(); c.translate(x, y); c.scale(face, 1); ART.sh(c, 0, 13, 34, 4, 0.28);
+  c.beginPath(); c.moveTo(-31, 8); c.lineTo(-31, -20); c.quadraticCurveTo(-31, -23, -28, -23); c.lineTo(10, -23); c.lineTo(20, -9); c.quadraticCurveTo(31, -8, 32, 0); c.lineTo(32, 8); c.closePath(); c.fillStyle = ART.lg(c, 0, -23, 0, 9, ['#FFFFFF', [0.6, '#EEF2F6'], '#B9C4D0']); c.fill(); c.strokeStyle = '#4A5868'; c.lineWidth = 1.3; c.stroke();
+  c.fillStyle = '#C8463D'; c.fillRect(-31, -5, 62, 5); ART.poly(c, [[8, -19], [11, -19], [18, -9], [8, -9]], ART.lg(c, 8, -19, 18, -9, ['#D6EDFB', '#6FA3D0']), '#4A5868', 1);
+  c.fillStyle = '#2E9E78'; c.fillRect(-19, -17, 4, 11); c.fillRect(-22.5, -13.5, 11, 4); seg(c, -4, -22, -4, 7, 'rgba(74,88,104,.5)', 1);
+  ART.box(c, -4, -29, 13, 6, 2.5, lamp ? '#FF5A4A' : '#D9897F', '#7E241D', 1); if (lamp) glow(c, 2, -28, 16, 'rgba(255,90,70,.9)', 0.6); ART.ell(c, 30.5, 1, 2, 2.6, '#FFE36A', '#8A5E12', 0.6);
+  [-18, 18].forEach(function(q){ ART.ell(c, q, 8, 6.5, 6.5, '#26313D', '#10161D', 1); ART.ell(c, q, 8, 3, 3, '#C6CFD9'); }); c.restore();
+}
+function sedan(c, x, y, face){
+  c.save(); c.translate(x, y); c.scale(face, 1); ART.sh(c, 0, 13, 27, 4, 0.28); c.beginPath(); c.moveTo(-25, 8); c.lineTo(-25, -3); c.quadraticCurveTo(-22, -6, -17, -6); c.quadraticCurveTo(-11, -20, -4, -20); c.lineTo(5, -20); c.quadraticCurveTo(11, -18, 15, -6); c.quadraticCurveTo(25, -5, 26, 2); c.lineTo(26, 8); c.closePath(); c.fillStyle = ART.lg(c, 0, -20, 0, 8, ['#7FA9E0', '#2B5FA3', '#1B3E72']); c.fill(); c.strokeStyle = '#17386A'; c.lineWidth = 1.2; c.stroke();
+  ART.poly(c, [[-12, -7], [-6, -17], [0, -17], [0, -7]], '#DDF0FC'); ART.poly(c, [[2, -7], [2, -17], [6, -17], [11, -7]], '#DDF0FC');
+  ART.ell(c, 5, -10.5, 3.3, 3.8, '#F3C9A5'); c.fillStyle = '#3B2A22'; c.beginPath(); c.arc(4.6, -12, 3.6, Math.PI * 0.9, Math.PI * 1.95); c.fill(); ART.ell(c, 25, 0, 1.8, 2.4, '#FFE36A', '#8A5E12', 0.6);
+  [-14, 15].forEach(function(q){ ART.ell(c, q, 8, 6, 6, '#26313D', '#10161D', 1); ART.ell(c, q, 8, 2.8, 2.8, '#C6CFD9'); }); c.restore();
+}
 return {
-  sceneHeight: 450,
+  sceneHeight: 446,
   idle: '음원과 관찰자의 속력, 원래 진동수를 정한 뒤 <b>들어 보기</b>를 누르세요.',
   shortHint: '자유 탐구 탭에서 음원 속력과 관찰자 속력, 가까워질 때와 멀어질 때를 모두 기록하세요.',
   params: [
     {key:'f0', type:'seg', label:'음원의 원래 진동수', cols:3, value:1, options:F0.map(function(v){ return v + ' Hz'; })},
-    {key:'vs', type:'seg', label:'음원(구급차)의 속력', cols:5, value:2, options:VS.map(function(v){ return v + ''; })},
+    {key:'vs', type:'seg', label:'음원(구급차)의 속력 (m/s)', cols:5, value:2, options:VS.map(function(v){ return v + ''; })},
     {key:'vo', type:'seg', label:'관찰자의 속력', cols:3, value:0, options:VO.map(function(v){ return v + ' m/s'; })},
     {key:'dir', type:'seg', label:'움직이는 방향', value:0, options:DIR,
       note:'음속은 343 m/s입니다. 관찰자가 듣는 진동수 f = f₀ (v ± v_관찰자) ÷ (v ∓ v_음원)로 계산합니다. 음원 속력의 단위는 m/s입니다.'}
@@ -469,51 +581,36 @@ return {
     return {f0:F0[p.f0], vs:VS[p.vs], vo:VO[p.vo], away:away, f:fq, num:d.num, den:d.den, dl:fq - F0[p.f0], lam:V / F0[p.f0], lamF:d.den / F0[p.f0]};
   },
   draw: function(c, W, H, p, r, tau){
-    var y0 = 130, k = r ? tau : 0, away = p.dir === 1;
-    var sc = W >= 470 ? 1 : (W - 120) / 350;   /* 좁은 화면: 음원 위치·파면을 관찰자 왼쪽 안에 줄여 그림 */
-    /* 음원은 화살표 방향으로 움직임: 가까워지면 오른쪽(관찰자 쪽), 멀어지면 왼쪽. 움직인 거리는 음원 속력에 비례(0 m/s면 제자리)
-       — 예전엔 방향이 화살표와 반대였고 0 m/s에서도 움직여, 파면이 결과(높게/낮게 들림)와 반대쪽으로 몰렸음 */
-    var D = 130 * VS[p.vs] / 40, spos = function(t){ return 30 + ((away ? 260 - t * D : 70 + t * D) - 30) * sc; };
-    var sx = spos(k), ox = W - 90;
-    // 파면
+    var y0 = 148, k = r ? tau : 0, away = p.dir === 1, sc = W >= 470 ? 1 : (W - 120) / 350;   /* 좁은 화면: 음원 위치·파면을 관찰자 왼쪽 안에 줄여 그림 */
+    /* 음원·관찰자는 화살표 방향으로 움직이고, 움직인 거리는 속력에 비례(0 m/s면 제자리) */
+    var D = 130 * VS[p.vs] / 40, spos = function(t){ return 34 + ((away ? 216 - t * D : 70 + t * D) - 30) * sc; }, sx = spos(k), vo = VO[p.vo], ox = W - (away ? 78 : 48) + (away ? 1 : -1) * k * 110 * vo / 40 * sc, road = y0 + 13;
+    ART.bg(c, 'street', 8, 38, W - 16, 170, function(c){
+      c.save(); ART.rr(c, 8, 38, W - 16, 170, 12); c.clip(); c.fillStyle = ART.lg(c, 0, 38, 0, road, ['#CFE5F6', '#F4F9FD']); c.fillRect(8, 38, W - 16, 170); ART.cloud(c, 40, 60, 0.7, 0.9); ART.cloud(c, W - 120, 66, 0.8, 0.9);
+      for (var i = 0; i < W / 46; i++){ var bx = 10 + i * 46, bh = 34 + ART.rnd(i, 1) * 34; ART.box(c, bx, road - 8 - bh, 38, bh, 2, ['#E3E9F0', '#EADFD3', '#DDE7E2'][i % 3], '#CBD5DF', 1); for (var a = 0; a < 3; a++) for (var b = 0; b < bh / 13 - 1; b++){ c.fillStyle = 'rgba(150,175,200,.45)'; c.fillRect(bx + 6 + a * 10, road - 8 - bh + 6 + b * 13, 6, 7); } }
+      c.fillStyle = ART.lg(c, 0, road - 8, 0, road, ['#D9DEE4', '#B9C2CC']); c.fillRect(8, road - 8, W - 16, 8); c.fillStyle = ART.lg(c, 0, road, 0, 208, ['#77818D', '#5B6570']); c.fillRect(8, road, W - 16, 60); c.fillStyle = '#F2F5F8'; for (i = 0; i < W; i += 40) c.fillRect(i, road + 16, 22, 2.5); c.restore();
+    });
+    var hy = y0 - 25;   /* 사이렌(지붕) 높이에서 소리가 퍼진다 */
+    c.save(); ART.rr(c, 8, 38, W - 16, 170, 12); c.clip();
+    if (r) for (var n = 0; n < 8; n++){ var age = k * 2.2 - n * 0.28; if (age <= 0) continue; var emit = spos(k - age / 2.2), rad = age * 90 * sc; c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 4; c.beginPath(); c.arc(emit, hy, rad, 0, 7); c.stroke(); c.strokeStyle = 'rgba(43,95,163,.75)'; c.lineWidth = 1.7; c.stroke(); }
+    c.restore();
+    ambulance(c, sx, y0, away ? -1 : 1, r && (tau >= 1 || Math.floor(tau * 16) % 2 === 0));
+    if (vo > 0) sedan(c, ox, y0, away ? 1 : -1); else { ART.sh(c, ox, road - 1, 12, 3, 0.25); ART.man(c, ox, road - 1, 58, {face:-1, arms:'ear'}); }
+    if (VS[p.vs] > 0){ var L = 16 + VS[p.vs] * 0.8, s = away ? -1 : 1; ART.vec(c, sx - s * L / 2, y0 - 46, sx + s * L / 2, y0 - 46, '#C8463D', 4); }
+    if (vo > 0){ var L2 = 16 + vo * 0.8, s2 = away ? 1 : -1; ART.vec(c, ox - s2 * L2 / 2, y0 - 34, ox + s2 * L2 / 2, y0 - 34, '#2B5FA3', 4); }
+    ART.lb(c, '음원 ' + VS[p.vs] + ' m/s', sx, road + 33, {size:13, color:'#A83A32', W:W - 8, L:13}); ART.lb(c, '관찰자 ' + vo + ' m/s', ox, road + 33, {size:13, color:'#1E4579', W:W - 8});
+    txt(c, away ? '서로 멀어지는 중' : '서로 가까워지는 중', 12, 26, {bold:true, size:17});
+    var by = 240, f0 = F0[p.f0], bx = 118, bw = W - bx - 12;
+    if (!r){ txt(c, '사이렌의 원래 진동수 ' + f0 + ' Hz', 12, by, {size:15, bold:true}); txt(c, '들어 보면 들리는 진동수가 나타납니다', 12, by + 26, {color:'#4A5868', size:15}); }
+    /* 소리 파형: 같은 시간 동안 들리는 물결 수 */
+    var mx = Math.max(f0, r ? r.f : f0) * 1.12, k2 = r ? Math.min(1, Math.max(0, (tau - 0.3) / 0.6)) : 0, hear = r ? f0 + r.dl * k2 : f0, wy = by + (r ? 154 : 74);
     if (r){
-      c.strokeStyle = 'rgba(43,95,163,.45)'; c.lineWidth = 1.5;
-      c.save(); c.beginPath(); c.rect(0, 40, W, 196); c.clip();   /* 큰 파면이 제목·아래 막대 글자 위로 그려지지 않게 */
-      for (var n = 0; n < 7; n++){
-        var age = (k * 2.2 - n * 0.28);
-        if (age <= 0) continue;
-        var emit = spos(k - age / 2.2);
-        var rad = age * 90 * sc;
-        c.beginPath(); c.arc(emit, y0, rad, 0, Math.PI * 2); c.stroke();
-      }
-      c.restore();
+      txt(c, '원래 진동수', 12, by + 13, {base:'middle', size:14}); ART.box(c, bx, by, bw, 26, 5, '#E6EBF1'); ART.bar(c, bx, by, bw * f0 / mx, 26, '#7C8996'); txt(c, f0 + ' Hz', bx + 10, by + 14, {base:'middle', color:'#fff', bold:true, size:16});
+      txt(c, '들리는 진동수', 12, by + 49, {base:'middle', size:14}); ART.box(c, bx, by + 36, bw, 26, 5, '#E6EBF1'); ART.bar(c, bx, by + 36, bw * hear / mx, 26, r.dl > 0 ? '#C8463D' : r.dl < 0 ? '#2B5FA3' : '#7C8996'); txt(c, f(hear, 1) + ' Hz', bx + 10, by + 50, {base:'middle', color:'#fff', bold:true, size:16});
+      txt(c, '차이 ' + sgn(r.dl * k2, 1) + ' Hz (' + (r.dl > 0 ? '더 높게' : r.dl < 0 ? '더 낮게' : '그대로') + ' 들림)', 12, by + 88, {bold:true, size:16});
+      txt(c, '관찰자 쪽 파장 ' + f(r.lamF, 4) + ' m (정지했을 때 ' + f(r.lam, 4) + ' m)', 12, by + 112, {color:'#4A5868', size:14});
     }
-    // 음원
-    c.fillStyle = '#C8463D'; c.fillRect(sx - 22, y0 - 14, 44, 26);
-    c.fillStyle = '#fff'; c.fillRect(sx - 16, y0 - 8, 14, 12);
-    txt(c, '음원', sx, y0 + 34, {align:'center', color:'#4A5868'});
-    if (VS[p.vs] > 0) arrow(c, sx, y0 - 28, sx + (away ? -40 : 40), y0 - 28, '#C8463D', 2.5);   /* 음원(왼쪽): 가까워지면 오른쪽(관찰자 쪽)으로 */
-    // 관찰자
-    c.fillStyle = '#2B5FA3'; c.beginPath(); c.arc(ox, y0, 12, 0, Math.PI * 2); c.fill();
-    txt(c, '관찰자', ox, y0 + 34, {align:'center', color:'#4A5868'});
-    if (VO[p.vo] > 0) arrow(c, ox, y0 - 28, ox + (away ? 40 : -40), y0 - 28, '#2B5FA3', 2.5);
-    txt(c, away ? '서로 멀어지는 중' : '서로 가까워지는 중', 12, 26, {bold:true});
-    // 진동수 비교
-    var by = 250, bx = 140, bw = W - bx - 24;
-    if (!r){ txt(c, '들어 보면 진동수가 나타납니다', 12, by, {color:'#4A5868'}); return; }
-    var mx = Math.max(r.f0, r.f) * 1.15, k2 = Math.min(1, Math.max(0, (tau - 0.3) / 0.6));
-    txt(c, '원래 진동수', 12, by + 16, {base:'middle'});
-    c.fillStyle = '#8C99A8'; c.fillRect(bx, by + 4, bw * r.f0 / mx, 24);
-    txt(c, r.f0 + ' Hz', bx + 8, by + 16, {base:'middle', color:'#fff', bold:true});
-    txt(c, '들리는 진동수', 12, by + 60, {base:'middle'});
-    c.fillStyle = r.dl > 0 ? '#C8463D' : r.dl < 0 ? '#2B5FA3' : '#8C99A8';
-    c.fillRect(bx, by + 48, bw * (r.f0 + r.dl * k2) / mx, 24);
-    txt(c, f(r.f0 + r.dl * k2, 1) + ' Hz', bx + 8, by + 60, {base:'middle', color:'#fff', bold:true});
-    txt(c, '차이 ' + sgn(r.dl * k2, 1) + ' Hz (' + (r.dl > 0 ? '더 높게' : r.dl < 0 ? '더 낮게' : '그대로') + ' 들림)', 12, by + 106, {bold:true});
-    var lw1 = '관찰자 쪽 파장 ' + f(r.lamF, 4) + ' m,', lw2 = '정지했을 때 ' + f(r.lam, 4) + ' m';
-    c.font = '18px ' + FONT;
-    if (c.measureText(lw1 + ' ' + lw2).width > W - 24){ txt(c, lw1, 12, by + 138, {color:'#4A5868'}); txt(c, lw2, 12, by + 160, {color:'#4A5868'}); }
-    else txt(c, lw1 + ' ' + lw2, 12, by + 138, {color:'#4A5868'});
+    ART.box(c, 12, wy - 22, W - 24, r ? 62 : 34, 8, '#F1F5F9', '#D9E2EB', 1);
+    (r ? [[f0, '#7C8996', '원래'], [hear, r.dl > 0 ? '#C8463D' : r.dl < 0 ? '#2B5FA3' : '#7C8996', '들림']] : [[f0, '#7C8996', '원래']]).forEach(function(q, i){ var yy = wy - 5 + i * 28; ART.lb(c, q[2], 20, yy, {align:'left', size:13, color:q[1], halo:null}); c.strokeStyle = q[1]; c.lineWidth = 2; c.beginPath(); for (var x = 0; x <= W - 78; x += 1) c.lineTo(56 + x, yy - 9 * Math.sin(x / (W - 78) * 2 * Math.PI * q[0] / 66)); c.stroke(); });
   },
   stats: function(p, r){
     return [['원래 진동수 f₀', r.f0 + ' Hz'], ['음원 속력', r.vs + ' m/s'], ['관찰자 속력', r.vo + ' m/s'], ['방향', r.away ? '멀어짐' : '가까워짐'],
