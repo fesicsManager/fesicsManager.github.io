@@ -683,50 +683,242 @@ const W=400,H=340, GX0=96, GX1=304, GY0=54, GY1=300, MAXD=15;
 function yOf(d){ return GY0+(d/MAXD)*(GY1-GY0); }
 let running=false, shown=0;
 
+/* 오래 걸리는 그림은 한 번만 그려 두고 다시 쓴다 */
+const _layerCache={};
+function cachedLayer(key,w,h,fn){
+  let c=_layerCache[key];
+  if(!c){ c=document.createElement('canvas'); c.width=Math.ceil(w); c.height=Math.ceil(h); fn(c.getContext('2d')); _layerCache[key]=c; }
+  return c;
+}
+/* 땅 단면 기둥 전체(환경마다 한 장) */
+function columnImage(){
+  const w=GX1-GX0, h=GY1-GY0;
+  return cachedLayer('col'+eIdx,w,h,function(g){
+    LAYERS.forEach((Ly,i)=>{
+      const y0=yOf(i===0?0:Math.min(MAXD,toOf(i-1)))-GY0, y1=yOf(Math.min(MAXD,toOf(i)))-GY0;
+      if(y1-y0<0.5) return;
+      g.save(); g.beginPath(); g.rect(0,y0,w,y1-y0); g.clip();
+      if(i===3){
+        /* 암석층: 결이 있는 단단한 바위 + 금 */
+        const rg=g.createLinearGradient(0,y0,0,y1);
+        rg.addColorStop(0,'#867d6e'); rg.addColorStop(1,'#625b50');
+        g.fillStyle=rg; g.fillRect(0,y0,w,y1-y0);
+        for(let k=0;k<9;k++){
+          const yy=y0+8+k*(y1-y0-10)/9;
+          g.strokeStyle=k%2?'rgba(50,45,38,0.35)':'rgba(200,190,170,0.25)'; g.lineWidth=k%2?1.6:2.4;
+          g.beginPath(); g.moveTo(0,yy+rnd1(k)*4);
+          g.bezierCurveTo(w*0.3,yy-3+rnd1(k+3)*6,w*0.7,yy+rnd1(k+5)*6,w,yy+rnd1(k+9)*5); g.stroke();
+        }
+        g.strokeStyle='rgba(40,36,30,0.55)'; g.lineWidth=1.3;
+        for(let k=0;k<6;k++){
+          let x=12+rnd1(k*7)*(w-24), y=y0+6+rnd1(k*7+1)*(y1-y0-20);
+          g.beginPath(); g.moveTo(x,y);
+          for(let s=0;s<4;s++){ x+=(rnd1(k*11+s)-0.5)*14; y+=5+rnd1(k*13+s)*7; g.lineTo(x,y); }
+          g.stroke();
+        }
+        g.fillStyle='rgba(230,225,210,0.18)';
+        for(let k=0;k<60;k++){ g.beginPath(); g.arc(rnd1(k+300)*w, y0+rnd1(k+400)*(y1-y0), 0.8+rnd1(k+500)*1.4,0,Math.PI*2); g.fill(); }
+      }else{
+        soilPatch(g,0,y0,w,y1-y0,Ly.base,Ly.grain,Ly.gap,i+3);
+        if(i===2){
+          /* 둥근 자갈 몇 개: 빛과 그림자 */
+          for(let k=0;k<14;k++){
+            const cx=8+rnd1(k*3+71)*(w-16), cy=y0+6+rnd1(k*3+72)*Math.max(1,y1-y0-12), r=3.5+rnd1(k*3+73)*5;
+            if(cy>y1-3) continue;
+            const pg=g.createRadialGradient(cx-r*0.4,cy-r*0.4,0.5,cx,cy,r);
+            pg.addColorStop(0,'#d8cfbd'); pg.addColorStop(1,'#7b705e');
+            g.fillStyle=pg; g.beginPath(); g.ellipse(cx,cy,r*1.2,r,rnd1(k)*2,0,Math.PI*2); g.fill();
+          }
+        }
+        if(i===0){
+          /* 표토: 썩은 잎 조각과 잔뿌리 */
+          g.strokeStyle='rgba(225,205,170,0.55)'; g.lineWidth=1;
+          for(let k=0;k<12;k++){
+            let x=8+k*(w-16)/11, y=y0;
+            g.beginPath(); g.moveTo(x,y);
+            const len=Math.min(y1-y0+(toOf(1)-toOf(0))*0.5*(GY1-GY0)/MAXD, 34);
+            for(let s=1;s<=5;s++){ g.lineTo(x+(rnd1(k*9+s)-0.5)*8, y+len*s/5); }
+            g.stroke();
+          }
+          g.fillStyle='rgba(120,80,30,0.7)';
+          for(let k=0;k<26;k++){ g.beginPath(); g.ellipse(rnd1(k+40)*w, y0+rnd1(k+80)*(y1-y0), 3, 1.2, rnd1(k)*3,0,Math.PI*2); g.fill(); }
+        }
+        if(i===1){
+          g.strokeStyle='rgba(235,215,180,0.35)'; g.lineWidth=0.9;
+          for(let k=0;k<6;k++){ const x=14+k*34+rnd1(k)*10; g.beginPath(); g.moveTo(x,y0); g.lineTo(x+(rnd1(k+2)-0.5)*10,y0+Math.min(18,y1-y0)); g.stroke(); }
+        }
+        const sh=g.createLinearGradient(0,y0,0,y1);
+        sh.addColorStop(0,'rgba(255,255,255,0.08)'); sh.addColorStop(1,'rgba(30,20,10,0.16)');
+        g.fillStyle=sh; g.fillRect(0,y0,w,y1-y0);
+      }
+      g.restore();
+      /* 층 경계: 물결지는 선 */
+      g.strokeStyle='rgba(255,255,255,0.65)'; g.lineWidth=1.6;
+      g.beginPath(); g.moveTo(0,y1); g.lineTo(w,y1); g.stroke();
+    });
+    /* 단면 왼쪽 빛, 오른쪽 그늘 */
+    const sg=g.createLinearGradient(0,0,w,0);
+    sg.addColorStop(0,'rgba(255,255,255,0.10)'); sg.addColorStop(0.15,'rgba(255,255,255,0)');
+    sg.addColorStop(0.85,'rgba(0,0,0,0)'); sg.addColorStop(1,'rgba(0,0,0,0.14)');
+    g.fillStyle=sg; g.fillRect(0,0,w,h);
+  });
+}
+/* 하늘·땅 바탕과 땅 위 환경 */
+function surfaceImage(){
+  return cachedLayer('sky'+eIdx,W,H,function(g){
+    const sky=g.createLinearGradient(0,0,0,GY0);
+    const skyTop=['#dcefe6','#e1f1f8','#dcedf6','#fbf0dc'][eIdx];
+    sky.addColorStop(0,skyTop); sky.addColorStop(1,'#f4f9f8');
+    g.fillStyle=sky; g.fillRect(0,0,W,GY0);
+    g.fillStyle='#eef4f3'; g.fillRect(0,GY0,W,H-GY0);
+    /* 단면 옆 땅: 연하게 */
+    const side=g.createLinearGradient(0,GY0,0,GY1);
+    side.addColorStop(0,'rgba(160,130,95,0.16)'); side.addColorStop(1,'rgba(120,112,100,0.10)');
+    /* (옆 땅은 그리지 않음) */
+    const top=['#5f8f3e','#6f9a48','#7fa25a','#dcc08a'][eIdx];
+    g.fillStyle=top; g.fillRect(0,GY0-7,GX0-42,4);
+    g.fillRect(GX0,GY0-7,GX1-GX0,8);
+    if(eIdx===3){
+      /* 사막: 모래 언덕 + 선인장 */
+      g.fillStyle='#e8cf98';
+      g.beginPath(); g.moveTo(0,GY0-4); g.quadraticCurveTo(30,GY0-22,64,GY0-4); g.closePath(); g.fill();
+      g.fillStyle='#e2c387'; g.fillRect(GX0,GY0-9,GX1-GX0,9);
+      g.fillStyle='#5f9a5a';
+      g.beginPath(); g.roundRect ? g.roundRect(26,8,10,40,5) : g.rect(26,8,10,40); g.fill();
+      g.beginPath(); g.roundRect ? g.roundRect(14,22,6,14,3) : g.rect(14,22,6,14); g.fill(); g.fillRect(14,32,14,5);
+      g.beginPath(); g.roundRect ? g.roundRect(42,16,6,16,3) : g.rect(42,16,6,16); g.fill(); g.fillRect(34,28,14,5);
+      g.strokeStyle='rgba(255,255,255,0.4)'; g.lineWidth=1; g.beginPath(); g.moveTo(29,12); g.lineTo(29,44); g.stroke();
+      g.fillStyle='rgba(180,140,80,0.5)';
+      for(let k=0;k<30;k++){ g.fillRect(GX0+rnd1(k+9)*(GX1-GX0),GY0-8+rnd1(k+19)*6,1.5,1.5); }
+    }else if(eIdx===2){
+      /* 강가: 물과 갈대, 조약돌 */
+      const wg=g.createLinearGradient(0,GY0-14,0,GY0-3);
+      wg.addColorStop(0,'#9fcbe2'); wg.addColorStop(1,'#6fa8cc');
+      g.fillStyle=wg; g.fillRect(0,GY0-12,GX0-42,9);
+      g.strokeStyle='rgba(255,255,255,0.7)'; g.lineWidth=1.2;
+      g.beginPath(); g.moveTo(6,GY0-10); g.lineTo(20,GY0-10); g.moveTo(30,GY0-8); g.lineTo(46,GY0-8); g.stroke();
+      g.strokeStyle='#6f8a3c'; g.lineWidth=1.8;
+      for(let k=0;k<4;k++){ const x=10+k*12; g.beginPath(); g.moveTo(x,GY0-10); g.quadraticCurveTo(x-2,GY0-28,x+2,GY0-40+k*3); g.stroke(); }
+      g.fillStyle='#8a5a32';
+      for(let k=0;k<4;k++){ g.beginPath(); g.ellipse(10+k*12+2,GY0-36+k*3,2,5,0,0,Math.PI*2); g.fill(); }
+      for(let k=0;k<12;k++){
+        const cx=GX0+8+k*17, r=2.5+rnd1(k)*2;
+        g.fillStyle=k%2?'#b9b0a0':'#9e9585';
+        g.beginPath(); g.ellipse(cx,GY0-5,r*1.3,r,0,0,Math.PI*2); g.fill();
+      }
+    }else{
+      /* 숲·들판: 풀, 꽃, 나무 */
+      g.strokeStyle=eIdx===0?'#4d7d33':'#5a8f3c'; g.lineWidth=2;
+      for(let i=0;i<16;i++){
+        const x=GX0+6+i*13;
+        g.beginPath(); g.moveTo(x,GY0-6); g.quadraticCurveTo(x+3,GY0-11,x+1,GY0-15); g.stroke();
+        g.beginPath(); g.moveTo(x+4,GY0-6); g.quadraticCurveTo(x+2,GY0-10,x+5,GY0-12); g.stroke();
+      }
+      if(eIdx===1){
+        const fc=['#f2b6c6','#fff2a8','#ffffff'];
+        for(let k=0;k<6;k++){
+          const x=GX0+14+k*34, y=GY0-14;
+          g.fillStyle=fc[k%3];
+          for(let a=0;a<5;a++){ g.beginPath(); g.arc(x+Math.cos(a*1.257)*2.6,y+Math.sin(a*1.257)*2.6,2,0,Math.PI*2); g.fill(); }
+          g.fillStyle='#e9a23b'; g.beginPath(); g.arc(x,y,1.5,0,Math.PI*2); g.fill();
+        }
+        g.strokeStyle='#5a8f3c';
+        for(let k=0;k<5;k++){ const x=8+k*12; g.beginPath(); g.moveTo(x,GY0-6); g.lineTo(x+2,GY0-14); g.stroke(); }
+      }else{
+        /* 나무 한 그루와 낙엽 */
+        g.fillStyle='#7a5636'; g.fillRect(28,20,8,GY0-25);
+        const lg=g.createRadialGradient(28,10,2,32,18,24);
+        lg.addColorStop(0,'#8cc063'); lg.addColorStop(1,'#4d8a3a');
+        g.fillStyle=lg;
+        [[32,18,16],[18,24,11],[46,24,11]].forEach(function(o){ g.beginPath(); g.arc(o[0],o[1],o[2],0,Math.PI*2); g.fill(); });
+        const leaf=['#c98a3a','#b0662e','#d9b04a'];
+        for(let k=0;k<16;k++){
+          g.fillStyle=leaf[k%3];
+          g.beginPath(); g.ellipse(GX0+6+rnd1(k+5)*(GX1-GX0-12), GY0-6+rnd1(k+15)*3, 3.2, 1.6, rnd1(k)*3,0,Math.PI*2); g.fill();
+        }
+      }
+    }
+  });
+}
+/* 단단함 막대 */
+function hardMeter(hard){
+  const x=324,y=60,w=22,h=234;
+  ctx.save();
+  const bg=ctx.createLinearGradient(x,0,x+w,0);
+  bg.addColorStop(0,'#f3f7f6'); bg.addColorStop(1,'#d8e3e0');
+  ctx.fillStyle=bg; ctx.fillRect(x,y,w,h);
+  const fh=h*(hard/4);
+  const fg=ctx.createLinearGradient(x,0,x+w,0);
+  fg.addColorStop(0,'#d98e3b'); fg.addColorStop(0.45,'#c47a2e'); fg.addColorStop(1,'#93581d');
+  ctx.fillStyle=fg; ctx.fillRect(x,y+h-fh,w,fh);
+  ctx.fillStyle='rgba(255,255,255,0.35)'; ctx.fillRect(x+3,y+h-fh+2,3,Math.max(0,fh-4));
+  ctx.strokeStyle='rgba(74,99,106,0.6)'; ctx.lineWidth=1.2;
+  for(let k=1;k<4;k++){ const yy=y+h-h*k/4; ctx.beginPath(); ctx.moveTo(x,yy); ctx.lineTo(x+6,yy); ctx.stroke(); }
+  ctx.strokeStyle='#8fa2a8'; ctx.lineWidth=1.4; ctx.strokeRect(x,y,w,h);
+  ctx.restore();
+}
+
 function scene(p){
   const t=performance.now();
   const d=depth*p, L=layerAt(d);
   ctx.clearRect(0,0,W,H);
-  ctx.fillStyle='#eaf3f6'; ctx.fillRect(0,0,W,H);
+  ctx.drawImage(surfaceImage(),0,0);
+  ctx.fillStyle='rgba(40,50,50,0.12)'; ctx.fillRect(GX1,GY0+4,5,GY1-GY0);
+  ctx.drawImage(columnImage(),GX0,GY0);
+  ctx.strokeStyle='rgba(60,50,40,0.45)'; ctx.lineWidth=1.5; ctx.strokeRect(GX0,GY0,GX1-GX0,GY1-GY0);
+
+  /* 드릴이 뚫고 지나간 구멍 */
+  const dy=yOf(d)-12;   /* 드릴 끝(dy+12)이 잰 깊이에 오도록 — 전에는 0.7m 더 깊이, 15m 에선 땅 밑으로 삐져나왔음 */
+  if(d>0){
+    ctx.fillStyle='rgba(30,22,14,0.45)'; ctx.fillRect(188,GY0,24,Math.max(0,dy-16-GY0+4));
+    ctx.fillStyle='rgba(255,255,255,0.12)'; ctx.fillRect(188,GY0,2,Math.max(0,dy-16-GY0+4));
+  }
+
+  /* 층 이름: 얇은 층은 오른쪽 이름표로, 서로 겹치지 않게 */
+  let lastY=-99;
   LAYERS.forEach((Ly,i)=>{
     const y0=yOf(i===0?0:Math.min(MAXD,toOf(i-1))), y1=yOf(Math.min(MAXD,toOf(i)));
     if(y1-y0<0.5) return;
-    if(Ly.grain>0) soilPatch(ctx, GX0, y0, GX1-GX0, y1-y0, Ly.base, Ly.grain, Ly.gap, i+3);
-    else{
-      ctx.fillStyle=Ly.base; ctx.fillRect(GX0,y0,GX1-GX0,y1-y0);
-      ctx.strokeStyle='rgba(70,64,54,0.5)'; ctx.lineWidth=2;
-      for(let k=0;k<5;k++){
-        ctx.beginPath();
-        ctx.moveTo(GX0, y0+10+k*11+rnd1(k)*4);
-        ctx.lineTo(GX1, y0+8+k*11+rnd1(k+9)*6); ctx.stroke();
-      }
+    let ly=Math.max((y0+y1)/2, lastY+22, GY0+11);
+    if(y1-y0>=22){
+      ctx.save(); ctx.shadowColor='rgba(0,0,0,0.45)'; ctx.shadowBlur=3;
+      label(ctx, GX0+6, ly, Ly.name, i<2?'#f2ede1':'#f6f8f7', 17, 'left'); ctx.restore();
+    }else{
+      ctx.strokeStyle='rgba(23,50,56,0.6)'; ctx.lineWidth=1.2;
+      ctx.beginPath(); ctx.moveTo(GX0+2,(y0+y1)/2); ctx.lineTo(GX0+10,ly); ctx.stroke();
+      ctx.font="600 15px 'Noto Sans KR', sans-serif";
+      capsule(ctx, GX0+12+ctx.measureText(Ly.name).width/2+10, ly, Ly.name, 'rgba(23,50,56,0.78)', '#fff', 15);
     }
-    ctx.strokeStyle='rgba(255,255,255,0.7)'; ctx.lineWidth=1.6;
-    ctx.beginPath(); ctx.moveTo(GX0,y1); ctx.lineTo(GX1,y1); ctx.stroke();
-    label(ctx, GX0+8, (y0+y1)/2, Ly.name, i<2?'#f2ede1':'#f6f8f7', 20, 'left');
+    lastY=ly;
   });
-  ctx.fillStyle='#6f9a48'; ctx.fillRect(GX0,GY0-7,GX1-GX0,8);
-  ctx.strokeStyle='#5a8f3c'; ctx.lineWidth=2;
-  for(let i=0;i<16;i++){
-    const x=GX0+6+i*13;
-    ctx.beginPath(); ctx.moveTo(x,GY0-6); ctx.quadraticCurveTo(x+3,GY0-14,x+1,GY0-20); ctx.stroke();
-  }
+
   ctx.strokeStyle='#4a636a'; ctx.lineWidth=1.4;
   ctx.font="500 15px 'IBM Plex Mono', monospace"; ctx.textAlign='right'; ctx.textBaseline='middle';
   ctx.fillStyle='#4a636a';
-  for(let k=0;k<=15;k+=5){
-    ctx.beginPath(); ctx.moveTo(GX0-6,yOf(k)); ctx.lineTo(GX0,yOf(k)); ctx.stroke();
-    ctx.fillText(k+'m', GX0-9, yOf(k));
+  for(let k=0;k<=15;k++){
+    const big=k%5===0;
+    ctx.beginPath(); ctx.moveTo(GX0-(big?6:3),yOf(k)); ctx.lineTo(GX0,yOf(k)); ctx.stroke();
+    if(big) ctx.fillText(k+'m', GX0-9, yOf(k));
   }
   ctx.textAlign='left'; ctx.textBaseline='alphabetic';
 
-  const dy=yOf(d)-12;   /* 드릴 끝(dy+12)이 잰 깊이에 오도록 — 전에는 0.7m 더 깊이, 15m 에선 땅 밑으로 삐져나왔음 */
-  ctx.fillStyle='#7d8f96'; ctx.fillRect(196, 12, 8, dy-12);
-  ctx.fillStyle='#d98e3b';
+  /* 드릴 막대: 금속 광택 */
+  const rod=ctx.createLinearGradient(195,0,205,0);
+  rod.addColorStop(0,'#5f7078'); rod.addColorStop(0.4,'#d6e0e3'); rod.addColorStop(1,'#62737a');
+  ctx.fillStyle=rod; ctx.fillRect(195, 12, 10, dy-12);
+  ctx.strokeStyle='rgba(50,60,65,0.35)'; ctx.lineWidth=1;
+  for(let yy=20+((t*0.05*(running?1:0))%14); yy<dy-16; yy+=14){ ctx.beginPath(); ctx.moveTo(195,yy); ctx.lineTo(205,yy+4); ctx.stroke(); }
+  /* 드릴 날: 나선 홈 */
+  const bit=ctx.createLinearGradient(184,0,216,0);
+  bit.addColorStop(0,'#b86f26'); bit.addColorStop(0.45,'#f0b060'); bit.addColorStop(1,'#a86825');
+  ctx.fillStyle=bit;
   ctx.beginPath(); ctx.moveTo(184,dy-16); ctx.lineTo(216,dy-16); ctx.lineTo(200,dy+12); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle='#a86825'; ctx.lineWidth=2; ctx.stroke();
-  ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=2;
-  for(let k=0;k<3;k++){ ctx.beginPath(); ctx.moveTo(186+k*4,dy-12+k*5); ctx.lineTo(214-k*4,dy-14+k*5); ctx.stroke(); }
+  ctx.strokeStyle='#8a5520'; ctx.lineWidth=2; ctx.stroke();
+  const sp=running?(t*0.02)%5:0;
+  ctx.strokeStyle='rgba(255,255,255,0.65)'; ctx.lineWidth=2;
+  for(let k=0;k<3;k++){ const o=k*5+sp; ctx.beginPath(); ctx.moveTo(186+o*0.8,dy-14+o); ctx.lineTo(214-o*0.8,dy-16+o); ctx.stroke(); }
+  ctx.fillStyle='#4a5a60'; ctx.fillRect(190,dy-20,20,5);
+
   if(running && Math.random()<0.6) chips.push({x:200+(Math.random()-0.5)*24,y:dy,vx:(Math.random()-0.5)*40,vy:-30-Math.random()*40,a:1,c:L.base});
   for(let i=chips.length-1;i>=0;i--){
     const c=chips[i];
@@ -735,9 +927,7 @@ function scene(p){
     ctx.globalAlpha=c.a; ctx.fillStyle=c.c;
     ctx.beginPath(); ctx.arc(c.x,c.y,2.4,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1;
   }
-  ctx.fillStyle='#e4ebe8'; ctx.fillRect(324,60,22,234);
-  ctx.fillStyle='#a86825'; ctx.fillRect(324,294-234*(L.hard/4),22,234*(L.hard/4));
-  ctx.strokeStyle='#8fa2a8'; ctx.lineWidth=1.4; ctx.strokeRect(324,60,22,234);
+  hardMeter(L.hard);
   label(ctx, 335, 46, '단단함', '#4a636a', 18);
   capsule(ctx, 190, 22, ENVN[eIdx]+' · '+d.toFixed(1)+' m · '+L.name, 'rgba(23,50,56,0.9)', '#fff', 20);
   capsule(ctx, 50, 322, '단단함 '+L.hard+'/4', 'rgba(168,104,37,0.95)', '#fff', 19);

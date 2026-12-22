@@ -634,14 +634,50 @@ function rainStreaks(c,x0,x1,yTop,yBot,heavy,t,rate){
   }
 }
 function puff(c,x,y,r){ c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill(); }
-
+/* 구름 한 덩이: 여러 뭉치를 한 모양으로 합쳐 위는 밝게, 아래는 짙게 칠한다 */
+function cloudPuffs(c,list,base,hiA){
+  var y0=1e9,y1=-1e9;
+  list.forEach(function(q){ y0=Math.min(y0,q[1]-q[2]); y1=Math.max(y1,q[1]+q[2]); });
+  var g=c.createLinearGradient(0,y0,0,y1);
+  g.addColorStop(0,'rgba(255,255,255,'+(0.55+hiA)+')'); g.addColorStop(0.45,base); g.addColorStop(1,base);
+  c.beginPath();
+  list.forEach(function(q){ c.moveTo(q[0]+q[2],q[1]); c.arc(q[0],q[1],q[2],0,Math.PI*2); });
+  c.fillStyle=base; c.fill();
+  c.fillStyle=g; c.fill();
+}
+/* 배경(하늘·먼 산·땅·마을)은 한 번만 그린다 */
+var FRONT_BG=null;
+function buildFrontBg(){
+  var W=440, G=252, band=264;
+  var cv=document.createElement('canvas'); cv.width=W*2; cv.height=band*2;
+  var c=cv.getContext('2d'); c.scale(2,2);
+  var sky=c.createLinearGradient(0,0,0,G);
+  sky.addColorStop(0,'#b2cfe0'); sky.addColorStop(0.7,'#dbe9ee'); sky.addColorStop(1,'#eaf2f0');
+  c.fillStyle=sky; c.fillRect(0,0,W,G);
+  /* 먼 산 */
+  c.fillStyle='rgba(150,180,170,0.45)';
+  c.beginPath(); c.moveTo(0,G); c.lineTo(0,232); c.quadraticCurveTo(60,214,120,232); c.quadraticCurveTo(190,210,250,230); c.quadraticCurveTo(330,216,380,232); c.quadraticCurveTo(410,224,440,230); c.lineTo(440,G); c.closePath(); c.fill();
+  /* 땅: 풀 띠 + 흙 */
+  var soil=c.createLinearGradient(0,G,0,band); soil.addColorStop(0,'#cdbd96'); soil.addColorStop(1,'#b09d72');
+  c.fillStyle=soil; c.fillRect(0,G,W,band-G);
+  c.fillStyle='#9cc489'; c.fillRect(0,G-2,W,3);
+  c.fillStyle='rgba(110,90,55,0.35)';
+  for(var i=0;i<50;i++){ c.fillRect((i*47.3)%W, G+3+((i*13.7)%8), 2, 1.4); }
+  /* 작은 마을: 나무와 집 */
+  function tree(x,s){ c.fillStyle='#7a5434'; c.fillRect(x-1.2*s,G-6*s,2.4*s,6*s);
+    var g=c.createRadialGradient(x-2*s,G-12*s,1,x,G-10*s,7*s); g.addColorStop(0,'#8fc08a'); g.addColorStop(1,'#4f8a52');
+    c.fillStyle=g; c.beginPath(); c.arc(x,G-10*s,5.5*s,0,Math.PI*2); c.fill(); }
+  function house(x,col){ c.fillStyle='#f3ead9'; c.fillRect(x-8,G-10,16,10); c.strokeStyle='rgba(120,100,70,0.6)'; c.lineWidth=0.8; c.strokeRect(x-8,G-10,16,10);
+    c.fillStyle=col; c.beginPath(); c.moveTo(x-10,G-9); c.lineTo(x,G-17); c.lineTo(x+10,G-9); c.closePath(); c.fill();
+    c.fillStyle='#bfe0ef'; c.fillRect(x+2,G-7,4,4); c.fillStyle='#7a5434'; c.fillRect(x-5,G-6,4,6); }
+  tree(130,1); tree(160,0.8); house(200,'#c1443c'); tree(226,0.9); house(300,'#3f7f8c'); tree(330,0.8); tree(352,1);
+  return cv;
+}
 function drawFront(p){
   var W=440,H=320, G=252, band=264;
   fCtx.clearRect(0,0,W,H);
-  var sky=fCtx.createLinearGradient(0,0,0,G);
-  sky.addColorStop(0,'#b9d3e2'); sky.addColorStop(1,'#e6eff0');
-  fCtx.fillStyle=sky; fCtx.fillRect(0,0,W,G);
-  fCtx.fillStyle='#c3b491'; fCtx.fillRect(0,G,W,band-G);
+  if(!FRONT_BG) FRONT_BG=buildFrontBg();
+  fCtx.drawImage(FRONT_BG,0,0,W,band);
 
   var isCold=(frontType==='cold');
   var t=p;
@@ -651,70 +687,104 @@ function drawFront(p){
   var cs= dT<=DT0 ? 0.6+0.4*(dT-2)/(DT0-2) : 1+0.2*(dT-DT0)/8;
   /* 구름 색: 습도가 높을수록 짙다 */
   var cg=Math.round(130-50*(hum-40)/60);
+  function halo(txt,x,y){ fCtx.lineWidth=4; fCtx.strokeStyle='rgba(255,255,255,0.8)'; fCtx.lineJoin='round'; fCtx.strokeText(txt,x,y); fCtx.fillText(txt,x,y); }
 
   if(isCold){
     var fx=60+200*p;                          /* 전선 앞머리 위치 (큰 구름이 오른쪽 글자를 가리지 않게) */
-    /* 찬 공기 쐐기 (급한 경사) */
-    fCtx.fillStyle='rgba(47,143,157,0.42)';
+    /* 따뜻한 공기 (먼저 깔고, 찬 공기가 그 밑을 파고든다) */
+    var wg=fCtx.createLinearGradient(0,60,0,G);
+    wg.addColorStop(0,'rgba(193,68,60,0.06)'); wg.addColorStop(1,'rgba(225,120,80,0.24)');
+    fCtx.fillStyle=wg;
+    fCtx.beginPath(); fCtx.moveTo(fx,G); fCtx.lineTo(W,G); fCtx.lineTo(W,60); fCtx.lineTo(fx-88,120); fCtx.closePath(); fCtx.fill();
+    /* 아지랑이 */
+    fCtx.strokeStyle='rgba(193,68,60,0.35)'; fCtx.lineWidth=1.5;
+    [[W-60,200],[W-110,170],[W-40,140]].forEach(function(h){ if(h[0]>fx+60){ fCtx.beginPath(); fCtx.moveTo(h[0],h[1]+12);
+      fCtx.bezierCurveTo(h[0]-5,h[1]+6,h[0]+5,h[1]+2,h[0],h[1]-6); fCtx.stroke(); } });
+    /* 찬 공기 쐐기 (급한 경사) — 땅에 가까울수록 짙은 차가운 덩어리 */
+    var cgr=fCtx.createLinearGradient(0,120,0,G);
+    cgr.addColorStop(0,'rgba(47,143,157,0.28)'); cgr.addColorStop(1,'rgba(36,120,140,0.55)');
+    fCtx.fillStyle=cgr;
     fCtx.beginPath();
     fCtx.moveTo(0,G); fCtx.lineTo(fx,G); fCtx.lineTo(fx-88,120); fCtx.lineTo(0,120);
     fCtx.closePath(); fCtx.fill();
+    /* 얼음 알갱이 */
+    fCtx.fillStyle='rgba(255,255,255,0.75)';
+    for(var k=0;k<18;k++){ var ix=(k*53.3)%Math.max(30,fx-20)+6, iy=126+((k*37.9)%120);
+      if(ix < fx-88+(fx-(fx-88))*(iy-120)/(G-120)-6){ puff(fCtx,ix,iy,1.4); } }
     fCtx.strokeStyle='#2f8f9d'; fCtx.lineWidth=3;
     fCtx.beginPath(); fCtx.moveTo(fx,G); fCtx.lineTo(fx-88,120); fCtx.stroke();
-    /* 따뜻한 공기 */
-    fCtx.fillStyle='rgba(193,68,60,0.15)';
-    fCtx.beginPath(); fCtx.moveTo(fx,G); fCtx.lineTo(W,G); fCtx.lineTo(W,60); fCtx.lineTo(fx-88,120); fCtx.closePath(); fCtx.fill();
     /* 밀려 올라가는 화살표 */
     arrowOn(fCtx, fx+8, G-14, fx-46, 128, '#c1443c', 4, 12);
     arrowOn(fCtx, 24, G-22, 74, G-22, '#2f8f9d', 4, 12);
-    /* 적란운: 좁고 높다 */
+    /* 적란운: 좁고 높다, 꼭대기는 모루처럼 넓게 */
     if(p>0.15){
-      var cb=function(dx,y,r){ puff(fCtx, fx+dx*cs, 214-(214-y)*cs, r*cs); };
-      fCtx.fillStyle='rgba('+cg+','+(cg+15)+','+(cg+25)+',0.92)';
-      cb(-14,206,26); cb(16,196,30); cb(2,160,34);
-      cb(22,132,28); cb(-8,112,26); cb(16,86,24);
-      fCtx.fillStyle='rgba(235,238,240,0.95)';
-      cb(4,66,22); cb(34,70,17);
+      var C=function(dx,y,r){ return [fx+dx*cs, 214-(214-y)*cs, r*cs]; };
+      /* 모루 */
+      var av=C(14,64,0);
+      fCtx.fillStyle='rgba(238,241,243,0.95)';
+      fCtx.beginPath(); fCtx.ellipse(av[0],av[1],48*cs,11*cs,0,0,Math.PI*2); fCtx.fill();
+      var body=[C(-14,206,26),C(16,196,30),C(2,160,34),C(22,132,28),C(-8,112,26),C(16,86,24)];
+      cloudPuffs(fCtx, body, 'rgba('+cg+','+(cg+15)+','+(cg+25)+',0.94)', 0.22);
+      cloudPuffs(fCtx, [C(4,66,22),C(34,70,17)], 'rgba(228,233,236,0.96)', 0.5);
+      /* 구름 밑바닥 그늘 */
+      fCtx.fillStyle='rgba('+(cg-30)+','+(cg-20)+','+(cg-10)+',0.45)';
+      fCtx.beginPath(); fCtx.ellipse(fx+2*cs, 214-(214-222)*cs, 34*cs, 7*cs, 0, 0, Math.PI*2); fCtx.fill();
       /* 비 내리는 폭: 기준 50 km = 70 px */
       var rw=Math.max(10, fc.width*1.4);
       if(showRain) rainStreaks(fCtx, fx+15-rw/2, fx+15+rw/2, 212, G, true, t, fc.rate);
+      /* 큰비면 번개 */
+      if(fc.total>=30 && p>0.4 && Math.floor(p*12)%3===0){
+        fCtx.strokeStyle='#ffd166'; fCtx.lineWidth=3; fCtx.lineJoin='round';
+        var lx=fx-4*cs, ly=214-(214-218)*cs;
+        fCtx.beginPath(); fCtx.moveTo(lx,ly); fCtx.lineTo(lx-6,ly+10); fCtx.lineTo(lx+2,ly+11); fCtx.lineTo(lx-5,ly+24); fCtx.stroke();
+      }
     }
     fCtx.fillStyle='#2f8f9d'; fCtx.font="700 20px 'Noto Sans KR',sans-serif"; fCtx.textAlign='left';
-    fCtx.fillText('찬 공기', 14, 150);
+    halo('찬 공기', 14, 150);
     fCtx.fillStyle='#c1443c'; fCtx.textAlign='right';
-    fCtx.fillText('따뜻한 공기', W-14, 96);
+    halo('따뜻한 공기', W-14, 96);
   }else{
     /* 전선 앞머리: 따뜻한 공기가 찬 공기를 밀어내므로 찬 공기 쪽(오른쪽)으로 나아간다.
        경사는 늘 완만하게 같은 기울기(310px 가서 136px 오름) */
     var wx=60+70*p;
     var wTopY=G-(W-wx)*136/310;
+    /* 따뜻한 공기가 타고 오름 */
+    var wg2=fCtx.createLinearGradient(0,40,0,G);
+    wg2.addColorStop(0,'rgba(193,68,60,0.08)'); wg2.addColorStop(1,'rgba(225,120,80,0.26)');
+    fCtx.fillStyle=wg2;
+    fCtx.beginPath(); fCtx.moveTo(0,G); fCtx.lineTo(wx,G); fCtx.lineTo(W,wTopY); fCtx.lineTo(W,40); fCtx.lineTo(0,40); fCtx.closePath(); fCtx.fill();
+    fCtx.strokeStyle='rgba(193,68,60,0.35)'; fCtx.lineWidth=1.5;
+    [[30,200],[60,150],[24,110]].forEach(function(h){ fCtx.beginPath(); fCtx.moveTo(h[0],h[1]+12);
+      fCtx.bezierCurveTo(h[0]-5,h[1]+6,h[0]+5,h[1]+2,h[0],h[1]-6); fCtx.stroke(); });
     /* 찬 공기 쐐기 (완만한 경사, 오른쪽) */
-    fCtx.fillStyle='rgba(47,143,157,0.42)';
+    var cgr2=fCtx.createLinearGradient(0,wTopY,0,G);
+    cgr2.addColorStop(0,'rgba(47,143,157,0.3)'); cgr2.addColorStop(1,'rgba(36,120,140,0.55)');
+    fCtx.fillStyle=cgr2;
     fCtx.beginPath();
     fCtx.moveTo(wx,G); fCtx.lineTo(W,G); fCtx.lineTo(W,wTopY); fCtx.closePath(); fCtx.fill();
+    fCtx.fillStyle='rgba(255,255,255,0.75)';
+    for(var k2=0;k2<16;k2++){ var jx=wx+20+((k2*41.7)%(W-wx-26)), jy=G-4-((k2*19.3)%60);
+      if(jy > G-(jx-wx)*136/310+6) puff(fCtx,jx,jy,1.4); }
     fCtx.strokeStyle='#2f8f9d'; fCtx.lineWidth=3;
     fCtx.beginPath(); fCtx.moveTo(wx,G); fCtx.lineTo(W,wTopY); fCtx.stroke();
-    /* 따뜻한 공기가 타고 오름 */
-    fCtx.fillStyle='rgba(193,68,60,0.15)';
-    fCtx.beginPath(); fCtx.moveTo(0,G); fCtx.lineTo(wx,G); fCtx.lineTo(W,wTopY); fCtx.lineTo(W,40); fCtx.lineTo(0,40); fCtx.closePath(); fCtx.fill();
     arrowOn(fCtx, wx-70, G-16, wx+120, 168, '#c1443c', 4, 12);
     /* 넓고 얇은 층운 */
     if(p>0.15){
-      fCtx.fillStyle='rgba('+(cg+10)+','+(cg+22)+','+(cg+30)+',0.9)';
+      var base='rgba('+(cg+10)+','+(cg+22)+','+(cg+30)+',0.9)';
       for(var i=0;i<7;i++){
         var cx=wx+26+i*40;
         if(cx>W-6) break;
         var cy=G-14-(cx-wx)*136/310;   /* 구름은 전선면 위(따뜻한 공기 쪽)에 */
-        puff(fCtx,cx,cy-26*cs,20*cs); puff(fCtx,cx+18,cy-30*cs,16*cs);
+        cloudPuffs(fCtx, [[cx,cy-26*cs,20*cs],[cx+18,cy-30*cs,16*cs]], base, 0.28);
       }
       /* 비 내리는 폭: 600 km = 전선 앞 화면 끝까지 */
       var rx0=Math.max(wx+10,0), rx1=Math.min(W-6, rx0+(W-6-rx0)*fc.width/600);
       if(showRain) rainStreaks(fCtx, rx0, rx1, 168, G, false, t, fc.rate);
     }
     fCtx.fillStyle='#2f8f9d'; fCtx.font="700 20px 'Noto Sans KR',sans-serif"; fCtx.textAlign='right';
-    fCtx.fillText('찬 공기', W-14, 228);
+    halo('찬 공기', W-14, 228);
     fCtx.fillStyle='#c1443c'; fCtx.textAlign='left';
-    fCtx.fillText('따뜻한 공기', 14, 70);
+    halo('따뜻한 공기', 14, 70);
   }
 
   /* 캡션 */
@@ -826,51 +896,125 @@ function windInfo(){
   };
 }
 
+/* 해륙풍 배경(하늘·해/달·바다·모래·마을)은 낮/밤 하나씩 한 번만 그린다 */
+var WIND_BG={};
+function buildWindBg(day){
+  var W=440,H=320;
+  var cv=document.createElement('canvas'); cv.width=W*2; cv.height=H*2;
+  var c=cv.getContext('2d'); c.scale(2,2);
+  var sky=c.createLinearGradient(0,0,0,SURF);
+  if(day){ sky.addColorStop(0,'#8ec6e8'); sky.addColorStop(1,'#e2f0f5'); }
+  else   { sky.addColorStop(0,'#0e1930'); sky.addColorStop(1,'#2b3f5e'); }
+  c.fillStyle=sky; c.fillRect(0,0,W,SURF);
+  if(day){
+    var gl=c.createRadialGradient(372,44,6,372,44,48); gl.addColorStop(0,'rgba(255,240,170,0.9)'); gl.addColorStop(1,'rgba(255,230,150,0)');
+    c.fillStyle=gl; c.beginPath(); c.arc(372,44,48,0,Math.PI*2); c.fill();
+    c.strokeStyle='#f3b73a'; c.lineWidth=3; c.lineCap='round';
+    for(var i=0;i<12;i++){ var a=i*Math.PI/6;
+      c.beginPath(); c.moveTo(372+Math.cos(a)*26,44+Math.sin(a)*26); c.lineTo(372+Math.cos(a)*33,44+Math.sin(a)*33); c.stroke(); }
+    c.lineCap='butt';
+    var sg=c.createRadialGradient(366,38,3,372,44,20); sg.addColorStop(0,'#fff4b8'); sg.addColorStop(0.6,'#f9c74a'); sg.addColorStop(1,'#ec9f2a');
+    c.fillStyle=sg; c.beginPath(); c.arc(372,44,20,0,Math.PI*2); c.fill();
+    c.fillStyle='rgba(255,255,255,0.85)';
+    [[60,40],[230,28]].forEach(function(q){ c.beginPath(); c.arc(q[0],q[1],9,0,Math.PI*2); c.arc(q[0]+12,q[1]-5,11,0,Math.PI*2); c.arc(q[0]+25,q[1],8,0,Math.PI*2); c.fill(); });
+  }else{
+    c.fillStyle='rgba(255,255,255,0.85)';
+    [[40,36],[96,22],[150,52],[286,30],[330,90],[60,96],[200,18],[250,70],[420,110],[16,140],[176,104],[410,16]].forEach(function(s,k){
+      c.beginPath(); c.arc(s[0],s[1],k%3?1.2:1.8,0,Math.PI*2); c.fill(); });
+    var mg=c.createRadialGradient(372,44,10,372,44,40); mg.addColorStop(0,'rgba(220,230,255,0.35)'); mg.addColorStop(1,'rgba(220,230,255,0)');
+    c.fillStyle=mg; c.beginPath(); c.arc(372,44,40,0,Math.PI*2); c.fill();
+    c.save(); c.beginPath(); c.arc(372,44,19,0,Math.PI*2); c.clip();
+    c.fillStyle='#eef1f9'; c.fillRect(350,22,44,44);
+    c.fillStyle='rgba(170,178,200,0.6)'; c.beginPath(); c.arc(364,50,3,0,Math.PI*2); c.arc(368,38,2,0,Math.PI*2); c.fill();
+    c.fillStyle='#1a2a48'; c.beginPath(); c.arc(380,38,16,0,Math.PI*2); c.fill();
+    c.restore();
+  }
+  /* 바다: 깊어질수록 짙게 + 물결 */
+  var sea=c.createLinearGradient(0,SURF,0,H);
+  if(day){ sea.addColorStop(0,'#5aa3cc'); sea.addColorStop(1,'#2c6f9c'); } else { sea.addColorStop(0,'#2a5c80'); sea.addColorStop(1,'#163c58'); }
+  c.fillStyle=sea; c.fillRect(SEA_X,SURF,W-SEA_X,H-SURF);
+  c.strokeStyle= day ? 'rgba(190,230,245,0.8)' : 'rgba(110,150,180,0.7)'; c.lineWidth=1.6;
+  for(var y=SURF+14;y<264;y+=16){
+    c.beginPath();
+    for(var x=SEA_X;x<W;x+=8){ c.lineTo(x, y+Math.sin((x+y)/13)*2.5); }
+    c.stroke();
+  }
+  /* 물가의 흰 거품 */
+  c.fillStyle= day ? 'rgba(255,255,255,0.85)' : 'rgba(200,215,230,0.6)';
+  for(var f=0;f<6;f++){ c.beginPath(); c.ellipse(SEA_X+6+f*9, SURF+2+(f%2)*2, 6, 2, 0, 0, Math.PI*2); c.fill(); }
+  /* 육지: 흙·모래·풀 */
+  var land=c.createLinearGradient(0,SURF-16,0,H);
+  if(day){ land.addColorStop(0,'#cf9a5b'); land.addColorStop(1,'#a8743f'); } else { land.addColorStop(0,'#75614a'); land.addColorStop(1,'#56462f'); }
+  c.fillStyle=land;
+  c.beginPath();
+  c.moveTo(0,SURF-16); c.lineTo(140,SURF-16); c.lineTo(SEA_X,SURF);
+  c.lineTo(SEA_X,H); c.lineTo(0,H); c.closePath(); c.fill();
+  /* 모래사장 */
+  c.fillStyle= day ? '#ecd49b' : '#8f7f60';
+  c.beginPath(); c.moveTo(118,SURF-16); c.lineTo(140,SURF-16); c.lineTo(SEA_X,SURF); c.lineTo(SEA_X,SURF+8); c.lineTo(150,SURF-4); c.closePath(); c.fill();
+  c.fillStyle= day ? '#86b86b' : '#4f6a44'; c.fillRect(0,SURF-18,120,4);
+  c.fillStyle='rgba(60,40,20,0.25)';
+  for(var d=0;d<40;d++){ c.fillRect((d*29.3)%180, SURF-8+((d*17.1)%46), 2, 1.5); }
+  /* 집과 나무 */
+  function tree(x,s){ c.fillStyle=day?'#7a5434':'#4a3828'; c.fillRect(x-1.5*s,SURF-28*s+0,3*s,12*s);
+    c.fillStyle=day?'#5f9d5c':'#3a5a3c'; c.beginPath(); c.arc(x,SURF-30*s,8*s,0,Math.PI*2); c.arc(x-6*s,SURF-25*s,6*s,0,Math.PI*2); c.arc(x+6*s,SURF-25*s,6*s,0,Math.PI*2); c.fill(); }
+  tree(24,0.9); tree(160*0+46,0.75);
+  return cv;
+}
+/* 바닷가 깃발: 지표 바람 방향으로 날리고, 바람이 셀수록 길게 펴진다 */
+function windFlag(info, day, dir){
+  var px=150, base=SURF-6, top=SURF-52;
+  wCtx.strokeStyle= day ? '#5b4a3a' : '#d7dde4'; wCtx.lineWidth=2.5;
+  wCtx.beginPath(); wCtx.moveTo(px,base); wCtx.lineTo(px,top); wCtx.stroke();
+  wCtx.fillStyle= day ? '#5b4a3a' : '#d7dde4'; puff(wCtx,px,top,2.5);
+  wCtx.fillStyle='#e8574a';
+  var sp=(wRevealed? info.speed : 0);
+  if(sp<=0.05){
+    /* 바람이 없으면 축 늘어짐 */
+    wCtx.beginPath(); wCtx.moveTo(px,top+2); wCtx.quadraticCurveTo(px+5,top+12,px+2,top+24); wCtx.lineTo(px,top+22); wCtx.closePath(); wCtx.fill();
+    return;
+  }
+  var L=Math.min(34, 8+sp*3), droop=Math.max(0, 12-sp*1.6), wav=Math.sin(wPhase*3)*Math.min(3,sp*0.5);
+  wCtx.beginPath();
+  wCtx.moveTo(px,top+2);
+  wCtx.quadraticCurveTo(px+dir*L*0.5, top+2+wav, px+dir*L, top+2+droop);
+  wCtx.lineTo(px+dir*L, top+12+droop);
+  wCtx.quadraticCurveTo(px+dir*L*0.5, top+14-wav, px, top+16);
+  wCtx.closePath(); wCtx.fill();
+}
+/* 온도계: 더 따뜻한 쪽이 더 높다 (관찰 뒤에만) */
+function thermo(x, hot, day){
+  var y0=SURF+2, h=32;
+  wCtx.fillStyle='rgba(255,255,255,0.9)'; wCtx.strokeStyle='#4a636a'; wCtx.lineWidth=1.2;
+  wCtx.beginPath(); wCtx.roundRect ? wCtx.roundRect(x-4,y0,8,h,4) : wCtx.rect(x-4,y0,8,h); wCtx.fill(); wCtx.stroke();
+  wCtx.beginPath(); wCtx.arc(x,y0+h+4,6,0,Math.PI*2); wCtx.fill(); wCtx.stroke();
+  var lvl= hot ? h*0.8 : h*0.35;
+  wCtx.fillStyle= hot ? '#c1443c' : '#2f8f9d';
+  wCtx.fillRect(x-1.8,y0+h-lvl,3.6,lvl+2); puff(wCtx,x,y0+h+4,4.4);
+}
+
 function drawWind(){
   var W=440,H=320, band=264;
   var day=(timeOfDay==='낮');
   wCtx.clearRect(0,0,W,H);
-  /* 하늘 */
-  var sky=wCtx.createLinearGradient(0,0,0,SURF);
-  if(day){ sky.addColorStop(0,'#8ec6e8'); sky.addColorStop(1,'#e2f0f5'); }
-  else   { sky.addColorStop(0,'#101c33'); sky.addColorStop(1,'#2b3f5e'); }
-  wCtx.fillStyle=sky; wCtx.fillRect(0,0,W,SURF);
-  /* 해/달 */
-  if(day){
-    wCtx.fillStyle='#f7c94a'; wCtx.beginPath(); wCtx.arc(372,44,20,0,Math.PI*2); wCtx.fill();
-    wCtx.strokeStyle='#f7c94a'; wCtx.lineWidth=3;
-    for(var i=0;i<8;i++){ var a=i*Math.PI/4;
-      wCtx.beginPath(); wCtx.moveTo(372+Math.cos(a)*26,44+Math.sin(a)*26);
-      wCtx.lineTo(372+Math.cos(a)*34,44+Math.sin(a)*34); wCtx.stroke(); }
-  }else{
-    wCtx.fillStyle='#eaeef7'; wCtx.beginPath(); wCtx.arc(372,44,19,0,Math.PI*2); wCtx.fill();
-    wCtx.fillStyle= '#2b3f5e'; wCtx.beginPath(); wCtx.arc(380,38,16,0,Math.PI*2); wCtx.fill();
-    wCtx.fillStyle='rgba(255,255,255,0.8)';
-    [[40,36],[96,22],[150,52],[286,30],[330,90],[60,96]].forEach(function(s){
-      wCtx.beginPath(); wCtx.arc(s[0],s[1],1.6,0,Math.PI*2); wCtx.fill(); });
-  }
-  /* 바다 */
-  wCtx.fillStyle= day ? '#3d86b5' : '#1d4a6b';
-  wCtx.fillRect(SEA_X,SURF,W-SEA_X,H-SURF);
-  wCtx.strokeStyle= day ? '#7fc0e0' : '#4d7fa0'; wCtx.lineWidth=2;
-  for(var y=SURF+14;y<band;y+=16){
-    wCtx.beginPath();
-    for(var x=SEA_X;x<W;x+=8){ wCtx.lineTo(x, y+Math.sin((x+y)/13)*2.5); }
-    wCtx.stroke();
-  }
-  /* 육지 */
-  wCtx.fillStyle= day ? '#c48a4a' : '#6d5a41';
-  wCtx.beginPath();
-  wCtx.moveTo(0,SURF-16); wCtx.lineTo(140,SURF-16); wCtx.lineTo(SEA_X,SURF);
-  wCtx.lineTo(SEA_X,H); wCtx.lineTo(0,H); wCtx.closePath(); wCtx.fill();
+  var key=day?'d':'n';
+  if(!WIND_BG[key]) WIND_BG[key]=buildWindBg(day);
+  wCtx.drawImage(WIND_BG[key],0,0,W,H);
 
   /* 온도 라벨 */
   var info=windInfo();
+  if(wRevealed && windDt>0){
+    thermo(12, info.warmer==='육지', day);
+    thermo(428, info.warmer==='바다', day);
+  }
   wCtx.font="700 20px 'Noto Sans KR',sans-serif"; wCtx.textAlign='center';
-  wCtx.fillStyle= (info.warmer==='육지') ? '#c1443c' : '#173238';
+  wCtx.fillStyle= (info.warmer==='육지') ? (day?'#c1443c':'#ff8a7a') : (day?'#173238':'#efe4d2');
   wCtx.fillText('육지'+(info.warmer==='육지'&&wRevealed?' (더 따뜻)':''), 88, 246);
   wCtx.fillStyle= (info.warmer==='바다') ? '#ffd166' : (day?'#ffffff':'#cfe0ea');
   wCtx.fillText('바다'+(info.warmer==='바다'&&wRevealed?' (더 따뜻)':''), 330, 246);
+
+  /* 지표 바람 방향: 낮 = 바다→육지(왼쪽), 밤 = 육지→바다(오른쪽) */
+  windFlag(info, day, day?-1:1);
 
   if(wRevealed && windDt>0){
     /* 순환 고리: 따뜻한 쪽에서 상승 → 상층에서 반대쪽으로 → 하강 → 지표에서 되돌아옴 */
@@ -878,17 +1022,28 @@ function drawWind(){
     var dnX  = day ? 330 : 96;
     var col  = '#c1443c', col2='#2f8f9d';
     var bob  = Math.sin(wPhase)*4;
+    /* 화살표 굵기: 온도차가 클수록 바람이 세다 */
+    var aw=3+windDt*0.42, hd=11+windDt*0.5;
     /* 상승 */
-    arrowOn(wCtx, upX, SURF-22, upX, 74+bob, col, 6, 15);
+    arrowOn(wCtx, upX, SURF-22, upX, 74+bob, col, aw, hd);
     /* 상층 (반대편으로) */
-    arrowOn(wCtx, upX+(day?18:-18), 62, dnX+(day?-18:18), 62, '#8a6fb0', 6, 15);
+    arrowOn(wCtx, upX+(day?18:-18), 62, dnX+(day?-18:18), 62, '#8a6fb0', aw, hd);
     /* 하강 */
-    arrowOn(wCtx, dnX, 74, dnX, SURF-30-bob, col2, 6, 15);
+    arrowOn(wCtx, dnX, 74, dnX, SURF-30-bob, col2, aw, hd);
     /* 지표 (되돌아오는 바람 = 우리가 느끼는 바람) */
     var sfc = day ? '#173238' : '#eef4f8';   /* 밤하늘(어두운 바탕)에서도 지표 바람 화살표·이름이 보이게 */
-    arrowOn(wCtx, dnX+(day?-22:22), SURF-14, upX+(day?22:-22), SURF-14, sfc, 7, 17);
+    arrowOn(wCtx, dnX+(day?-22:22), SURF-14, upX+(day?22:-22), SURF-14, sfc, aw+1, hd+2);
+    /* 흐르는 공기 알갱이 (지표 바람 위) */
+    wCtx.fillStyle= day ? 'rgba(23,50,56,0.45)' : 'rgba(238,244,248,0.6)';
+    for(var q=0;q<5;q++){
+      var u=((wPhase*0.25*(0.5+windDt/12))+q/5)%1;
+      var qx= dnX+(day?-22:22) + (upX-dnX+(day?44:-44))*u;
+      puff(wCtx, qx, SURF-30+Math.sin(u*6+q)*2, 1.8);
+    }
     wCtx.fillStyle=sfc; wCtx.font="700 20px 'Noto Sans KR',sans-serif"; wCtx.textAlign='center';
-    wCtx.fillText(info.name, (upX+dnX)/2, SURF-24);
+    wCtx.lineWidth=4; wCtx.strokeStyle= day ? 'rgba(255,255,255,0.75)' : 'rgba(20,32,55,0.75)'; wCtx.lineJoin='round';
+    wCtx.strokeText(info.name, (upX+dnX)/2, SURF-24-aw/2);
+    wCtx.fillText(info.name, (upX+dnX)/2, SURF-24-aw/2);
   }
 
   /* 캡션 */

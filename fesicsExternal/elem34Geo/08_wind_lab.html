@@ -696,61 +696,152 @@ const canvas=document.getElementById('windCanvas'), ctx=canvas.getContext('2d');
 const W=400,H=330;
 let running=false, shown=0, smoke=[];
 
+/* 배경(방·실험대·모래 그릇)은 낮/밤마다 한 번만 그려 둔다 */
+const bg8={};
+const BY=206, BHT=52;
+function buildBg8(nt){
+  const oc=document.createElement('canvas'); oc.width=W; oc.height=H;
+  const c=oc.getContext('2d');
+  const g=c.createLinearGradient(0,0,0,H);
+  if(nt){ g.addColorStop(0,'#cfd9e6'); g.addColorStop(1,'#e4eaf0'); }
+  else  { g.addColorStop(0,'#f3f7f2'); g.addColorStop(1,'#eaf3f6'); }
+  c.fillStyle=g; c.fillRect(0,0,W,H);
+  if(nt){
+    /* 별 */
+    c.fillStyle='rgba(255,255,255,0.9)';
+    [[90,22],[128,48],[280,18],[318,44],[360,24],[372,70],[24,70],[150,14],[250,52]].forEach(([x,y],i)=>{
+      c.beginPath(); c.arc(x,y,1+(i%3)*0.5,0,Math.PI*2); c.fill();
+    });
+    /* 초승달 */
+    c.save();
+    c.beginPath(); c.arc(52,34,13,0,Math.PI*2); c.arc(46,30,12,0,Math.PI*2,true); c.clip('evenodd');
+    const mg=c.createRadialGradient(56,38,2,52,34,13); mg.addColorStop(0,'#fff7d6'); mg.addColorStop(1,'#e8d48a');
+    c.fillStyle=mg; c.fillRect(30,15,40,40);
+    c.restore();
+  }
+  /* 실험대 */
+  const tg=c.createLinearGradient(0,BY+30,0,H);
+  tg.addColorStop(0,nt?'#d5d8d6':'#ebe5d6'); tg.addColorStop(1,nt?'#c7ccce':'#ddd4bf');
+  c.fillStyle=tg; c.fillRect(0,BY+30,W,H-BY-30);
+  c.strokeStyle=nt?'rgba(90,100,110,0.35)':'rgba(140,120,85,0.35)'; c.lineWidth=2;
+  c.beginPath(); c.moveTo(0,BY+30); c.lineTo(W,BY+30); c.stroke();
+  /* 그릇 그림자 */
+  c.fillStyle='rgba(40,40,30,0.16)';
+  [111,289].forEach(x=>{ c.beginPath(); c.ellipse(x+5, BY+BHT+3, 72, 6, 0, 0, Math.PI*2); c.fill(); });
+  /* 모래 (윗면이 살짝 봉긋) */
+  c.save();
+  c.beginPath(); c.moveTo(48,BY+BHT-1); c.lineTo(48,BY+8); c.quadraticCurveTo(111,BY-4,174,BY+8); c.lineTo(174,BY+BHT-1); c.closePath(); c.clip();
+  soilPatch(c, 46, BY-6, 130, BHT+6, '#e0c99a', 2.6, 1.6, 4);
+  const sg=c.createLinearGradient(0,BY-6,0,BY+BHT);
+  sg.addColorStop(0,'rgba(255,245,220,0.35)'); sg.addColorStop(1,'rgba(120,90,40,0.18)');
+  c.fillStyle=sg; c.fillRect(46,BY-6,130,BHT+6);
+  c.restore();
+  return oc;
+}
+/* 연기 한 덩이 (흐린 원) */
+const smokeSprite=(function(){
+  const oc=document.createElement('canvas'); oc.width=32; oc.height=32;
+  const c=oc.getContext('2d');
+  const g=c.createRadialGradient(16,16,1,16,16,16);
+  g.addColorStop(0,'rgba(175,182,186,0.95)'); g.addColorStop(0.55,'rgba(185,190,194,0.55)'); g.addColorStop(1,'rgba(190,196,198,0)');
+  c.fillStyle=g; c.fillRect(0,0,32,32);
+  return oc;
+})();
+/* 유리 그릇 테두리 */
+function glassTray(x, y, w, h){
+  ctx.strokeStyle='#7f969c'; ctx.lineWidth=3; ctx.lineJoin='round';
+  ctx.beginPath(); ctx.moveTo(x-3, y-6); ctx.lineTo(x, y-2); ctx.lineTo(x, y+h-6); ctx.quadraticCurveTo(x, y+h, x+6, y+h);
+  ctx.lineTo(x+w-6, y+h); ctx.quadraticCurveTo(x+w, y+h, x+w, y+h-6); ctx.lineTo(x+w, y-2); ctx.lineTo(x+w+3, y-6); ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(x+5, y+2); ctx.lineTo(x+5, y+h-8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x+12, y+h-4); ctx.lineTo(x+40, y+h-4); ctx.stroke();
+}
 function thermo2(x, top, bot, up, col){
-  ctx.fillStyle='#fff'; ctx.fillRect(x-8, top, 16, bot-top);
-  ctx.beginPath(); ctx.arc(x, bot+13, 13, 0, Math.PI*2); ctx.fill();
+  const gg=ctx.createLinearGradient(x-8,0,x+8,0);
+  gg.addColorStop(0,'#e1eaed'); gg.addColorStop(0.35,'#ffffff'); gg.addColorStop(1,'#d0dde1');
+  ctx.fillStyle=gg; ctx.beginPath(); ctx.roundRect(x-8, top, 16, bot-top+6, 8); ctx.fill();
+  ctx.fillStyle='#eef3f4'; ctx.beginPath(); ctx.arc(x, bot+13, 13, 0, Math.PI*2); ctx.fill();
   const f=Math.max(0.05, Math.min(1, (up+28)/56));   /* −28°C … +28°C 를 한 칸에 담는다 */
   ctx.fillStyle=col;
-  ctx.fillRect(x-4, bot-(bot-top)*f, 8, (bot-top)*f);
+  ctx.fillRect(x-3.5, bot-(bot-top)*f, 7, (bot-top)*f+6);
+  ctx.beginPath(); ctx.arc(x, bot-(bot-top)*f, 3.5, Math.PI, 0); ctx.fill();
   ctx.beginPath(); ctx.arc(x, bot+13, 9, 0, Math.PI*2); ctx.fill();
-  ctx.strokeStyle='#5c7b82'; ctx.lineWidth=2.2;
-  ctx.strokeRect(x-8, top, 16, bot-top);
-  ctx.beginPath(); ctx.arc(x, bot+13, 13, 0, Math.PI*2); ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.arc(x-3, bot+10, 3, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle='#5c7b82'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.roundRect(x-8, top, 16, bot-top+6, 8); ctx.stroke();
+  ctx.fillStyle='#eef3f4'; ctx.fillRect(x-7, bot+1, 14, 4);
+  ctx.fillStyle=col; ctx.fillRect(x-3.5, bot-1, 7, 7);
+  ctx.beginPath(); ctx.arc(x, bot+13, 13, -Math.PI*0.3, Math.PI*1.3); ctx.stroke();
+  /* 눈금 · 반짝임 */
+  ctx.strokeStyle='rgba(92,123,130,0.7)'; ctx.lineWidth=1;
+  for(let k=1;k<8;k++){ const y=top+(bot-top)*k/8; ctx.beginPath(); ctx.moveTo(x+8,y); ctx.lineTo(x+(k%2?4:2),y); ctx.stroke(); }
+  ctx.strokeStyle='rgba(255,255,255,0.95)'; ctx.lineWidth=1.8; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(x-4.5, top+5); ctx.lineTo(x-4.5, bot-4); ctx.stroke(); ctx.lineCap='butt';
 }
 function scene(p){
   const t=performance.now();
   const m=mins*p, su=sandUp(m,night), wu=waterUp(m,night), gap=su-wu;
   ctx.clearRect(0,0,W,H);
-  ctx.fillStyle= night ? '#dde5ee' : '#eef5f8'; ctx.fillRect(0,0,W,H);
+  const nk=night?1:0;
+  if(!bg8[nk]) bg8[nk]=buildBg8(night);
+  ctx.drawImage(bg8[nk],0,0);
+  const lampOn = running && !night;
 
-  /* 전등 */
-  ctx.fillStyle='#8a9aa0'; ctx.fillRect(196,0,8,26);
-  ctx.fillStyle='#7d8f96';
-  ctx.beginPath(); ctx.moveTo(160,58); ctx.lineTo(240,58); ctx.lineTo(224,26); ctx.lineTo(176,26); ctx.closePath(); ctx.fill();
-  ctx.fillStyle= (running && !night) ? 'rgba(242,193,78,0.95)' : '#9aa9ad';
-  ctx.beginPath(); ctx.arc(200,62,12,0,Math.PI*2); ctx.fill();
-  if(running && !night){
-    ctx.fillStyle='rgba(242,193,78,0.16)';
-    ctx.beginPath(); ctx.moveTo(166,60); ctx.lineTo(234,60); ctx.lineTo(330,200); ctx.lineTo(70,200); ctx.closePath(); ctx.fill();
+  /* 빛 원뿔 (갓 뒤에) */
+  if(lampOn){
+    const lg=ctx.createLinearGradient(0,60,0,210);
+    lg.addColorStop(0,'rgba(255,214,110,0.38)'); lg.addColorStop(1,'rgba(255,214,110,0.05)');
+    ctx.fillStyle=lg;
+    ctx.beginPath(); ctx.moveTo(166,58); ctx.lineTo(234,58); ctx.lineTo(330,200); ctx.lineTo(70,200); ctx.closePath(); ctx.fill();
   }
-  if(night){
-    /* 전등을 끈 밤 — 달과 빠져나가는 열 */
-    ctx.fillStyle='#f2e7b8';
-    ctx.beginPath(); ctx.arc(52,34,13,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle= '#dde5ee';
-    ctx.beginPath(); ctx.arc(46,30,12,0,Math.PI*2); ctx.fill();
-    if(running){
-      ctx.strokeStyle='rgba(120,140,160,0.55)'; ctx.lineWidth=2; ctx.lineCap='round';
-      for(let i=0;i<5;i++){
-        const ax=86+i*58, ph=(t*0.0012+i*0.2)%1;
-        ctx.beginPath(); ctx.moveTo(ax, 196-ph*26); ctx.lineTo(ax, 178-ph*26); ctx.stroke();
-      }
-      ctx.lineCap='butt';
+  /* 전등: 줄 · 금속 갓 · 전구 */
+  ctx.strokeStyle='#6f7f85'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(200,0); ctx.lineTo(200,20); ctx.stroke();
+  ctx.fillStyle='#5f6f75'; ctx.beginPath(); ctx.roundRect(192,16,16,12,3); ctx.fill();
+  if(lampOn){
+    const glow=ctx.createRadialGradient(200,62,4,200,62,40);
+    glow.addColorStop(0,'rgba(255,236,170,0.95)'); glow.addColorStop(1,'rgba(255,220,120,0)');
+    ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(200,62,40,0,Math.PI*2); ctx.fill();
+  }
+  const bulb=ctx.createRadialGradient(196,58,1,200,62,13);
+  if(lampOn){ bulb.addColorStop(0,'#fffbe8'); bulb.addColorStop(1,'#f2c14e'); }
+  else { bulb.addColorStop(0,'#f6f8f8'); bulb.addColorStop(1,'#a9b6ba'); }
+  ctx.fillStyle=bulb; ctx.beginPath(); ctx.arc(200,62,12,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle=lampOn?'#c98a2a':'#8a989c'; ctx.lineWidth=1.2;
+  ctx.beginPath(); ctx.moveTo(196,58); ctx.lineTo(198,63); ctx.lineTo(200,58); ctx.lineTo(202,63); ctx.lineTo(204,58); ctx.stroke();
+  const sh=ctx.createLinearGradient(160,0,240,0);
+  sh.addColorStop(0,'#5f7178'); sh.addColorStop(0.35,'#a8b8bd'); sh.addColorStop(0.6,'#7d8f96'); sh.addColorStop(1,'#56666c');
+  ctx.fillStyle=sh;
+  ctx.beginPath(); ctx.moveTo(160,56); ctx.lineTo(240,56); ctx.lineTo(222,26); ctx.lineTo(178,26); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#4c5b60'; ctx.beginPath(); ctx.ellipse(200,56,40,3.5,0,0,Math.PI*2); ctx.fill();
+  if(lampOn){ ctx.fillStyle='rgba(255,230,150,0.9)'; ctx.beginPath(); ctx.ellipse(200,57,34,2.2,0,0,Math.PI*2); ctx.fill(); }
+
+  if(night && running){
+    /* 빠져나가는 열 (꼬불꼬불 올라감) */
+    ctx.strokeStyle='rgba(120,140,160,0.6)'; ctx.lineWidth=2; ctx.lineCap='round';
+    for(let i=0;i<5;i++){
+      const ax=86+i*58, ph=(t*0.0012+i*0.2)%1;
+      ctx.beginPath();
+      for(let k=0;k<=6;k++){ const y=196-ph*26-k*3; const x=ax+Math.sin(k*1.4+i)*2.4; if(k===0) ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+      ctx.stroke();
     }
+    ctx.lineCap='butt';
   }
 
   /* 모래 그릇 (왼쪽) · 물 그릇 (오른쪽) */
-  const by=206, bh=52;
-  soilPatch(ctx, 46, by, 130, bh, '#e0c99a', 2.6, 1.6, 4);
-  ctx.strokeStyle='#8fa2a8'; ctx.lineWidth=3; ctx.strokeRect(46, by, 130, bh);
-  ctx.fillStyle='#bcdcea'; ctx.fillRect(224, by, 130, bh);
-  ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=2;
+  const by=BY, bh=BHT;
+  glassTray(46, by, 130, bh);
+  /* 물: 위는 밝고 아래로 짙게, 출렁이는 물결 */
+  const wg=ctx.createLinearGradient(0,by,0,by+bh);
+  wg.addColorStop(0,'#cfe8f2'); wg.addColorStop(1,'#7fbbd8');
+  ctx.fillStyle=wg; ctx.fillRect(225.5, by+3, 127, bh-4.5);
+  ctx.strokeStyle='rgba(255,255,255,0.7)'; ctx.lineWidth=2;
   for(let k=0;k<2;k++){
     ctx.beginPath();
-    for(let x=224;x<=354;x+=5){ const y=by+12+k*16+Math.sin(x/22+t*0.002+k)*2.5; if(x===224) ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+    for(let x=228;x<=350;x+=5){ const y=by+14+k*16+Math.sin(x/22+t*0.002+k)*2.5; if(x===228) ctx.moveTo(x,y); else ctx.lineTo(x,y); }
     ctx.stroke();
   }
-  ctx.strokeStyle='#8fa2a8'; ctx.lineWidth=3; ctx.strokeRect(224, by, 130, bh);
+  ctx.fillStyle='rgba(255,255,255,0.55)'; ctx.fillRect(225.5, by+2, 127, 2);
+  glassTray(224, by, 130, bh);
   label(ctx, 111, by+bh+22, '모래 200g', '#a86825', 19);   /* +40 이면 맨 아래 '온도차' 띠에 글자 끝이 가려졌음 */
   label(ctx, 289, by+bh+22, '물 200g', '#2f6d8f', 19);
 
@@ -758,8 +849,8 @@ function scene(p){
   thermo2(111, 120, by-6, su, '#c1443c');
   thermo2(289, 120, by-6, wu, '#5aa9d6');
   const sgnTxt=v=>(v>=0?'+':'−')+Math.abs(v).toFixed(1)+'°C';
-  capsule(ctx, 111, 110, sgnTxt(su), 'rgba(193,68,60,0.95)', '#fff', 19);
-  capsule(ctx, 289, 110, sgnTxt(wu), 'rgba(90,169,214,0.95)', '#fff', 19);
+  capsule(ctx, 111, 104, sgnTxt(su), 'rgba(193,68,60,0.95)', '#fff', 19);
+  capsule(ctx, 289, 104, sgnTxt(wu), 'rgba(90,169,214,0.95)', '#fff', 19);
 
   /* 향 연기: 더 뜨거운 쪽 공기가 올라가고, 더 찬 쪽 공기가 그 자리로 밀려온다.
      낮에는 모래가 더 뜨거워 물에서 모래로, 밤에는 모래가 더 식어 모래에서 물로 뒤집힌다. */
@@ -775,30 +866,45 @@ function scene(p){
       if(toLeft ? (s.x<120) : (s.x>280)) s.y-=v*2.2;
       s.a-=0.008;
       if(s.a<=0){ smoke.splice(i,1); continue; }
-      ctx.fillStyle='rgba(190,196,198,'+s.a*0.8+')';
-      ctx.beginPath(); ctx.arc(s.x+Math.sin(t*0.003+s.s*6)*4, s.y, 4+ (1-s.a)*7, 0, Math.PI*2); ctx.fill();
+      const r=4+(1-s.a)*7;
+      ctx.globalAlpha=Math.min(1,s.a*0.9);
+      ctx.drawImage(smokeSprite, s.x+Math.sin(t*0.003+s.s*6)*4-r*1.6, s.y-r*1.6, r*3.2, r*3.2);
+      ctx.globalAlpha=1;
     }
     /* 올라가는 화살표 */
     ctx.strokeStyle= toLeft ? '#c1443c' : '#2f6d8f'; ctx.lineWidth=2.4; ctx.lineCap='round';
-    ctx.beginPath(); ctx.moveTo(riseX, by-24); ctx.lineTo(riseX, 150); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(riseX-6,158); ctx.lineTo(riseX,150); ctx.lineTo(riseX+6,158); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(riseX+22, by-24); ctx.lineTo(riseX+22, 150); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(riseX+16,158); ctx.lineTo(riseX+22,150); ctx.lineTo(riseX+28,158); ctx.stroke();
     /* 옆으로 미는 화살표 */
     ctx.strokeStyle='#2f6d8f';
     const ax0 = toLeft ? 280 : 120, ax1 = toLeft ? 150 : 250, sgn = toLeft ? 1 : -1;
     ctx.beginPath(); ctx.moveTo(ax0, by-20); ctx.lineTo(ax1, by-20); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(ax1+8*sgn, by-26); ctx.lineTo(ax1, by-20); ctx.lineTo(ax1+8*sgn, by-14); ctx.stroke();
     ctx.lineCap='butt';
-    label(ctx, 200, by-34, night?'바람 (육풍)':'바람 (해풍)', '#2f6d8f', 18);
+    label(ctx, 200, by-36, night?'바람 (육풍)':'바람 (해풍)', '#2f6d8f', 18);
   }else if(!running){ smoke=[]; }
 
-  /* 향 */
+  /* 향: 받침 · 막대 · 불씨 */
+  if(!night){
+    /* 물 위에는 그릇 가장자리에 걸친 나무 막대 위에 향꽂이를 둔다 */
+    const bgw=ctx.createLinearGradient(0,by-6,0,by);
+    bgw.addColorStop(0,'#c9a473'); bgw.addColorStop(1,'#93703f');
+    ctx.fillStyle=bgw; ctx.fillRect(220, by-8, 138, 6);
+    ctx.strokeStyle='rgba(90,60,30,0.5)'; ctx.lineWidth=1; ctx.strokeRect(220, by-8, 138, 6);
+  }
+  ctx.fillStyle='#7a5a3a';
+  const hb=night?by-2:by-8;
+  ctx.beginPath(); ctx.moveTo(incX-9, hb); ctx.lineTo(incX+9, hb); ctx.lineTo(incX+5, hb-6); ctx.lineTo(incX-5, hb-6); ctx.closePath(); ctx.fill();
   ctx.strokeStyle='#8a6a45'; ctx.lineWidth=3;
-  ctx.beginPath(); ctx.moveTo(incX, by-4); ctx.lineTo(incX, by-30); ctx.stroke();
-  ctx.fillStyle='#c1443c';
-  ctx.beginPath(); ctx.arc(incX, by-31, 2.6, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(incX, by-6); ctx.lineTo(incX, by-30); ctx.stroke();
+  ctx.strokeStyle='#5d4a35'; ctx.lineWidth=3;
+  ctx.beginPath(); ctx.moveTo(incX, by-26); ctx.lineTo(incX, by-30); ctx.stroke();
+  const eg=ctx.createRadialGradient(incX, by-31, 0.5, incX, by-31, 6);
+  eg.addColorStop(0,'rgba(255,220,120,1)'); eg.addColorStop(0.4,'rgba(230,90,50,0.9)'); eg.addColorStop(1,'rgba(230,90,50,0)');
+  ctx.fillStyle=eg; ctx.beginPath(); ctx.arc(incX, by-31, 6, 0, Math.PI*2); ctx.fill();
 
   capsule(ctx, 200, 88, (night?'밤 ':'낮 ')+Math.round(m)+'분', 'rgba(23,50,56,0.9)', '#fff', 19);   /* 92·20 이면 아래 오른 온도 띄와 2px 닿았음 */
-  capsule(ctx, 200, H-14, '온도차 '+sgnTxt(gap), 'rgba(217,142,59,0.95)', '#fff', 20);
+  capsule(ctx, 200, H-17, '온도차 '+sgnTxt(gap), 'rgba(217,142,59,0.95)', '#fff', 20);
 }
 function loop(){ if(!running) scene(shown); requestAnimationFrame(loop); }
 requestAnimationFrame(loop);

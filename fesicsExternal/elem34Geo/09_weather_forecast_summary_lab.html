@@ -676,21 +676,91 @@ const canvas=document.getElementById('fcCanvas'), ctx=canvas.getContext('2d');
 const W=400,H=330;
 let running=false, shown=0, rain=[];
 
+/* 하늘·마을·땅은 하늘 색(맑음/흐림)마다 한 번만 그려 둔다 */
+const bg9={};
+function buildBg9(gray){
+  const oc=document.createElement('canvas'); oc.width=W; oc.height=H;
+  const c=oc.getContext('2d');
+  const g=c.createLinearGradient(0,0,0,244);
+  g.addColorStop(0, gray ? '#9aa8b4' : '#9fd0f0');
+  g.addColorStop(1, gray ? '#dfe5e8' : '#eaf6fb');
+  c.fillStyle=g; c.fillRect(0,0,W,244);
+  /* 먼 산 두 겹 */
+  c.fillStyle= gray ? '#b5c1c4' : '#bcd9c9';
+  c.beginPath(); c.moveTo(0,220); c.quadraticCurveTo(70,176,150,206); c.quadraticCurveTo(230,168,320,200); c.quadraticCurveTo(370,186,400,196); c.lineTo(400,244); c.lineTo(0,244); c.fill();
+  c.fillStyle= gray ? '#9fb19f' : '#a3cf8a';
+  c.beginPath(); c.moveTo(0,232); c.quadraticCurveTo(100,206,210,228); c.quadraticCurveTo(300,214,400,226); c.lineTo(400,244); c.lineTo(0,244); c.fill();
+  /* 작은 마을: 집 세 채 + 나무 */
+  function house(x,y,w,h,wall,roof){
+    c.fillStyle=wall; c.fillRect(x,y,w,h);
+    c.fillStyle=roof; c.beginPath(); c.moveTo(x-4,y+1); c.lineTo(x+w/2,y-h*0.7); c.lineTo(x+w+4,y+1); c.closePath(); c.fill();
+    c.fillStyle='#7aa6c2'; c.fillRect(x+w*0.18,y+h*0.3,w*0.24,h*0.28);
+    c.fillStyle='#8a6a45'; c.fillRect(x+w*0.6,y+h*0.42,w*0.22,h*0.58);
+    c.strokeStyle='rgba(0,0,0,0.12)'; c.lineWidth=1; c.strokeRect(x,y,w,h);
+  }
+  house(200,224,26,18,'#f4ede0','#c1443c');
+  house(236,228,20,14,'#efe6d4','#d98e3b');
+  house(340,222,24,20,'#f4ede0','#2f8f9d');
+  function tree(x,y,s){
+    c.fillStyle='#7a5a3a'; c.fillRect(x-1.5*s,y-8*s,3*s,9*s);
+    const tg=c.createRadialGradient(x-3*s,y-16*s,1,x,y-13*s,10*s);
+    tg.addColorStop(0,'#8fcf6a'); tg.addColorStop(1,'#4f8a35');
+    c.fillStyle=tg; c.beginPath(); c.arc(x,y-14*s,8*s,0,Math.PI*2); c.arc(x-5*s,y-10*s,6*s,0,Math.PI*2); c.arc(x+5*s,y-10*s,6*s,0,Math.PI*2); c.fill();
+  }
+  tree(178,242,1.1); tree(272,241,0.9); tree(318,242,1.2); tree(386,243,0.8);
+  /* 풀밭 */
+  const gg=c.createLinearGradient(0,244,0,H);
+  gg.addColorStop(0, gray ? '#7fa463' : '#8cbf62'); gg.addColorStop(1, gray ? '#6a8d52' : '#6f9a48');
+  c.fillStyle=gg; c.fillRect(0,244,W,H-244);
+  c.strokeStyle= gray ? '#5d7d47' : '#5f8a3c'; c.lineWidth=1.6; c.lineCap='round';
+  for(let i=0;i<60;i++){ const x=(i*6.7)%W, h=4+rnd1(i)*5; c.beginPath(); c.moveTo(x,246); c.lineTo(x+(rnd1(i+3)-0.5)*4,246-h); c.stroke(); }
+  c.lineCap='butt';
+  /* 백엽상 (관측 상자) — 습도계 판 옆에 서 있다 */
+  c.fillStyle='#8a6a45'; c.fillRect(144,226,3,22); c.fillRect(153,226,3,22);
+  c.fillStyle='#fbfbf8'; c.fillRect(138,206,24,22);
+  c.fillStyle='#e6e9e6'; c.beginPath(); c.moveTo(135,207); c.lineTo(150,198); c.lineTo(165,207); c.closePath(); c.fill();
+  c.strokeStyle='#b9c2c0'; c.lineWidth=1;
+  for(let k=0;k<5;k++){ c.beginPath(); c.moveTo(140,210+k*4); c.lineTo(160,212+k*4); c.stroke(); }
+  c.strokeRect(138,206,24,22);
+  return oc;
+}
+/* 뭉게구름: 아래쪽은 그늘, 위쪽은 밝게 */
+function cloudShape(cx, cy, sc, rainy){
+  const top=cy-32*sc, bot=cy+22*sc;
+  const g=ctx.createLinearGradient(0,top,0,bot);
+  if(rainy){ g.addColorStop(0,'#8d98a3'); g.addColorStop(1,'#5b6670'); }
+  else { g.addColorStop(0,'#ffffff'); g.addColorStop(0.7,'#f2f6f8'); g.addColorStop(1,'#cfdbe2'); }
+  ctx.fillStyle=g;
+  ctx.beginPath();
+  [[-26,4,20],[0,-6,26],[24,4,19],[46,8,14],[-8,10,18],[14,10,18]].forEach(c=>{
+    ctx.moveTo(cx+c[0]*sc+c[2]*sc, cy+c[1]*sc);
+    ctx.arc(cx+c[0]*sc, cy+c[1]*sc, c[2]*sc, 0, Math.PI*2);
+  });
+  ctx.fill();
+  /* 밝은 윗가장자리 */
+  ctx.strokeStyle= rainy ? 'rgba(200,210,218,0.22)' : 'rgba(255,255,255,0.9)'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(cx, cy-6*sc, 22*sc, Math.PI*1.15, Math.PI*1.75); ctx.stroke();
+  /* 납작한 밑면 그늘 */
+  ctx.fillStyle= rainy ? 'rgba(60,70,80,0.22)' : 'rgba(170,190,205,0.12)';
+  ctx.beginPath(); ctx.ellipse(cx+8*sc, cy+20*sc, 40*sc, 4*sc, 0, 0, Math.PI*2); ctx.fill();
+}
 function scene(p){
   const t=performance.now();
   const f=forecastOf(hum, cloud);
   const show=p;
   ctx.clearRect(0,0,W,H);
-  const dark = (f.cls==='rain') ? 0.45 : (f.cls==='cloudy' ? 0.3 : 0);
-  const g=ctx.createLinearGradient(0,0,0,H);
-  g.addColorStop(0, f.cls==='rain'||f.cls==='cloudy' ? '#9aa8b4' : '#bfe0f5');
-  g.addColorStop(1, '#eaf3f6');
-  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  const gray = (f.cls==='rain'||f.cls==='cloudy') ? 1 : 0;
+  if(!bg9[gray]) bg9[gray]=buildBg9(gray);
+  ctx.drawImage(bg9[gray],0,0);
 
-  /* 해 */
-  if(f.cls!=='rain' && f.cls!=='cloudy'){
-    ctx.fillStyle='#f2c14e';
-    ctx.beginPath(); ctx.arc(302,72,26,0,Math.PI*2); ctx.fill();
+  /* 해 (빛무리 + 빛살) */
+  if(!gray){
+    const sg=ctx.createRadialGradient(302,72,6,302,72,60);
+    sg.addColorStop(0,'rgba(255,240,180,0.85)'); sg.addColorStop(1,'rgba(255,240,180,0)');
+    ctx.fillStyle=sg; ctx.beginPath(); ctx.arc(302,72,60,0,Math.PI*2); ctx.fill();
+    const sb=ctx.createRadialGradient(296,66,3,302,72,26);
+    sb.addColorStop(0,'#fff3c4'); sb.addColorStop(1,'#f2b93e');
+    ctx.fillStyle=sb; ctx.beginPath(); ctx.arc(302,72,26,0,Math.PI*2); ctx.fill();
     ctx.strokeStyle='#f2c14e'; ctx.lineWidth=3; ctx.lineCap='round';
     for(let i=0;i<10;i++){
       const a=i*Math.PI/5+t*0.0004;
@@ -700,48 +770,64 @@ function scene(p){
     }
     ctx.lineCap='butt';
   }
+  /* 공기 속 수증기: 습도가 높을수록 많이 보인다 */
+  const nv=Math.round((hum-20)/75*40);
+  ctx.fillStyle= gray ? 'rgba(235,242,248,0.6)' : 'rgba(255,255,255,0.75)';
+  for(let i=0;i<nv;i++){
+    const vx=(i*53+Math.sin(t*0.0005+i)*10+W)%W, vy=110+(i*37)%120+Math.cos(t*0.0006+i)*5;
+    ctx.beginPath(); ctx.arc(vx, vy, 1.8+(i%3)*0.5, 0, Math.PI*2); ctx.fill();
+  }
+  /* 습도가 아주 높으면 먼 산이 뿌옇게 */
+  if(hum>=80){ ctx.fillStyle='rgba(240,244,246,'+((hum-75)/20*0.35).toFixed(2)+')'; ctx.fillRect(0,160,W,84); }
+
   /* 구름 */
   const nC=CLOUDS[cloud].n;
   for(let i=0;i<nC;i++){
     const cx=60+((i*118+t*0.008)%(W+80))-40, cy=68+((i*23)%46);
     const sc=0.8+((i*7)%3)*0.22;
-    ctx.fillStyle= f.cls==='rain' ? 'rgba(96,106,116,0.95)' : 'rgba(255,255,255,0.94)';
-    [[-26,4,20],[0,-6,26],[24,4,19],[46,8,14]].forEach(c=>{
-      ctx.beginPath(); ctx.arc(cx+c[0]*sc, cy+c[1]*sc, c[2]*sc, 0, Math.PI*2); ctx.fill();
-    });
+    cloudShape(cx, cy, sc, f.cls==='rain');
   }
-  /* 비 */
+  /* 비 (빗줄기 + 땅에 튀는 물방울) */
   if(f.cls==='rain' && show>0.3){
     while(rain.length<30) rain.push({x:Math.random()*W, y:110+Math.random()*120, v:180+Math.random()*90});
-    ctx.strokeStyle='#5aa9d6'; ctx.lineWidth=2.2; ctx.lineCap='round';
+    ctx.lineCap='round';
     rain.forEach(r=>{
       r.y+=r.v*0.016;
-      if(r.y>244){ r.y=110; r.x=Math.random()*W; }
+      if(r.y>244){
+        ctx.strokeStyle='rgba(90,169,214,0.8)'; ctx.lineWidth=1.4;
+        ctx.beginPath(); ctx.ellipse(r.x,247,5,1.6,0,0,Math.PI*2); ctx.stroke();
+        r.y=110; r.x=Math.random()*W;
+      }
+      const rg=ctx.createLinearGradient(r.x,r.y,r.x-2,r.y+11);
+      rg.addColorStop(0,'rgba(90,169,214,0.2)'); rg.addColorStop(1,'rgba(70,150,205,0.95)');
+      ctx.strokeStyle=rg; ctx.lineWidth=2.2;
       ctx.beginPath(); ctx.moveTo(r.x,r.y); ctx.lineTo(r.x-2,r.y+11); ctx.stroke();
     });
     ctx.lineCap='butt';
   }else rain=[];
 
-  /* 땅 */
-  ctx.fillStyle='#7fae5c'; ctx.fillRect(0,244,W,H-244);
-  ctx.fillStyle='#6f9a48';
-  for(let i=0;i<24;i++){ const x=(i*19)%W; ctx.fillRect(x,240,3,6); }
-
-  /* 관측 도구: 습도계 */
-  ctx.fillStyle='rgba(255,255,255,0.94)'; ctx.fillRect(24, 254, 108, 60);
-  ctx.strokeStyle='#c9d6d2'; ctx.lineWidth=1.6; ctx.strokeRect(24, 254, 108, 60);
+  /* 관측 도구: 습도계 판 */
+  ctx.fillStyle='rgba(30,50,40,0.18)'; ctx.beginPath(); ctx.roundRect(27, 258, 108, 60, 10); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.97)'; ctx.beginPath(); ctx.roundRect(24, 254, 108, 60, 10); ctx.fill();
+  ctx.strokeStyle='#c9d6d2'; ctx.lineWidth=1.6; ctx.stroke();
   label(ctx, 78, 268, '오늘 습도', '#4a636a', 18);
-  ctx.fillStyle='#e4ebe8'; ctx.fillRect(34, 280, 88, 14);
-  ctx.fillStyle='#2f8f9d'; ctx.fillRect(34, 280, 88*hum/100, 14);
-  ctx.strokeStyle='#8fa2a8'; ctx.lineWidth=1.2; ctx.strokeRect(34, 280, 88, 14);
+  ctx.fillStyle='#e4ebe8'; ctx.beginPath(); ctx.roundRect(34, 280, 88, 14, 7); ctx.fill();
+  const hg=ctx.createLinearGradient(34,0,122,0);
+  hg.addColorStop(0,'#9fd3d9'); hg.addColorStop(1,'#2f8f9d');
+  ctx.save(); ctx.beginPath(); ctx.roundRect(34, 280, 88, 14, 7); ctx.clip();
+  ctx.fillStyle=hg; ctx.fillRect(34, 280, 88*hum/100, 14);
+  ctx.fillStyle='rgba(255,255,255,0.35)'; ctx.fillRect(34, 281, 88, 4);
+  ctx.restore();
+  ctx.strokeStyle='#8fa2a8'; ctx.lineWidth=1.2; ctx.beginPath(); ctx.roundRect(34, 280, 88, 14, 7); ctx.stroke();
   label(ctx, 78, 306, hum+' %', '#2f8f9d', 19);
 
   /* 예보 카드 */
   if(show>0.55){
     const a=Math.min(1,(show-0.55)/0.3);
     ctx.globalAlpha=a;
-    ctx.fillStyle='rgba(255,255,255,0.96)'; ctx.fillRect(160, 254, 216, 60);
-    ctx.strokeStyle='#c9d6d2'; ctx.lineWidth=1.6; ctx.strokeRect(160, 254, 216, 60);
+    ctx.fillStyle='rgba(30,50,40,0.18)'; ctx.beginPath(); ctx.roundRect(163, 258, 216, 60, 10); ctx.fill();
+    ctx.fillStyle='rgba(255,255,255,0.97)'; ctx.beginPath(); ctx.roundRect(160, 254, 216, 60, 10); ctx.fill();
+    ctx.strokeStyle='#c9d6d2'; ctx.lineWidth=1.6; ctx.stroke();
     label(ctx, 268, 270, '내일 예보', '#4a636a', 18);
     capsule(ctx, 268, 296, f.name,
       f.cls==='rain'?'rgba(47,109,143,0.95)':(f.cls==='sunny'?'rgba(242,193,78,0.95)':'rgba(143,162,168,0.95)'),
