@@ -438,6 +438,48 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (장면을 자세히 그리기) ================= */
+function gr(c, x0, y0, x1, y1, st){   // 줄무늬 없는 직선 그라데이션: 색 배열 또는 [위치, 색] 배열
+  var g = c.createLinearGradient(x0, y0, x1, y1), n = st.length - 1;
+  st.forEach(function(s, i){ if (typeof s === 'string') g.addColorStop(i / n, s); else g.addColorStop(s[0], s[1]); });
+  return g;
+}
+function rr(c, x, y, w, h, r){
+  r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function box(c, x, y, w, h, r, fill, stroke, lw){
+  rr(c, x, y, w, h, r); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1; c.stroke(); }
+}
+function ln(c, pts, color, lw, dash){
+  c.strokeStyle = color; c.lineWidth = lw || 1.5; c.setLineDash(dash || []); c.beginPath();
+  pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.setLineDash([]);
+}
+function disc(c, x, y, r, fill, stroke, lw){
+  c.beginPath(); c.arc(x, y, Math.max(r, 0.1), 0, Math.PI * 2); if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1; c.stroke(); }
+}
+function tx(c, s, x, y, o){   // 글자: max 넘으면 줄이고(12px까지), W 를 주면 화면 안으로 밀어 넣는다
+  o = o || {}; var z = o.size || 16, b = o.bold ? '700 ' : '', w;
+  c.font = b + z + 'px ' + FONT; w = c.measureText(s).width;
+  if (o.max && w > o.max){ z = Math.max(12, Math.floor(z * o.max / w)); c.font = b + z + 'px ' + FONT; w = c.measureText(s).width; }
+  var al = o.align || 'left', x0 = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
+  if (o.W) x0 = Math.max(6, Math.min(x0, o.W - 6 - w));
+  if (o.pill){ c.fillStyle = o.pill === true ? 'rgba(255,255,255,.86)' : o.pill; rr(c, x0 - 5, y - z * 0.95, w + 10, z * 1.3, 6); c.fill(); }
+  c.fillStyle = o.color || '#1E2833'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText(s, x0, y);
+  return w;
+}
+function room(c, W, H, fy){   // 실험실 벽(옅은 타일)과 실험대
+  c.fillStyle = gr(c, 0, 0, 0, fy, ['#F8FBFE', '#E9F0F7']); c.fillRect(0, 0, W, fy);
+  c.strokeStyle = 'rgba(150,172,196,.16)'; c.lineWidth = 1; c.beginPath();
+  for (var ty = fy - 34; ty > 0; ty -= 34){ c.moveTo(0, ty); c.lineTo(W, ty); }
+  for (var tx0 = 17; tx0 < W; tx0 += 52){ c.moveTo(tx0, 0); c.lineTo(tx0, fy); } c.stroke();
+  if (fy >= H) return;
+  c.fillStyle = gr(c, 0, fy, 0, H, [[0, '#F0E3CE'], [1, '#E2CFB1']]); c.fillRect(0, fy, W, H - fy);
+  c.fillStyle = '#D9C19B'; c.fillRect(0, fy, W, 3); c.fillStyle = 'rgba(255,255,255,.55)'; c.fillRect(0, fy + 3, W, 2);
+  c.strokeStyle = 'rgba(160,122,70,.16)'; c.beginPath();
+  for (var gy = fy + 13; gy < H; gy += 13){ c.moveTo(0, gy); c.bezierCurveTo(W * 0.3, gy + 5, W * 0.6, gy - 5, W, gy + 2); } c.stroke();
+}
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 var FS = [5, 10, 15], HO = 2.0, BENCH = 200;   // 물체 높이 2 cm, 광학대 200 cm
@@ -451,7 +493,7 @@ var TYPE = ['실상 (거꾸로)', '허상 (바로)', '상이 맺히지 않음'];
 function col(fv){ return PAL[FS.indexOf(fv)]; }
 function sizeWord(m){ return Math.abs(m - 1) < 0.051 ? '같음' : (m > 1 ? '확대' : '축소'); }
 return {
-  sceneHeight: 330,
+  sceneHeight: 352,
   idle: '렌즈와 물체 거리를 정한 뒤 <b>상 찾기</b>를 누르세요. 스크린을 움직여 가장 선명한 곳을 찾습니다.',
   shortHint: '자유 탐구 탭에서 물체를 초점 안쪽, 초점과 두 배 초점 사이, 두 배 초점 바깥에 두고 기록하세요.',
   params: [
@@ -474,50 +516,70 @@ return {
     return {type:0, b:bm, bv:b, h:hi, m:hi / HO, NA:NA, lam:WL[p.w].nm, wmin:wmin};
   },
   draw: function(c, W, H, p, r, tau){
-    var fv = FS[p.f], a = p.a, ay = 165, lx = W * 0.45;
+    var fv = FS[p.f], a = p.a, ay = 165, lx = W * 0.45, i;
     var right = r && r.type === 0 ? Math.min(r.bv, 90) : 2.2 * fv, left = Math.max(a, 2.2 * fv);
     var sc = Math.min((lx - 20) / left, (W - lx - 20) / right);
     /* 세로만 키워 그림: 물체 2 cm 가 화면에서 10 px 남짓이라 물체·상 화살표가 거의 안 보였음 (세로 배율이 달라도 작도선은 그대로 맞음) */
-    var ysc = Math.max(sc, 22 / HO);
+    var ysc = Math.max(sc, 30 / HO);
     var X = function(cm){ return lx + cm * sc; }, Y = function(cm){ return ay - cm * ysc; };
-    c.save(); c.beginPath(); c.rect(0, 40, W, H - 40); c.clip();
-    c.strokeStyle = '#8C99A8'; c.lineWidth = 1; c.beginPath(); c.moveTo(0, ay); c.lineTo(W, ay); c.stroke();
-    // 렌즈
-    c.strokeStyle = '#3A8FB7'; c.fillStyle = 'rgba(58,143,183,.15)'; c.lineWidth = 2;
-    c.beginPath(); c.ellipse(lx, ay, 10, 110, 0, 0, Math.PI * 2); c.fill(); c.stroke();
-    [[-2 * fv, "2F"], [-fv, "F"], [fv, "F′"], [2 * fv, "2F′"]].forEach(function(q){
-      c.fillStyle = '#1E2833'; c.beginPath(); c.arc(X(q[0]), ay, 3.5, 0, Math.PI * 2); c.fill();
-      txt(c, q[1], X(q[0]), ay + 26, {align:'center', color:'#4A5868'});
-    });
-    // 물체
-    arrow(c, X(-a), ay, X(-a), Y(HO), '#E08A2E', 3);
+    var railY = 284, k = r ? Math.min(tau / 0.7, 1) : 0, xo = X(-a), lcol = ['#E0A500', '#7B3FE4', '#5B2FC0', '#3E2A8C'][p.w];
+    room(c, W, H, railY + 16);
+    c.save(); c.beginPath(); c.rect(0, 40, W, railY + 13 - 40); c.clip();
+    // 광학대 레일과 눈금
+    box(c, -6, railY, W + 12, 12, 2, gr(c, 0, railY, 0, railY + 12, ['#EEF2F6', '#A3B0BE', '#6B7786']), '#4A5868', 1);
+    c.strokeStyle = 'rgba(46,57,69,.6)'; c.lineWidth = 1; c.beginPath(); var tk = sc < 3 ? 10 : 5; for (i = -200; i <= 200; i += tk){ if (X(i) > 0 && X(i) < W){ c.moveTo(X(i), railY); c.lineTo(X(i), railY + (i % 10 ? 4 : 7)); } } c.stroke();
+    var post = function(x, y0){ box(c, x - 2, y0, 4, railY - y0, 1, gr(c, x - 2, 0, x + 2, 0, ['#8392A3', '#F4F7FA', '#6B7786']), '#5F6E80', 0.7); box(c, x - 9, railY - 8, 18, 9, 2, gr(c, 0, railY - 8, 0, railY, ['#6B7786', '#36424F']), '#26313D', 1); };
+    var ry = p.D / 2 * ysc, rt = 5 + ry * 0.12;
+    post(xo, ay + 3); post(lx, ay + ry + 4);
+    // 광축과 렌즈 중심면
+    ln(c, [[0, ay], [W, ay]], '#7F8E9F', 1.2); ln(c, [[lx, ay - 108], [lx, ay + 108]], 'rgba(58,143,183,.55)', 1.2, [4, 4]);
+    // 물체: 촛불 (받침부터 불꽃 끝까지 2 cm)
+    var candle = function(x, y0, h, al){   // h 가 음수면 거꾸로
+      var s = h < 0 ? -1 : 1, u = Math.abs(h), w = Math.max(3, Math.min(9, u * 0.22)); c.save(); c.translate(x, y0); c.scale(1, -s); c.globalAlpha = al;
+      var g0 = c.createRadialGradient(0, u * 0.8, 1, 0, u * 0.8, u * 0.45); g0.addColorStop(0, 'rgba(255,190,70,.55)'); g0.addColorStop(1, 'rgba(255,190,70,0)'); disc(c, 0, u * 0.8, u * 0.45, g0);
+      c.fillStyle = gr(c, -w, 0, w, 0, ['#F4D9B0', '#FFFDF6', '#E3BE8A']); c.fillRect(-w, 0, w * 2, u * 0.58); c.strokeStyle = '#B08A55'; c.lineWidth = 0.8; c.strokeRect(-w, 0, w * 2, u * 0.58);
+      ln(c, [[0, u * 0.58], [0, u * 0.68]], '#4A3A2A', 1.2);
+      c.fillStyle = '#F08A24'; c.beginPath(); c.moveTo(0, u); c.quadraticCurveTo(w * 1.1, u * 0.72, 0, u * 0.62); c.quadraticCurveTo(-w * 1.1, u * 0.72, 0, u); c.fill();
+      c.fillStyle = '#FFE58A'; c.beginPath(); c.moveTo(0, u * 0.9); c.quadraticCurveTo(w * 0.5, u * 0.74, 0, u * 0.65); c.quadraticCurveTo(-w * 0.5, u * 0.74, 0, u * 0.9); c.fill(); c.restore(); };
+    candle(xo, ay, HO * ysc, 1);
+    // 스크린: 상이 맺히는 곳에 선다
+    if (k >= 1 && r.type === 0){
+      var xs = X(r.bv), sh = Math.max(46, Math.min(104, r.bv / a * HO * ysc + 14)); post(xs + 4, ay + sh);
+      box(c, xs, ay - sh, 8, sh * 2, 2, gr(c, xs, 0, xs + 8, 0, ['#FFFFFF', '#E3EAF1', '#AAB8C7']), '#6B7C8F', 1.2);
+    }
+    // 렌즈 (지름 D)
+    c.beginPath(); c.moveTo(lx, ay - ry); c.quadraticCurveTo(lx + rt * 2, ay, lx, ay + ry); c.quadraticCurveTo(lx - rt * 2, ay, lx, ay - ry); c.closePath();
+    c.fillStyle = gr(c, lx - rt, 0, lx + rt, 0, ['rgba(150,210,232,.75)', 'rgba(236,250,255,.7)', 'rgba(96,170,204,.8)']); c.fill(); c.strokeStyle = '#3A8FB7'; c.lineWidth = 1.8; c.stroke();
+    ln(c, [[lx - rt * 0.4, ay - ry * 0.55], [lx - rt * 0.55, ay - ry * 0.05]], 'rgba(255,255,255,.95)', 2);
+    box(c, lx - 7, ay - ry - 6, 14, 7, 2, '#5F6E80', '#36424F', 1); box(c, lx - 7, ay + ry - 1, 14, 7, 2, '#5F6E80', '#36424F', 1);
     if (r){
-      var k = Math.min(tau / 0.7, 1), tip = {x:X(-a), y:Y(HO)};
-      c.lineWidth = 1.8;
+      var tip = {x:xo, y:Y(HO)};
       // 광선 1: 나란히 → F′ 통과, 광선 2: 렌즈 중심 직진
       var rays = [[{x:lx, y:Y(HO)}, function(t){ return {x:X(t), y:Y(HO - HO / fv * t)}; }], [{x:lx, y:ay}, function(t){ return {x:X(t), y:Y(-HO / a * t)}; }]];
-      rays.forEach(function(ry, i){
-        c.strokeStyle = i ? '#7657B3' : '#C8463D';
-        var endT = (W - lx) / sc, pts = [tip, ry[0], ry[1](endT)], seg = k * 2;
-        c.beginPath(); c.moveTo(pts[0].x, pts[0].y);
+      rays.forEach(function(ry2, i2){
+        var col2 = i2 ? '#7657B3' : '#C8463D', endT = (W - lx) / sc, pts = [tip, ry2[0], ry2[1](endT)], seg = k * 2;
+        c.strokeStyle = col2; c.lineWidth = 2; c.beginPath(); c.moveTo(pts[0].x, pts[0].y);
         if (seg <= 1) c.lineTo(pts[0].x + (pts[1].x - pts[0].x) * seg, pts[0].y + (pts[1].y - pts[0].y) * seg);
         else { c.lineTo(pts[1].x, pts[1].y); c.lineTo(pts[1].x + (pts[2].x - pts[1].x) * (seg - 1), pts[1].y + (pts[2].y - pts[1].y) * (seg - 1)); }
         c.stroke();
-        if (r.type === 1 && k >= 1){   // 허상: 굴절 광선의 연장선
-          c.setLineDash([5, 5]); c.beginPath(); c.moveTo(ry[0].x, ry[0].y); var back = ry[1](r.bv); c.lineTo(back.x, back.y); c.stroke(); c.setLineDash([]);
-        }
+        if (seg > 1 && lx - xo > 40){ var qx = (pts[0].x + pts[1].x) / 2, qy = (pts[0].y + pts[1].y) / 2, an = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x); arrow(c, qx - 2 * Math.cos(an), qy - 2 * Math.sin(an), qx + 5 * Math.cos(an), qy + 5 * Math.sin(an), col2, 2); }
+        if (r.type === 1 && k >= 1){ var back = ry2[1](r.bv); ln(c, [[ry2[0].x, ry2[0].y], [back.x, back.y]], col2, 1.5, [5, 5]); }   // 허상: 굴절 광선의 연장선
       });
-      if (k >= 1 && r.type === 0){
-        arrow(c, X(r.bv), ay, X(r.bv), Y(-r.h), '#2E9E78', 3);
-        c.fillStyle = 'rgba(200,210,220,.7)'; c.fillRect(X(r.bv) + 4, ay - 110, 8, 220);
-      }
-      if (k >= 1 && r.type === 1) arrow(c, X(r.bv), ay, X(r.bv), Y(-r.bv / a * HO), 'rgba(46,158,120,.6)', 3);
+      if (k >= 1 && r.type === 0) candle(X(r.bv), ay, Y(0) - Y(-r.h) > 0 ? 0 : -r.h * ysc, 0.85);
+      if (k >= 1 && r.type === 1) candle(X(r.bv), ay, -r.bv / a * HO * ysc, 0.4);
     }
+    // 초점 표시 (좁으면 두 줄로)
+    var tight = fv * sc < 34;
+    [[-2 * fv, '2F'], [-fv, 'F'], [fv, 'F′'], [2 * fv, '2F′']].forEach(function(q, j){ disc(c, X(q[0]), ay, 3.5, '#1E2833'); tx(c, q[1], X(q[0]), ay + 22 + (tight && (j === 0 || j === 3) ? 19 : 0), {align:'center', size:15, color:'#36424F', pill:'rgba(240,245,250,.92)'}); });
+    if (r && tau >= 1 && r.type === 0 && r.bv <= 90) tx(c, '상 ' + f(r.h, 1) + ' cm', X(r.bv) + 4, ay - sh - 8, {align:'center', bold:true, size:15, color:'#23805F', W:W, pill:true});
     c.restore();
     if (r && tau >= 1){
-      var msg = r.type === 0 ? '스크린에 선명한 상: b = ' + f(r.b, 1) + ' cm' + (r.bv > 90 ? ' (상은 그림 밖 오른쪽)' : '') : (r.type === 1 ? '스크린에 상이 없음. 렌즈를 통해 보면 바로 선 상' : '스크린 어디에도 상이 맺히지 않음');
-      txt(c, msg, 12, 28, {bold:true});
-    } else txt(c, 'a = ' + a + ' cm', 12, 28, {bold:true});
+      var msg = r.type === 0 ? '스크린에 선명한 상: b = ' + f(r.b, 1) + ' cm' + (r.bv > 90 ? ' (그림 밖 오른쪽)' : '') : (r.type === 1 ? '스크린에 상이 없음. 렌즈로 보면 바로 선 상' : '스크린 어디에도 상이 맺히지 않음');
+      tx(c, msg, 12, 28, {bold:true, size:17, max:W - 24});
+    } else tx(c, 'a = ' + a + ' cm', 12, 28, {bold:true, size:17});
+    // 아래: 쓰는 빛의 파장(물결 간격은 순서만)과 가장 가는 선
+    var wy = H - 23, wp = [26, 18, 11, 6][p.w]; c.strokeStyle = lcol; c.lineWidth = 2; c.beginPath(); for (i = 0; i <= 52; i++){ var yy = wy - Math.sin(i / wp * Math.PI * 2) * 6; if (i) c.lineTo(12 + i, yy); else c.moveTo(12, yy); } c.stroke();
+    tx(c, WL[p.w].nm + ' nm' + (r && tau >= 1 && r.type === 0 ? ' → 가장 가는 선 ' + wtxt(r.wmin) : ' · 렌즈 지름 ' + p.D + ' cm'), 74, H - 18, {bold:true, size:15, color:'#4A3A20', max:W - 86});
   },
   stats: function(p, r){
     var s = [['상의 종류', TYPE[r.type]]];
