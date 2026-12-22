@@ -250,7 +250,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="위로 밀어 올리는 힘 — 정역학 균형과 연직 운동 실험 장면"></canvas>
-          <p class="note">왼쪽은 높이 0~16 km 공기 기둥(진할수록 밀도 큼), 오른쪽은 높이에 따른 기압 곡선입니다. 위 화살표 = 아래 면이 받는 기압 − 위 면이 받는 기압, 아래 화살표 = 무게.</p>
+          <p class="note">왼쪽은 높이 0~16 km 공기 기둥(점이 빽빽할수록 밀도 큼), 오른쪽은 높이에 따른 기압 곡선입니다. 위 화살표 = 아래 면이 받는 기압 − 위 면이 받는 기압, 아래 화살표 = 무게.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -428,11 +428,98 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그림 도구 (그라데이션·암석·구름·바다·글씨) */
+var ART = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); k = Math.max(0, Math.min(1, k)); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * k).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ return 'rgba(' + hx(h).join(',') + ',' + a.toFixed(3) + ')'; }
+  function ramp(st, v){ for (var i = 2; i < st.length; i += 2) if (v <= st[i]) return mix(st[i - 1], st[i + 1], (v - st[i - 2]) / (st[i] - st[i - 2])); return st[st.length - 1]; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st, dx, dy){ var g = c.createRadialGradient(x + (dx || 0), y + (dy || 0), r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b, rot){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), rot || 0, 0, Math.PI * 2); }
+  function poly(c, pts, close){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); if (close) c.closePath(); }
+  function line(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.setLineDash(dash || []); poly(c, pts); c.stroke(); c.setLineDash([]); }
+  /* 점들을 부드럽게 잇는 닫힌 곡선 */
+  function blob(c, pts){ var n = pts.length, m = function(a, b){ return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }, s = m(pts[n - 1], pts[0]); c.beginPath(); c.moveTo(s[0], s[1]); pts.forEach(function(q, i){ var e = m(q, pts[(i + 1) % n]); c.quadraticCurveTo(q[0], q[1], e[0], e[1]); }); c.closePath(); }
+  function rnd(i){ var s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); }
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = o.halo === true ? 'rgba(255,255,255,.92)' : o.halo; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  function tw(c, s, z, bold){ c.font = (bold ? '700 ' : '') + (z || 15) + 'px ' + FONT; return c.measureText(s).width; }
+  function wrap(c, s, x, y, mw, o, lh){
+    o = o || {}; lh = lh || 21; c.font = (o.bold ? '700 ' : '') + (o.size || 15) + 'px ' + FONT; var l = '', out = [];
+    String(s).split(' ').forEach(function(w){ var t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > mw){ out.push(l); l = w; } else l = t; }); out.push(l);
+    out.forEach(function(q, i){ tx(c, q, x, y + i * lh, o); }); return y + out.length * lh;
+  }
+  /* 둥근 바탕 이름표. 화면(lo~hi) 밖으로 나가지 않게 민다 */
+  function pill(c, s, x, y, o){
+    o = o || {}; var z = o.size || 14, w = tw(c, s, z, o.bold !== false) + 14, h = z + 9, al = o.align || 'center';
+    var L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; if (o.hi != null) L = Math.min(L, o.hi - w); if (o.lo != null) L = Math.max(L, o.lo);
+    rr(c, L, y - h / 2, w, h, h / 2); c.fillStyle = o.bg || 'rgba(255,255,255,.92)'; c.fill(); if (o.line){ c.strokeStyle = o.line; c.lineWidth = 1.5; c.stroke(); }
+    tx(c, s, L + w / 2, y + 1, {align:'center', base:'middle', bold:o.bold !== false, size:z, color:o.color}); return w;
+  }
+  var UP = {'-':'⁻','0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'};
+  function sci(x, d){ var q = x.toExponential(d == null ? 2 : d).split('e'), e = parseInt(q[1], 10); return e === 0 ? q[0] : q[0] + ' × 10' + String(e).split('').map(function(h){ return UP[h]; }).join(''); }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.9)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function panel(c, x, y, w, h, fn){ c.save(); rr(c, x, y, w, h, 10); c.clip(); c.translate(x, y); fn(w, h); c.restore(); rr(c, x, y, w, h, 10); c.strokeStyle = '#C9D4E0'; c.lineWidth = 1; c.stroke(); }
+  /* 테두리가 있는 화살표: 짧아도 촉이 뒤집히지 않게 */
+  function arr(c, x1, y1, x2, y2, col, w, o){
+    o = o || {}; var a = Math.atan2(y2 - y1, x2 - x1), L = Math.hypot(x2 - x1, y2 - y1); if (L < 2) return; w = Math.min(w || 4, Math.max(1.2, L / 4));
+    var h = Math.min(L, w * 2.4 + 3), b = w * 1.25 + 2.5, u = w / 2; c.save(); c.translate(x1, y1); c.rotate(a);
+    c.beginPath(); c.moveTo(0, -u); c.lineTo(L - h, -u); c.lineTo(L - h, -b); c.lineTo(L, 0); c.lineTo(L - h, b); c.lineTo(L - h, u); c.lineTo(0, u); c.closePath();
+    c.lineJoin = 'round'; if (o.edge !== false){ c.strokeStyle = o.edge || 'rgba(255,255,255,.9)'; c.lineWidth = 3; c.stroke(); } c.fillStyle = col; c.fill(); c.restore();
+  }
+  function head(c, x, y, a, s, col){ c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = col; c.beginPath(); c.moveTo(s, 0); c.lineTo(-s * .7, -s * .75); c.lineTo(-s * .35, 0); c.lineTo(-s * .7, s * .75); c.closePath(); c.fill(); c.restore(); }
+  function ball(c, x, y, r, col, a){
+    var R = Math.max(1, Math.round(r * 2) / 2), key = col + R, s = spr[key];
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, m = R + 1; s.width = s.height = Math.ceil(m * 2 * z); var q = s.getContext('2d'); q.scale(z, z);
+      q.fillStyle = rg(q, m, m, 0, R, [0, mix(col, '#FFFFFF', .8), .4, mix(col, '#FFFFFF', .2), .8, col, 1, mix(col, '#101820', .32)], -R * .32, -R * .36); ell(q, m, m, R, R); q.fill(); }
+    if (a != null) c.globalAlpha = Math.max(0, Math.min(1, a)); c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2); c.globalAlpha = 1;
+  }
+  function space(c, W, H, n, seed){ c.fillStyle = lg(c, 0, 0, W * .4, H, [0, '#0A1424', .6, '#13233D', 1, '#1B2B4A']); c.fillRect(0, 0, W, H);
+    for (var i = 0; i < (n || 60); i++){ var q = rnd(i + (seed || 0)), z = rnd(i + 90); c.fillStyle = 'rgba(255,255,255,' + (.25 + z * .6).toFixed(2) + ')'; ell(c, q * W, rnd(i + 40.5) * H, .5 + z * .8, .5 + z * .8); c.fill(); } }
+  function sky(c, W, H, a, b){ c.fillStyle = lg(c, 0, 0, 0, H, [0, a || '#BBDCF3', 1, b || '#F1F8FD']); c.fillRect(0, 0, W, H); }
+  function sun(c, x, y, r){ c.fillStyle = rg(c, x, y, r * .5, r * 2.6, [0, 'rgba(255,214,100,.75)', 1, 'rgba(255,214,100,0)']); ell(c, x, y, r * 2.6, r * 2.6); c.fill(); c.fillStyle = rg(c, x, y, 0, r, [0, '#FFF7D0', .6, '#FFDB6B', 1, '#F5B533']); ell(c, x, y, r, r); c.fill(); }
+  /* 뭉게구름: 아래가 평평하다. dark 0~1 */
+  function cloud(c, x, y, w, dark, a){ var h = w * .42, t = mix('#FFFFFF', '#8794A6', dark || 0), b = mix('#DDE7F0', '#56637A', dark || 0); c.save(); if (a != null) c.globalAlpha *= a; c.beginPath();
+    [[-.3, -.14, .2], [-.08, -.3, .26], [.16, -.26, .22], [.34, -.12, .16]].forEach(function(q){ c.moveTo(x + q[0] * w + q[2] * w, y + q[1] * w); c.arc(x + q[0] * w, y + q[1] * w, q[2] * w, 0, Math.PI * 2); });
+    c.moveTo(x - w * .48, y); c.rect(x - w * .44, y - w * .12, w * .88, w * .13); c.fillStyle = lg(c, 0, y - h * 1.2, 0, y + 2, [0, t, .55, mix(t, b, .25), 1, b]); c.fill(); c.restore(); }
+  function tree(c, x, y, h, col){ var g = col || '#3E8E5A'; c.fillStyle = 'rgba(30,40,51,.16)'; ell(c, x, y, h * .3, h * .06); c.fill(); c.fillStyle = '#7A5636'; c.fillRect(x - h * .045, y - h * .42, h * .09, h * .42);
+    [[-.17, -.5, .2], [.17, -.52, .2], [0, -.76, .22], [0, -.55, .24]].forEach(function(q, i){ c.fillStyle = mix(g, i < 2 ? '#1E4A30' : '#C9EDB8', i < 2 ? .22 : (i - 1) * .14); ell(c, x + q[0] * h, y + q[1] * h, q[2] * h, q[2] * h); c.fill(); }); }
+  function pine(c, x, y, h){ c.fillStyle = '#7A5636'; c.fillRect(x - h * .04, y - h * .2, h * .08, h * .2); [[.2, .3], [.42, .24], [.64, .17]].forEach(function(q, i){ c.fillStyle = ['#2C6B4A', '#35805A', '#419367'][i]; poly(c, [[x - q[1] * h, y - (q[0] - .06) * h], [x, y - (q[0] + .36) * h], [x + q[1] * h, y - (q[0] - .06) * h]], 1); c.fill(); }); }
+  /* 집: (x,y) 는 바닥 가운데 */
+  function house(c, x, y, w, roof){ var h = w * .72; c.fillStyle = 'rgba(30,40,51,.2)'; ell(c, x, y, w * .62, w * .1); c.fill(); c.fillStyle = lg(c, x - w / 2, 0, x + w / 2, 0, [0, '#FFFBF2', 1, '#E2D8C6']); c.fillRect(x - w / 2, y - h, w, h);
+    c.fillStyle = lg(c, 0, y - h - w * .5, 0, y - h, [0, mix(roof || '#C8463D', '#FFFFFF', .2), 1, roof || '#C8463D']); poly(c, [[x - w * .64, y - h], [x, y - h - w * .5], [x + w * .64, y - h]], 1); c.fill();
+    c.fillStyle = '#7A5636'; c.fillRect(x - w * .1, y - h * .56, w * .22, h * .56); c.fillStyle = '#8CC3E8'; c.fillRect(x - w * .38, y - h * .7, w * .2, w * .18); c.fillRect(x + w * .2, y - h * .7, w * .2, w * .18); }
+  /* 흙·암석 알갱이 무늬 */
+  function grains(c, x, y, w, h, n, seed, a){ for (var i = 0; i < n; i++){ var q = rnd(i * 3 + seed), s = .8 + 1.8 * rnd(i * 3 + seed + 2); c.fillStyle = i % 3 ? 'rgba(60,40,24,' + (a || .2) + ')' : 'rgba(255,245,225,' + (a || .2) * 1.2 + ')'; ell(c, x + q * w, y + rnd(i * 3 + seed + 1) * h, s * 1.5, s, q * 3); c.fill(); } }
+  function stripes(c, x, y, w, h, cols){ var t = h / cols.length; cols.forEach(function(k, i){ c.fillStyle = k; c.beginPath(); c.moveTo(x, y + i * t); for (var j = 0; j <= 12; j++) c.lineTo(x + w * j / 12, y + i * t + (i ? Math.sin(j * 1.3 + i * 2) * 2.5 : 0)); c.lineTo(x + w, y + h); c.lineTo(x, y + h); c.closePath(); c.fill(); }); }
+  /* 좌표축: 글씨 크기를 정할 수 있는 작은 그래프 */
+  function plot(c, x, y, w, h, xr, yr, xl, yl, z, bg){
+    z = z || 13; var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; }, i, v;
+    c.fillStyle = bg || lg(c, 0, y, 0, y + h, [0, '#FFFFFF', 1, '#F1F5FA']); c.fillRect(x, y, w, h);
+    for (i = 0; i <= Math.round((xr[1] - xr[0]) / xr[2]); i++){ v = xr[0] + i * xr[2]; line(c, [[X(v), y], [X(v), y + h]], '#DFE6EE', 1); tx(c, f(v, decOf(xr[2])), X(v), y + h + 5, {align:'center', base:'top', size:z, color:'#4A5868'}); }
+    for (i = 0; i <= Math.round((yr[1] - yr[0]) / yr[2]); i++){ v = yr[0] + i * yr[2]; line(c, [[x, Y(v)], [x + w, Y(v)]], '#DFE6EE', 1); tx(c, f(v, decOf(yr[2])), x - 6, Y(v), {align:'right', base:'middle', size:z, color:'#4A5868'}); }
+    line(c, [[x, y], [x, y + h], [x + w, y + h]], '#8C99A8', 1.5); if (yr[0] < 0) line(c, [[x, Y(0)], [x + w, Y(0)]], '#8C99A8', 1.2);
+    if (xl) tx(c, xl, x + w / 2, y + h + 9 + z, {align:'center', base:'top', size:z}); if (yl) tx(c, yl, x - 8, y - 9, {size:z}); return {X:X, Y:Y};
+  }
+  function ship(c, x, y, s){ c.fillStyle = lg(c, 0, y - 6 * s, 0, y + 5 * s, [0, '#D65A4A', 1, '#8E2F28']); poly(c, [[x - 17 * s, y - 5 * s], [x + 18 * s, y - 5 * s], [x + 12 * s, y + 5 * s], [x - 13 * s, y + 5 * s]], 1); c.fill(); c.fillStyle = '#FFFFFF'; c.fillRect(x - 14 * s, y - 13 * s, 11 * s, 8 * s); c.fillStyle = '#3A8FB7'; c.fillRect(x - 12 * s, y - 11 * s, 3 * s, 3 * s); c.fillRect(x - 7 * s, y - 11 * s, 3 * s, 3 * s); line(c, [[x - 3 * s, y - 5 * s], [x + 2 * s, y - 22 * s], [x + 7 * s, y - 5 * s]], '#5C6B7A', 1.4 * s); line(c, [[x - .5 * s, y - 13 * s], [x + 4.5 * s, y - 13 * s]], '#5C6B7A', s); }
+  function thermo(c, x, y0, y1, k, w){ w = w || 11; var b = w * .95; rr(c, x - w / 2, y0, w, y1 - y0, w / 2); c.fillStyle = 'rgba(255,255,255,.95)'; c.fill(); c.strokeStyle = '#6E8195'; c.lineWidth = 1.5; c.stroke(); ell(c, x, y1, b, b); c.fill(); c.stroke(); var t = y1 - (y1 - y0 - 8) * Math.max(0, Math.min(1, k)); c.fillStyle = '#C8463D'; c.fillRect(x - w * .22, t, w * .44, y1 - t); ell(c, x, y1, b * .72, b * .72); c.fill(); c.fillStyle = 'rgba(255,255,255,.7)'; ell(c, x - b * .28, y1 - b * .28, b * .18, b * .18); c.fill(); for (var i = 1; i < 8; i++) line(c, [[x + w / 2 - 3, y0 + (y1 - y0 - 8) * i / 8 + 4], [x + w / 2, y0 + (y1 - y0 - 8) * i / 8 + 4]], '#6E8195', 1); }
+  return {mix:mix, rgba:rgba, ramp:ramp, lg:lg, rg:rg, rr:rr, ell:ell, poly:poly, line:line, blob:blob, rnd:rnd, tx:tx, tw:tw, wrap:wrap, pill:pill, sci:sci, sheet:sheet, panel:panel, arr:arr, head:head, ball:ball, space:space, sky:sky, sun:sun, cloud:cloud, tree:tree, pine:pine, house:house, grains:grains, stripes:stripes, plot:plot, ship:ship, thermo:thermo};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var RD = 287, G = 9.8, P0 = 1013.25, PT = ['주변과 같음 (균형)', '상자가 2 K 따뜻함', '상자가 2 K 차가움'], DT = [0, 2, -2];
       return {
-        sceneHeight: 440,
+        sceneHeight: function(w){ return Math.round(518 * Math.min(1, w / 330)); },
         idle: '기온·높이·상자 상태를 고른 뒤 <b>힘 계산하기</b>를 누르세요.',
         shortHint: '기온을 고정하고 높이를 0, 5, 10, 15 km로 바꿔 기록한 뒤 검증 탭에서 ln P 그래프의 기울기를 보세요.',
         params: [
@@ -446,24 +533,32 @@ var LAB = (function(){
           return {T:p.T, z:p.z, Hs:Hs, P:P, rho:rho, up:up, wt:wt, net:net, a:a, dT:dT, v60:a * 60, half:Hs * Math.LN2};
         },
         draw: function(c, W, H, p, r, tau){
-          var Hs = RD * p.T / G, cx0 = 30, cw = Math.min(140, W * 0.3), top = 30, gy = H - 60;
-          var Yz = function(z){ return gy - (gy - top) * z / 16; };
-          for (var i = 0; i < 32; i++){ var z = i / 2, d = Math.exp(-z * 1000 / Hs); c.fillStyle = 'rgba(43,95,163,' + f(0.08 + 0.55 * d, 3) + ')'; c.fillRect(cx0, Yz(z + 0.5), cw, Yz(z) - Yz(z + 0.5) + 1); }
-          c.fillStyle = '#7C6A4F'; c.fillRect(0, gy, W, H - gy);
-          [0, 4, 8, 12, 16].forEach(function(z){ txt(c, z + '', cx0 - 6, Yz(z) + 6, {align:'right', color:'#4A5868'}); });
-          txt(c, 'km', cx0 - 6, top - 12, {align:'right', color:'#4A5868'});
-          var dz = r ? 0.5 * r.a * Math.pow(tau * 60, 2) / 1000 : 0, zb = Math.max(0, Math.min(15.5, p.z + dz)), by = Yz(zb), bx = cx0 + cw / 2;
-          c.fillStyle = DT[p.pt] > 0 ? '#F2B8A8' : DT[p.pt] < 0 ? '#B8CCF2' : '#F4F1EC'; c.fillRect(bx - 14, by - 14, 28, 28); c.strokeStyle = '#26313D'; c.lineWidth = 2; c.strokeRect(bx - 14, by - 14, 28, 28);
-          if (r){ var su = 28 + 14 * (DT[p.pt] > 0 ? 1 : 0), sw = 28 + 14 * (DT[p.pt] < 0 ? 1 : 0), k = Math.min(1, tau * 2);
-            arrow(c, bx + 26, by + 14, bx + 26, by + 14 - su * k, PAL[1], 3); arrow(c, bx - 26, by - 14, bx - 26, by - 14 + sw * k, PAL[4], 3); }
-          var px = cx0 + cw + 70, pw = W - px - 26;   /* 오른쪽 '1000' 눈금 글자가 잘리지 않게 */
-          if (pw > 90){
-            var pb = plotBox(c, px, top, pw, gy - top - 60,[0, 1000, 500], [0, 16, 4], '기압 (hPa)', '');
-            c.strokeStyle = PAL[0]; c.lineWidth = 2.5; c.beginPath();
-            for (var j = 0; j <= 64; j++){ var zz = j / 4, pp = P0 * Math.exp(-zz * 1000 / Hs); if (j) c.lineTo(pb.X(pp), pb.Y(zz)); else c.moveTo(pb.X(pp), pb.Y(zz)); } c.stroke();
-            var pz = P0 * Math.exp(-p.z * 1000 / Hs); c.fillStyle = PAL[4]; c.beginPath(); c.arc(pb.X(pz), pb.Y(p.z), 6, 0, Math.PI * 2); c.fill();
-          }
-          if (r && tau >= 1) txt(c, r.dT === 0 ? '균형: 알짜 힘 0' : (r.dT > 0 ? '상승 가속 ' : '하강 가속 ') + f(Math.abs(r.a), 3) + ' m/s²', 16, H - 20, {bold:true, color:'#fff'});
+          var G = ART, i, dT = DT[p.pt], Hs = RD * p.T / 9.8, red = PAL[4], grn = '#1E8E6A'; if (W < 330){ c.scale(W / 330, W / 330); H = H * 330 / W; W = 330; }
+          var AH = 398, top = 34, gy = 350, sw = Math.round(W * .56), Yz = function(z){ return gy - (gy - top) * z / 16; }, rho0 = function(z){ return Math.exp(-z * 1000 / Hs); };
+          var a = r ? r.a : 0, dz = r ? .5 * a * Math.pow(tau * 60, 2) / 1000 : 0, zb = Math.max(0, Math.min(15.5, p.z + dz)), by = Math.max(top + 16, Math.min(gy - 17, Yz(zb))), cx0 = 34, cw = sw - cx0 - 8, bx = cx0 + cw / 2;
+          G.panel(c, 0, 0, W, AH, function(){
+            c.fillStyle = G.lg(c, 0, 0, 0, gy, [0, '#23457A', .3, '#4F86C0', .68, '#9CCBEA', 1, '#E3F2FB']); c.fillRect(0, 0, sw, gy + 10);
+            for (i = 0; i < 12; i++){ c.fillStyle = 'rgba(255,255,255,' + (.2 + .4 * G.rnd(i)).toFixed(2) + ')'; G.ell(c, G.rnd(i + 3) * sw, 4 + G.rnd(i + 13) * 26, .9, .9); c.fill(); }
+            /* 산, 구름, 비행기: 실제 높이에 맞춤 */
+            c.fillStyle = 'rgba(92,116,140,.75)'; G.poly(c, [[cx0 + 2, gy], [cx0 + 26, Yz(5)], [cx0 + 40, Yz(8.8)], [cx0 + 52, Yz(6)], [cx0 + 62, Yz(5.2)], [cx0 + 92, gy]], 1); c.fill(); c.fillStyle = 'rgba(255,255,255,.95)'; G.poly(c, [[cx0 + 33, Yz(7)], [cx0 + 40, Yz(8.8)], [cx0 + 48.5, Yz(6.8)], [cx0 + 43, Yz(7.2)], [cx0 + 38, Yz(6.7)]], 1); c.fill();
+            G.cloud(c, sw - 26, Yz(2), 34, 0, .85); G.cloud(c, sw - 34, Yz(12.4), 28, .1, .45); c.save(); c.translate(sw - 28, Yz(10)); c.fillStyle = '#F4F7FA'; G.ell(c, 0, 0, 13, 2.8); c.fill(); G.poly(c, [[-11, -1], [-15, -8], [-8, -1]], 1); c.fill(); c.fillStyle = '#C9D4E0'; G.poly(c, [[2, 0], [-5, 7], [-1, 0]], 1); c.fill(); c.restore();
+            /* 공기 분자: 밀도(기압과 기온)에 비례해 아래가 빽빽하다 */
+            for (i = 0; i < 230; i++){ var u = G.rnd(i), z = -Hs / 1000 * Math.log(1 - u * (1 - Math.exp(-16000 / Hs))), X = cx0 + G.rnd(i + 500) * cw + Math.sin(tau * 9 + i) * 1.5, Y = Yz(z); if (Math.abs(X - bx) < 19 && Math.abs(Y - by) < 19) continue; c.fillStyle = i % 5 ? 'rgba(31,75,133,.55)' : 'rgba(200,70,61,.45)'; G.ell(c, X, Y, 1.9, 1.9); c.fill(); }
+            c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 1.4; c.setLineDash([4, 4]); c.strokeRect(cx0, top, cw, gy - top); c.setLineDash([]);
+            c.fillStyle = G.lg(c, 0, gy - 3, 0, AH, [0, '#8FBF6E', .2, '#76A259', .28, '#8E7350', 1, '#6B5638']); c.fillRect(0, gy - 1, W, AH); G.tree(c, sw - 38, gy + 6, 20); G.house(c, sw - 16, gy + 7, 18);
+            [4, 8, 12, 16].forEach(function(z){ G.tx(c, z + '', cx0 - 6, Yz(z), {align:'right', base:'middle', size:13, bold:true, color:'#FFFFFF', halo:'rgba(20,50,90,.55)'}); G.line(c, [[cx0 - 3, Yz(z)], [cx0 + 4, Yz(z)]], '#FFFFFF', 1.5); }); G.tx(c, '0', cx0 - 6, gy - 8, {align:'right', base:'middle', size:13, bold:true, color:'#FFFFFF', halo:'rgba(20,50,90,.55)'}); G.tx(c, '높이 (km)', 8, 18, {size:13, bold:true, color:'#FFFFFF'});
+            /* 처음 자리와 공기 상자 */
+            if (r && Math.abs(Yz(p.z) - by) > 3){ c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 1.5; c.setLineDash([3, 3]); c.strokeRect(bx - 15, Math.max(top, Math.min(gy - 32, Yz(p.z) - 15)), 30, 30); c.setLineDash([]); }
+            var col = dT > 0 ? '#F2A58E' : dT < 0 ? '#9DBBF2' : '#F4F1EC'; c.fillStyle = G.mix(col, '#FFFFFF', .45); G.poly(c, [[bx - 15, by - 13], [bx - 9, by - 19], [bx + 21, by - 19], [bx + 15, by - 13]], 1); c.fill(); c.strokeStyle = '#26313D'; c.lineWidth = 1.5; c.stroke(); c.fillStyle = G.mix(col, '#26313D', .22); G.poly(c, [[bx + 15, by - 13], [bx + 21, by - 19], [bx + 21, by + 9], [bx + 15, by + 15]], 1); c.fill(); c.stroke(); c.fillStyle = G.rgba(col, .92); c.fillRect(bx - 15, by - 13, 30, 28); c.strokeRect(bx - 15, by - 13, 30, 28);
+            var nb = Math.max(2, Math.round(12 * rho0(zb) * (1 - dT * .06))); for (i = 0; i < nb; i++){ c.fillStyle = '#1F4B85'; G.ell(c, bx - 11 + G.rnd(i + 70) * 22, by - 9 + G.rnd(i + 170) * 20, 1.9, 1.9); c.fill(); }
+            /* 두 힘: 길이는 공기 밀도에 비례, 상자가 따뜻하거나 차가우면 차이를 크게 그림 */
+            var L0 = 16 + 40 * rho0(p.z), ku = r ? Math.min(1, tau * 2) : 1, su = L0 * (dT > 0 ? 1 : dT < 0 ? .62 : 1), sd = L0 * (dT < 0 ? 1 : dT > 0 ? .62 : 1); c.globalAlpha = r ? 1 : .5; if (ku > .05){ var ya = Math.min(gy - 4, by + 15); G.arr(c, bx + 34, ya, bx + 34, Math.max(6, ya - su * ku), grn, 6); var yd = Math.max(8, Math.min(by - 14, gy + 11 - sd)); G.arr(c, bx - 30, yd, bx - 30, yd + sd * ku, red, 6); } c.globalAlpha = 1;
+            /* 기압 그래프 */
+            c.fillStyle = '#F7F9FC'; c.fillRect(sw, 0, W - sw, gy - 1); c.fillStyle = 'rgba(247,249,252,.0)'; var px = sw + 28, pw = W - px - 18, P = G.plot(c, px, top, pw, gy - top - 46, [0, 1000, 500], [0, 16, 4], '기압 (hPa)', '', 12, '#FFFFFF'); G.tx(c, '높이 (km)', sw + 8, 20, {size:12, color:'#4A5868'}); var pts = []; for (i = 0; i <= 64; i++) pts.push([P.X(P0 * rho0(i / 4)), P.Y(i / 4)]); c.save(); G.poly(c, pts.concat([[P.X(0), P.Y(16)], [P.X(0), P.Y(0)]]), 1); c.fillStyle = 'rgba(43,95,163,.13)'; c.fill(); c.restore(); G.line(c, pts, PAL[0], 2.6);
+            var pz = P0 * rho0(p.z); G.line(c, [[P.X(0), P.Y(p.z)], [P.X(pz), P.Y(p.z)], [P.X(pz), P.Y(0)]], red, 1.2, [3, 3]); G.ball(c, P.X(pz), P.Y(p.z), 5.5, red); if (r) G.pill(c, f(pz, 0) + ' hPa', P.X(pz), P.Y(p.z) - 17 < top + 4 ? P.Y(p.z) + 18 : P.Y(p.z) - 17, {size:13, color:red, lo:px + 2, hi:W - 4});
+            c.fillStyle = 'rgba(255,255,255,.94)'; G.rr(c, 8, gy + 14, W - 16, 28, 8); c.fill(); var ms = r && tau >= 1 ? (r.dT === 0 ? '균형: 알짜 힘 0' : (r.dT > 0 ? '상승 가속 ' : '하강 가속 ') + f(Math.abs(r.a), 3) + ' m/s²') : PT[p.pt]; G.tx(c, ms, W / 2, gy + 33, {bold:true, align:'center', size:16, color:dT > 0 ? '#A85A10' : dT < 0 ? PAL[0] : grn, max:W - 30});
+          });
+          var sy = AH + 8, y = sy + 23; G.sheet(c, 6, sy, W - 12, 518 - sy - 5); G.arr(c, 20, y - 11 + 10, 20, y - 13, grn, 5, {edge:false}); G.arr(c, 20, y + 12, 20, y + 26, red, 5, {edge:false}); G.tx(c, '기압 차로 위로 미는 힘' + (r ? ' ' + f(r.up, 2) + ' N' : ''), 34, y, {bold:true, color:grn, max:W - 48}); G.tx(c, '상자(1 m³)의 무게' + (r ? ' ' + f(r.wt, 2) + ' N' : ''), 34, y + 25, {bold:true, color:red, max:W - 48}); G.tx(c, '기온 ' + p.T + ' K → 규모 높이 ' + f(Hs / 1000, 2) + ' km', 16, y + 50, {size:14, max:W - 32}); G.tx(c, r ? '화살표 차이는 크게 그림 · 움직임은 60초 동안' : '힘 계산하기를 누르면 60초 동안의 움직임을 봅니다', 16, y + 72, {size:13, color:'#4A5868', max:W - 32});
         },
         stats: function(p, r){
           return [['높이 ' + f(r.z, 1) + ' km의 기압', f(r.P, 1) + ' hPa', PAL[0]], ['공기 밀도', f(r.rho, 3) + ' kg/m³'], ['규모 높이 H = RT/g', f(r.Hs / 1000, 2) + ' km (기압 절반 높이 ' + f(r.half / 1000, 2) + ' km)'],

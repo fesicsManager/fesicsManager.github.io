@@ -262,7 +262,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="대기 대순환과 기후대 실험 장면"></canvas>
-          <p class="note">왼쪽 그림은 북반구 단면입니다. 자전을 끄면 세 개의 순환 세포가 하나로 합쳐집니다.</p>
+          <p class="note">위 그림은 북반구 단면입니다. 자전을 끄면 세 개의 순환 세포가 하나로 합쳐집니다.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -440,6 +440,93 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그림 도구 (그라데이션·암석·구름·바다·글씨) */
+var ART = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); k = Math.max(0, Math.min(1, k)); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * k).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ return 'rgba(' + hx(h).join(',') + ',' + a.toFixed(3) + ')'; }
+  function ramp(st, v){ for (var i = 2; i < st.length; i += 2) if (v <= st[i]) return mix(st[i - 1], st[i + 1], (v - st[i - 2]) / (st[i] - st[i - 2])); return st[st.length - 1]; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st, dx, dy){ var g = c.createRadialGradient(x + (dx || 0), y + (dy || 0), r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b, rot){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), rot || 0, 0, Math.PI * 2); }
+  function poly(c, pts, close){ c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); if (close) c.closePath(); }
+  function line(c, pts, col, w, dash){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.setLineDash(dash || []); poly(c, pts); c.stroke(); c.setLineDash([]); }
+  /* 점들을 부드럽게 잇는 닫힌 곡선 */
+  function blob(c, pts){ var n = pts.length, m = function(a, b){ return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }, s = m(pts[n - 1], pts[0]); c.beginPath(); c.moveTo(s[0], s[1]); pts.forEach(function(q, i){ var e = m(q, pts[(i + 1) % n]); c.quadraticCurveTo(q[0], q[1], e[0], e[1]); }); c.closePath(); }
+  function rnd(i){ var s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return s - Math.floor(s); }
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = o.halo === true ? 'rgba(255,255,255,.92)' : o.halo; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  function tw(c, s, z, bold){ c.font = (bold ? '700 ' : '') + (z || 15) + 'px ' + FONT; return c.measureText(s).width; }
+  function wrap(c, s, x, y, mw, o, lh){
+    o = o || {}; lh = lh || 21; c.font = (o.bold ? '700 ' : '') + (o.size || 15) + 'px ' + FONT; var l = '', out = [];
+    String(s).split(' ').forEach(function(w){ var t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > mw){ out.push(l); l = w; } else l = t; }); out.push(l);
+    out.forEach(function(q, i){ tx(c, q, x, y + i * lh, o); }); return y + out.length * lh;
+  }
+  /* 둥근 바탕 이름표. 화면(lo~hi) 밖으로 나가지 않게 민다 */
+  function pill(c, s, x, y, o){
+    o = o || {}; var z = o.size || 14, w = tw(c, s, z, o.bold !== false) + 14, h = z + 9, al = o.align || 'center';
+    var L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; if (o.hi != null) L = Math.min(L, o.hi - w); if (o.lo != null) L = Math.max(L, o.lo);
+    rr(c, L, y - h / 2, w, h, h / 2); c.fillStyle = o.bg || 'rgba(255,255,255,.92)'; c.fill(); if (o.line){ c.strokeStyle = o.line; c.lineWidth = 1.5; c.stroke(); }
+    tx(c, s, L + w / 2, y + 1, {align:'center', base:'middle', bold:o.bold !== false, size:z, color:o.color}); return w;
+  }
+  var UP = {'-':'⁻','0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹'};
+  function sci(x, d){ var q = x.toExponential(d == null ? 2 : d).split('e'), e = parseInt(q[1], 10); return e === 0 ? q[0] : q[0] + ' × 10' + String(e).split('').map(function(h){ return UP[h]; }).join(''); }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.9)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function panel(c, x, y, w, h, fn){ c.save(); rr(c, x, y, w, h, 10); c.clip(); c.translate(x, y); fn(w, h); c.restore(); rr(c, x, y, w, h, 10); c.strokeStyle = '#C9D4E0'; c.lineWidth = 1; c.stroke(); }
+  /* 테두리가 있는 화살표: 짧아도 촉이 뒤집히지 않게 */
+  function arr(c, x1, y1, x2, y2, col, w, o){
+    o = o || {}; var a = Math.atan2(y2 - y1, x2 - x1), L = Math.hypot(x2 - x1, y2 - y1); if (L < 2) return; w = Math.min(w || 4, Math.max(1.2, L / 4));
+    var h = Math.min(L, w * 2.4 + 3), b = w * 1.25 + 2.5, u = w / 2; c.save(); c.translate(x1, y1); c.rotate(a);
+    c.beginPath(); c.moveTo(0, -u); c.lineTo(L - h, -u); c.lineTo(L - h, -b); c.lineTo(L, 0); c.lineTo(L - h, b); c.lineTo(L - h, u); c.lineTo(0, u); c.closePath();
+    c.lineJoin = 'round'; if (o.edge !== false){ c.strokeStyle = o.edge || 'rgba(255,255,255,.9)'; c.lineWidth = 3; c.stroke(); } c.fillStyle = col; c.fill(); c.restore();
+  }
+  function head(c, x, y, a, s, col){ c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = col; c.beginPath(); c.moveTo(s, 0); c.lineTo(-s * .7, -s * .75); c.lineTo(-s * .35, 0); c.lineTo(-s * .7, s * .75); c.closePath(); c.fill(); c.restore(); }
+  function ball(c, x, y, r, col, a){
+    var R = Math.max(1, Math.round(r * 2) / 2), key = col + R, s = spr[key];
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, m = R + 1; s.width = s.height = Math.ceil(m * 2 * z); var q = s.getContext('2d'); q.scale(z, z);
+      q.fillStyle = rg(q, m, m, 0, R, [0, mix(col, '#FFFFFF', .8), .4, mix(col, '#FFFFFF', .2), .8, col, 1, mix(col, '#101820', .32)], -R * .32, -R * .36); ell(q, m, m, R, R); q.fill(); }
+    if (a != null) c.globalAlpha = Math.max(0, Math.min(1, a)); c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2); c.globalAlpha = 1;
+  }
+  function space(c, W, H, n, seed){ c.fillStyle = lg(c, 0, 0, W * .4, H, [0, '#0A1424', .6, '#13233D', 1, '#1B2B4A']); c.fillRect(0, 0, W, H);
+    for (var i = 0; i < (n || 60); i++){ var q = rnd(i + (seed || 0)), z = rnd(i + 90); c.fillStyle = 'rgba(255,255,255,' + (.25 + z * .6).toFixed(2) + ')'; ell(c, q * W, rnd(i + 40.5) * H, .5 + z * .8, .5 + z * .8); c.fill(); } }
+  function sky(c, W, H, a, b){ c.fillStyle = lg(c, 0, 0, 0, H, [0, a || '#BBDCF3', 1, b || '#F1F8FD']); c.fillRect(0, 0, W, H); }
+  function sun(c, x, y, r){ c.fillStyle = rg(c, x, y, r * .5, r * 2.6, [0, 'rgba(255,214,100,.75)', 1, 'rgba(255,214,100,0)']); ell(c, x, y, r * 2.6, r * 2.6); c.fill(); c.fillStyle = rg(c, x, y, 0, r, [0, '#FFF7D0', .6, '#FFDB6B', 1, '#F5B533']); ell(c, x, y, r, r); c.fill(); }
+  /* 뭉게구름: 아래가 평평하다. dark 0~1 */
+  function cloud(c, x, y, w, dark, a){ var h = w * .42, t = mix('#FFFFFF', '#8794A6', dark || 0), b = mix('#DDE7F0', '#56637A', dark || 0); c.save(); if (a != null) c.globalAlpha *= a; c.beginPath();
+    [[-.3, -.14, .2], [-.08, -.3, .26], [.16, -.26, .22], [.34, -.12, .16]].forEach(function(q){ c.moveTo(x + q[0] * w + q[2] * w, y + q[1] * w); c.arc(x + q[0] * w, y + q[1] * w, q[2] * w, 0, Math.PI * 2); });
+    c.moveTo(x - w * .48, y); c.rect(x - w * .44, y - w * .12, w * .88, w * .13); c.fillStyle = lg(c, 0, y - h * 1.2, 0, y + 2, [0, t, .55, mix(t, b, .25), 1, b]); c.fill(); c.restore(); }
+  function tree(c, x, y, h, col){ var g = col || '#3E8E5A'; c.fillStyle = 'rgba(30,40,51,.16)'; ell(c, x, y, h * .3, h * .06); c.fill(); c.fillStyle = '#7A5636'; c.fillRect(x - h * .045, y - h * .42, h * .09, h * .42);
+    [[-.17, -.5, .2], [.17, -.52, .2], [0, -.76, .22], [0, -.55, .24]].forEach(function(q, i){ c.fillStyle = mix(g, i < 2 ? '#1E4A30' : '#C9EDB8', i < 2 ? .22 : (i - 1) * .14); ell(c, x + q[0] * h, y + q[1] * h, q[2] * h, q[2] * h); c.fill(); }); }
+  function pine(c, x, y, h){ c.fillStyle = '#7A5636'; c.fillRect(x - h * .04, y - h * .2, h * .08, h * .2); [[.2, .3], [.42, .24], [.64, .17]].forEach(function(q, i){ c.fillStyle = ['#2C6B4A', '#35805A', '#419367'][i]; poly(c, [[x - q[1] * h, y - (q[0] - .06) * h], [x, y - (q[0] + .36) * h], [x + q[1] * h, y - (q[0] - .06) * h]], 1); c.fill(); }); }
+  /* 집: (x,y) 는 바닥 가운데 */
+  function house(c, x, y, w, roof){ var h = w * .72; c.fillStyle = 'rgba(30,40,51,.2)'; ell(c, x, y, w * .62, w * .1); c.fill(); c.fillStyle = lg(c, x - w / 2, 0, x + w / 2, 0, [0, '#FFFBF2', 1, '#E2D8C6']); c.fillRect(x - w / 2, y - h, w, h);
+    c.fillStyle = lg(c, 0, y - h - w * .5, 0, y - h, [0, mix(roof || '#C8463D', '#FFFFFF', .2), 1, roof || '#C8463D']); poly(c, [[x - w * .64, y - h], [x, y - h - w * .5], [x + w * .64, y - h]], 1); c.fill();
+    c.fillStyle = '#7A5636'; c.fillRect(x - w * .1, y - h * .56, w * .22, h * .56); c.fillStyle = '#8CC3E8'; c.fillRect(x - w * .38, y - h * .7, w * .2, w * .18); c.fillRect(x + w * .2, y - h * .7, w * .2, w * .18); }
+  /* 흙·암석 알갱이 무늬 */
+  function grains(c, x, y, w, h, n, seed, a){ for (var i = 0; i < n; i++){ var q = rnd(i * 3 + seed), s = .8 + 1.8 * rnd(i * 3 + seed + 2); c.fillStyle = i % 3 ? 'rgba(60,40,24,' + (a || .2) + ')' : 'rgba(255,245,225,' + (a || .2) * 1.2 + ')'; ell(c, x + q * w, y + rnd(i * 3 + seed + 1) * h, s * 1.5, s, q * 3); c.fill(); } }
+  function stripes(c, x, y, w, h, cols){ var t = h / cols.length; cols.forEach(function(k, i){ c.fillStyle = k; c.beginPath(); c.moveTo(x, y + i * t); for (var j = 0; j <= 12; j++) c.lineTo(x + w * j / 12, y + i * t + (i ? Math.sin(j * 1.3 + i * 2) * 2.5 : 0)); c.lineTo(x + w, y + h); c.lineTo(x, y + h); c.closePath(); c.fill(); }); }
+  /* 좌표축: 글씨 크기를 정할 수 있는 작은 그래프 */
+  function plot(c, x, y, w, h, xr, yr, xl, yl, z, bg){
+    z = z || 13; var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; }, i, v;
+    c.fillStyle = bg || lg(c, 0, y, 0, y + h, [0, '#FFFFFF', 1, '#F1F5FA']); c.fillRect(x, y, w, h);
+    for (i = 0; i <= Math.round((xr[1] - xr[0]) / xr[2]); i++){ v = xr[0] + i * xr[2]; line(c, [[X(v), y], [X(v), y + h]], '#DFE6EE', 1); tx(c, f(v, decOf(xr[2])), X(v), y + h + 5, {align:'center', base:'top', size:z, color:'#4A5868'}); }
+    for (i = 0; i <= Math.round((yr[1] - yr[0]) / yr[2]); i++){ v = yr[0] + i * yr[2]; line(c, [[x, Y(v)], [x + w, Y(v)]], '#DFE6EE', 1); tx(c, f(v, decOf(yr[2])), x - 6, Y(v), {align:'right', base:'middle', size:z, color:'#4A5868'}); }
+    line(c, [[x, y], [x, y + h], [x + w, y + h]], '#8C99A8', 1.5); if (yr[0] < 0) line(c, [[x, Y(0)], [x + w, Y(0)]], '#8C99A8', 1.2);
+    if (xl) tx(c, xl, x + w / 2, y + h + 9 + z, {align:'center', base:'top', size:z}); if (yl) tx(c, yl, x - 8, y - 9, {size:z}); return {X:X, Y:Y};
+  }
+  function ship(c, x, y, s){ c.fillStyle = lg(c, 0, y - 6 * s, 0, y + 5 * s, [0, '#D65A4A', 1, '#8E2F28']); poly(c, [[x - 17 * s, y - 5 * s], [x + 18 * s, y - 5 * s], [x + 12 * s, y + 5 * s], [x - 13 * s, y + 5 * s]], 1); c.fill(); c.fillStyle = '#FFFFFF'; c.fillRect(x - 14 * s, y - 13 * s, 11 * s, 8 * s); c.fillStyle = '#3A8FB7'; c.fillRect(x - 12 * s, y - 11 * s, 3 * s, 3 * s); c.fillRect(x - 7 * s, y - 11 * s, 3 * s, 3 * s); line(c, [[x - 3 * s, y - 5 * s], [x + 2 * s, y - 22 * s], [x + 7 * s, y - 5 * s]], '#5C6B7A', 1.4 * s); line(c, [[x - .5 * s, y - 13 * s], [x + 4.5 * s, y - 13 * s]], '#5C6B7A', s); }
+  function thermo(c, x, y0, y1, k, w){ w = w || 11; var b = w * .95; rr(c, x - w / 2, y0, w, y1 - y0, w / 2); c.fillStyle = 'rgba(255,255,255,.95)'; c.fill(); c.strokeStyle = '#6E8195'; c.lineWidth = 1.5; c.stroke(); ell(c, x, y1, b, b); c.fill(); c.stroke(); var t = y1 - (y1 - y0 - 8) * Math.max(0, Math.min(1, k)); c.fillStyle = '#C8463D'; c.fillRect(x - w * .22, t, w * .44, y1 - t); ell(c, x, y1, b * .72, b * .72); c.fill(); c.fillStyle = 'rgba(255,255,255,.7)'; ell(c, x - b * .28, y1 - b * .28, b * .18, b * .18); c.fill(); for (var i = 1; i < 8; i++) line(c, [[x + w / 2 - 3, y0 + (y1 - y0 - 8) * i / 8 + 4], [x + w / 2, y0 + (y1 - y0 - 8) * i / 8 + 4]], '#6E8195', 1); }
+  return {mix:mix, rgba:rgba, ramp:ramp, lg:lg, rg:rg, rr:rr, ell:ell, poly:poly, line:line, blob:blob, rnd:rnd, tx:tx, tw:tw, wrap:wrap, pill:pill, sci:sci, sheet:sheet, panel:panel, arr:arr, head:head, ball:ball, space:space, sky:sky, sun:sun, cloud:cloud, tree:tree, pine:pine, house:house, grains:grains, stripes:stripes, plot:plot, ship:ship, thermo:thermo};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 // 위도별 복사 수지와 순환 세포
@@ -467,7 +554,7 @@ function zone(lat){
   return {name:'극 고압대', air:'하강', wx:'맑고 매우 건조함 (한대 사막)', p:'높음'};
 }
 return {
-  sceneHeight: function(w){ return w < 640 ? 710 : 470; },
+  sceneHeight: function(w){ return Math.round(604 * Math.min(1, w / 330)); },
   idle: '위도와 조건을 정한 뒤 <b>관측하기</b>를 누르세요.',
   shortHint: '자유 탐구 탭에서 위도를 여러 곳 관측해 복사 수지와 기후대를 비교하세요.',
   params: [
@@ -486,54 +573,50 @@ return {
     return {lat:lat, S:Math.round(S), E:Math.round(E), net:Math.round(S - E), Z:Z, rot:rot, cell:cell, dt:p.dt, jet:jet};
   },
   draw: function(c, W, H, p, r, tau){
-    var k = r ? Math.min(tau / 0.85, 1) : 0, rot = ROT[p.r].on;
-    // 반구 단면
-    var cx = 40, cy = 250, R = Math.min(190, W * 0.42);
-    c.strokeStyle = '#8C99A8'; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, R, -Math.PI / 2, 0); c.stroke();
-    c.fillStyle = 'rgba(150,200,235,.2)'; c.beginPath(); c.arc(cx, cy, R + 40, -Math.PI / 2, 0); c.lineTo(cx, cy); c.closePath(); c.fill();
-    [0, 30, 60, 90].forEach(function(lt){
-      var a = -lt * Math.PI / 180, x = cx + Math.cos(a) * R, y = cy + Math.sin(a) * R;
-      c.fillStyle = '#5B6776'; c.beginPath(); c.arc(x, y, 3, 0, Math.PI * 2); c.fill();
-      /* 좁은 화면: 위도 숫자를 원 안쪽(왼쪽)에 써서 순환 이름과 겹치지 않게 */
-      var lnar = W < 420 && lt !== 90;
-      txt(c, lt + '°', lnar ? x - 12 : x + (lt === 90 ? 8 : 10), y + (lt === 0 ? 16 : 0), {color:'#4A5868', align:lnar ? 'right' : 'left'});
+    var G = ART, k = r ? Math.min(tau / 0.85, 1) : 0, rot = ROT[p.r].on, i, lat0 = LATS[p.l], D = DT[p.dt], rad = Math.PI / 180, red = '#C8463D', blue = '#2B5FA3', org = '#D9820A';
+    if (W < 330){ c.scale(W / 330, W / 330); H = H * 330 / W; W = 330; }
+    var AH = 276, cx = W * .29, cy = 242, R = 164, TH = 34, P = function(lat, q){ var a = lat * rad; return [cx + Math.cos(a) * (R + q), cy - Math.sin(a) * (R + q)]; }, S = function(lat, lon, q){ var a = lat * rad, o = lon * rad; return [cx + Math.cos(a) * Math.sin(o) * R * (q || 1), cy - Math.sin(a) * R * (q || 1)]; };
+    G.panel(c, 0, 0, W, AH, function(){
+      c.fillStyle = G.rg(c, cx, cy, R, R + 210, [0, '#E3F1FB', .3, '#A9D0EE', .75, '#4C7DB5', 1, '#1B2B4A']); c.fillRect(0, 0, W, AH);
+      /* 지구 북반구 */
+      c.save(); G.ell(c, cx, cy, R, R); c.clip(); c.fillStyle = G.rg(c, cx, cy, 0, R, [0, '#8CCBEE', .6, '#4B94CC', 1, '#1F5A95'], -40, -60); c.fillRect(0, 0, W, AH);
+      [[[-40, 8], [-12, 4], [10, 14], [22, 30], [6, 36], [-20, 34], [-44, 26]], [[-60, 40], [-30, 42], [-2, 40], [30, 46], [64, 44], [60, 66], [10, 72], [-40, 70], [-70, 58]], [[34, 10], [56, 6], [62, 26], [46, 32]]].forEach(function(b){ G.blob(c, b.map(function(q){ return S(q[1], q[0]); })); c.fillStyle = '#8DB873'; c.fill(); });
+      [[-20, 24, 34, 9], [12, 25, 22, 7]].forEach(function(q){ var s = S(q[1], q[0]); c.fillStyle = 'rgba(236,205,140,.85)'; G.ell(c, s[0], s[1], q[2], q[3]); c.fill(); });
+
+      for (i = 0; i < 9; i++){ var s1 = S(3 + 4 * G.rnd(i), -60 + i * 17); c.fillStyle = 'rgba(255,255,255,.75)'; G.ell(c, s1[0], s1[1], 13, 4); c.fill(); }
+      [15, 30, 45, 60, 75].forEach(function(l){ var q = S(l, 0); G.line(c, [[cx - Math.cos(l * rad) * R, q[1]], [cx + Math.cos(l * rad) * R, q[1]]], l % 30 ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.6)', 1.2, l % 30 ? [2, 4] : [5, 4]); });
+      c.fillStyle = G.rg(c, cx, cy, R * .7, R, [0, 'rgba(8,20,44,0)', 1, 'rgba(8,20,44,.35)']); c.fillRect(0, 0, W, AH); c.fillStyle = 'rgba(248,252,255,.95)'; c.beginPath(); c.rect(0, 0, W, S(74, 0)[1]); for (i = 0; i < 12; i++){ var ic = cx - 60 + i * 11; c.moveTo(ic + 9, S(74, 0)[1]); c.ellipse(ic, S(74, 0)[1], 9, 3 + 3 * G.rnd(i), 0, 0, 6.2832); } c.fill();
+      /* 제트류: 온도차가 클수록 굵고 빠르며, 작을수록 크게 구불거린다 */
+      if (rot){ var jp = []; for (i = -64; i <= 60; i += 3) jp.push(S(JET0 + D.amp * Math.sin(i * .085 - tau * 6 * D.v / 40), i)); c.lineJoin = 'round'; G.line(c, jp, 'rgba(255,255,255,.85)', 5 + D.v / 11); G.line(c, jp, '#7657B3', 2 + D.v / 13); for (i = 8; i < jp.length - 2; i += 11) G.head(c, jp[i][0], jp[i][1], Math.atan2(jp[i + 1][1] - jp[i - 1][1], jp[i + 1][0] - jp[i - 1][0]), 6 + D.v / 15, '#4B3291'); }
+      /* 지표 바람 */
+      var wind = function(lat, dx, dy){ [-34, 6, 40].forEach(function(lo){ var q = S(lat, lo); if (q[0] < 8 || q[0] > cx + Math.cos(lat * rad) * R - 22) return; var s = 13; G.arr(c, q[0] - dx * s, q[1] - dy * s, q[0] + dx * s, q[1] + dy * s, '#1E8E6A', 4); }); };
+      if (rot){ wind(16, -.78, .62); wind(40, .78, -.5); wind(77, -.8, .4); } else [15, 40, 65].forEach(function(l){ wind(l, 0, .9); });
+      c.restore();
+      G.line(c, [[0, cy], [cx + R + 4, cy]], 'rgba(255,255,255,.75)', 1.5); c.fillStyle = 'rgba(30,60,100,.55)'; c.fillRect(0, cy + 1, W, AH);
+      /* 순환 세포: 대류권 두께는 크게 부풀려 그림 */
+      var cells = rot ? CELL : [{lo:0, hi:90, up:0, down:90}];
+      cells.forEach(function(q, j){ var hot = q.up === 0, lo = q.lo + 1.2, hi = q.hi - 1.2, N = 16, pts = [], m; for (m = 0; m <= N; m++) pts.push(P(lo + (hi - lo) * m / N, 2)); for (m = N; m >= 0; m--) pts.push(P(lo + (hi - lo) * m / N, TH)); G.poly(c, pts, 1); c.fillStyle = ['rgba(255,205,150,.75)', 'rgba(205,232,205,.75)', 'rgba(200,220,250,.8)'][rot ? j : 0]; c.fill(); c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 1.5; c.stroke();
+        /* 고리: 상승하는 위도에서 시작해 위쪽 → 하강 → 지표로 돌아온다 */
+        var pad = Math.min(4.5, (hi - lo) * .2), up = q.up === q.lo ? lo + pad : hi - pad, dn = q.up === q.lo ? hi - pad : lo + pad, loop = []; for (m = 0; m <= 10; m++) loop.push(P(up + (dn - up) * m / 10, TH - 7)); for (m = 0; m <= 10; m++) loop.push(P(dn + (up - dn) * m / 10, 9)); loop.push(loop[0]);
+        c.lineJoin = 'round'; G.line(c, loop, G.rgba(blue, .4 + .5 * (r ? k : .3)), 2.5); var hd = function(a, b, col){ G.head(c, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.atan2(b[1] - a[1], b[0] - a[0]), 7, col); }; hd(loop[4], loop[6], blue); hd(loop[15], loop[17], blue); hd(loop[21], loop[0], red); hd(loop[10], loop[11], blue);
+        if (r) for (i = 0; i < 4; i++){ var u = ((tau * 1.4 + i / 4) % 1) * (loop.length - 1), a = Math.floor(u), b = loop[Math.min(a + 1, loop.length - 1)], z = u - a; G.ball(c, loop[a][0] + (b[0] - loop[a][0]) * z, loop[a][1] + (b[1] - loop[a][1]) * z, 3, '#FFFFFF'); }
+        var mid = P((q.lo + q.hi) / 2, TH + 7), nm = rot ? CELL[j].name.replace('순환', '').trim() : '하나의 큰'; if (rot && j === 2){ G.tx(c, '극순환', mid[0] + 2, mid[1] - 6, {bold:true, size:14, color:'#FFFFFF', halo:'rgba(20,44,84,.85)'}); } else { G.tx(c, nm, mid[0] + 3, mid[1] - 4, {bold:true, size:14, color:'#FFFFFF', halo:'rgba(20,44,84,.85)', max:W - mid[0] - 6}); G.tx(c, '순환', mid[0] + 3, mid[1] + 13, {bold:true, size:14, color:'#FFFFFF', halo:'rgba(20,44,84,.85)'}); } });
+      /* 상승하는 곳의 비구름, 하강하는 곳의 맑음 */
+      var rain = function(l){ var q = P(l, 14); c.save(); c.translate(q[0], q[1]); c.rotate((90 - l) * rad); for (i = 0; i < 4; i++) G.line(c, [[-8 + i * 5, 2 + (tau * 20 + i * 3) % 6], [-9 + i * 5, 7 + (tau * 20 + i * 3) % 6]], '#1F5FA8', 1.6); G.cloud(c, 0, 0, 24, .35); c.restore(); };
+      rain(rot ? 0 : 3); if (rot) rain(60); var sn = P(rot ? 30 : 88, 18); if (rot) G.sun(c, sn[0], sn[1], 6);
+      [0, 30, 60, 90].forEach(function(l){ var q = P(l, -13); if (l === lat0 && l) return; G.tx(c, l + '°', q[0] - (l === 90 ? 0 : 6), q[1] + (l === 0 ? -8 : 5), {size:12, bold:true, align:'center', color:'#FFFFFF', halo:'rgba(20,44,84,.8)'}); });
+      var o = P(lat0, 0); c.strokeStyle = '#FFFFFF'; c.lineWidth = 2; G.ell(c, o[0], o[1], 8.5, 8.5); c.stroke(); G.ball(c, o[0], o[1], 7.5, red); var ot = P(lat0, TH + 4); G.line(c, [o, ot], red, 2, [3, 2]);
+      G.tx(c, '초록: 지표 바람', 8, AH - 11, {size:12, bold:true, color:'#BFF3DC'}); if (rot) G.tx(c, '보라: 제트류 ' + D.v + ' m/s', 110, AH - 11, {size:12, bold:true, color:'#E3D6FF'}); else G.tx(c, '제트류 없음', 110, AH - 11, {size:12, bold:true, color:'#E3D6FF'}); G.tx(c, '두께 과장', W - 8, AH - 11, {size:12, color:'#DCE8F5', align:'right'});
     });
-    // 순환 세포
-    var cells = rot ? CELL : [{lo:0, hi:90}];
-    cells.forEach(function(q, i){
-      var a1 = -q.lo * Math.PI / 180, a2 = -q.hi * Math.PI / 180;
-      c.strokeStyle = 'rgba(43,95,163,' + (0.4 + 0.3 * k) + ')'; c.lineWidth = 2.5;
-      c.beginPath();
-      var mid = (a1 + a2) / 2;
-      c.moveTo(cx + Math.cos(a1) * (R + 4), cy + Math.sin(a1) * (R + 4));
-      c.quadraticCurveTo(cx + Math.cos(mid) * (R + 46), cy + Math.sin(mid) * (R + 46), cx + Math.cos(a2) * (R + 4), cy + Math.sin(a2) * (R + 4));
-      c.stroke();
-      if (rot) txt(c, CELL[i].name, Math.min(W - 90, cx + Math.cos(mid) * (R + 58)), Math.max(18, cy + Math.sin(mid) * (R + 58)), {color:'#2B5FA3', bold:true});   /* 넓은 화면에서 극순환 이름이 캔버스 위로 잘렸음 */
-      else txt(c, '하나의 큰 순환', cx + Math.cos(mid) * (R + 58), cy + Math.sin(mid) * (R + 58), {color:'#2B5FA3', bold:true});
-    });
-    // 관측 위도 표시
-    var la = -LATS[p.l] * Math.PI / 180;
-    c.fillStyle = '#C8463D'; c.beginPath(); c.arc(cx + Math.cos(la) * R, cy + Math.sin(la) * R, 7, 0, Math.PI * 2); c.fill();
-    // 복사 수지 그래프
-    var P = W < 640 ? plotBox(c, 76, 530, W - 96, 120, [0, 90, 30], [0, 400, 100], '위도 (°)', '복사 (W/m²)')   /* 좁은 화면: 그래프를 아래로 */
-      : plotBox(c, Math.max(cx + R + 130, W * 0.55), 50, W - Math.max(cx + R + 150, W * 0.57), 190, [0, 90, 30], [0, 400, 100], '위도 (°)', '복사 (W/m²)');
-    c.strokeStyle = '#D98E04'; c.lineWidth = 2.5; c.beginPath();
-    for (var lt2 = 0; lt2 <= 90; lt2 += 2){ var v = solar(lt2); if (lt2 === 0) c.moveTo(P.X(0), P.Y(v)); else c.lineTo(P.X(lt2), P.Y(v)); } c.stroke();
-    c.strokeStyle = '#C8463D'; c.lineWidth = 2.5; c.beginPath();
-    for (var lt3 = 0; lt3 <= 90; lt3 += 2){ var v2 = emit(lt3); if (lt3 === 0) c.moveTo(P.X(0), P.Y(v2)); else c.lineTo(P.X(lt3), P.Y(v2)); } c.stroke();
-    if (W < 420){ txt(c, '노랑: 흡수', P.X(88), P.Y(400) + 20, {color:'#4A5868', align:'right', size:13}); txt(c, '빨강: 방출', P.X(88), P.Y(400) + 38, {color:'#4A5868', align:'right', size:13}); }   /* 좁은 화면: 두 줄로 나눠 세로 눈금 숫자를 넘지 않게 */
-    else txt(c, '노랑: 흡수, 빨강: 방출', P.X(88), P.Y(400) + 22, {color:'#4A5868', align:'right'});
-    if (r){ c.fillStyle = '#1E2833'; c.beginPath(); c.arc(P.X(r.lat), P.Y(r.S), 5, 0, Math.PI * 2); c.fill(); }
-    var by = 320;
-    if (!r) return;
-    var L4 = [[r.lat + '° · ' + r.Z.name + ' (공기 ' + r.Z.air + ')', {bold:true}], ['흡수 ' + r.S + ' W/m² − 방출 ' + r.E + ' W/m² = ' + sgn(r.net, 0) + ' W/m² (' + (r.net > 0 ? '남음' : '모자람') + ')', {}],
-      ['지표 부근 바람: ' + r.cell.sur, {color:'#2B5FA3'}], ['날씨: ' + r.Z.wx, {color:'#4A5868'}]];
-    if (W < 640){
-      var yy = by - 20;
-      L4.forEach(function(q){ txt(c, '', 12, yy, q[1]); var ws = q[0].split(' '), ls = [ws[0]];
-        for (var j = 1; j < ws.length; j++){ var t = ls[ls.length - 1] + ' ' + ws[j]; if (c.measureText(t).width <= W - 20) ls[ls.length - 1] = t; else ls.push(ws[j]); }
-        ls.forEach(function(l){ txt(c, l, 12, yy, q[1]); yy += 24; }); yy += 6; });
-    } else L4.forEach(function(q, i){ txt(c, q[0], 12, by + i * 30, q[1]); });
+    /* 위도별 복사 수지 */
+    var gy = AH + 26, gh = 104, X = G.plot(c, 40, gy, W - 56, gh, [0, 90, 30], [0, 400, 100], '위도 (°)', '', 12); G.tx(c, '복사 (W/m²)', 8, gy - 9, {size:13, bold:true});
+    G.tx(c, '흡수', W - 78, gy - 9, {size:13, bold:true, color:org, align:'right'}); G.tx(c, '방출', W - 18, gy - 9, {size:13, bold:true, color:red, align:'right'}); G.line(c, [[W - 122, gy - 14], [W - 108, gy - 14]], org, 3); G.line(c, [[W - 62, gy - 14], [W - 48, gy - 14]], red, 3);
+    var A = [], B = [], l; for (l = 0; l <= 90; l += 2){ A.push([X.X(l), X.Y(solar(l))]); B.push([X.X(l), X.Y(emit(l))]); }
+    c.save(); G.poly(c, A.concat([[X.X(90), gy], [X.X(0), gy]]), 1); G.poly(c, A.concat(B.slice().reverse()), 1); c.clip('evenodd'); var x0 = X.X(38); c.fillStyle = 'rgba(240,160,60,.3)'; c.fillRect(X.X(0), gy, x0 - X.X(0), gh); c.fillStyle = 'rgba(90,140,210,.3)'; c.fillRect(x0, gy, W, gh); c.restore();
+    G.line(c, A, org, 2.8); G.line(c, B, red, 2.8); G.tx(c, '남음', X.X(9), X.Y(312) + 24, {size:13, align:'center', bold:true, color:'#9A5A00'}); G.tx(c, '모자람', X.X(77), X.Y(150), {size:13, align:'center', bold:true, color:blue});
+    G.line(c, [[X.X(lat0), gy], [X.X(lat0), gy + gh]], '#1E2833', 1.4, [4, 3]); if (r){ G.ball(c, X.X(lat0), X.Y(r.S), 5, org); G.ball(c, X.X(lat0), X.Y(r.E), 5, red); }
+    var sy = gy + gh + 44, by = sy + 23; G.sheet(c, 6, sy, W - 12, 604 - sy - 4); if (!r){ G.tx(c, '관측 위도 ' + lat0 + '°', 18, by, {bold:true, size:16}); G.wrap(c, '관측하기를 누르면 복사 수지와 바람, 날씨가 나옵니다.', 18, by + 25, W - 36, {color:'#4A5868'}); return; }
+    by = G.wrap(c, r.lat + '° · ' + r.Z.name + ' (공기 ' + r.Z.air + ')', 18, by, W - 36, {bold:true}, 20); G.tx(c, '흡수 ' + r.S + ' − 방출 ' + r.E + ' = ' + sgn(r.net, 0) + ' W/m² (' + (r.net > 0 ? '남음' : '모자람') + ')', 18, by + 3, {bold:true, color:r.net > 0 ? '#9A5A00' : blue, max:W - 36}); by += 26; by = G.wrap(c, '지표 부근 바람: ' + r.cell.sur, 18, by, W - 36, {size:14, color:'#1E7E5E'}, 18); by = G.wrap(c, '날씨: ' + r.Z.wx, 18, by + 4, W - 36, {size:14, color:'#4A5868'}, 18); G.wrap(c, r.jet ? '제트류 ' + r.jet.v + ' m/s, ' + r.jet.wave : '자전하지 않으면 제트류도 생기지 않음', 18, by + 4, W - 36, {size:14, color:'#5A3FA0'}, 18);
   },
   stats: function(p, r){
     return [['위도', r.lat + '° (북반구)'], ['흡수하는 태양 복사', r.S + ' W/m²', PAL[3]], ['방출하는 지구 복사', r.E + ' W/m²', PAL[4]],
