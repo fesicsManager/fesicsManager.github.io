@@ -314,7 +314,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -434,6 +434,53 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p);
+  w = Math.min(W, 400); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+/* 매끈한 닫힌 곡선(점을 지나감) */
+function KSM(c, P, open){ var n = P.length, g = function(i){ return open ? P[Math.max(0, Math.min(n - 1, i))] : P[(i + n) % n]; }, m = open ? n - 1 : n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+  for (var i = 0; i < m; i++){ var a = g(i - 1), b = g(i), d = g(i + 1), e = g(i + 2); c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); } if (!open) c.closePath(); }
+/* 둥근 끝 굵은 선(팔·다리·손가락): 테두리 + 속 */
+function KL(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; KSM(c, P, true); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.8; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+/* 폭에 맞게 글자를 조금 줄여 쓴다 */
+function GF(c, s, x, y, sz, col, al, b, mw, halo){ while (sz > 11 && KW(c, s, sz, b) > mw) sz -= 0.5; KT(c, s, x, y, sz, col, al, b, halo); }
+/* 이름표: (x, y) = 글자 밑줄 가운데 */
+function GTAG(c, s, x, y, sz, col, bg, ln){ var w = KW(c, s, sz, true) + 10; KB(c, x - w / 2, y - sz * 1.02, w, sz * 1.4, 5, bg || 'rgba(255,255,255,.93)', ln || 'rgba(70,85,105,.35)', 1); KT(c, s, x, y, sz, col || '#1E2833', 'center', true); }
+/* 종이 지도 바탕 */
+function GPAPER(c, x, y, w, h, col){ KB(c, x + 3, y + 4, w, h, 5, 'rgba(60,45,25,.22)'); KB(c, x, y, w, h, 5, col || '#EFF4DF', '#BFAF85', 1.6); }
+/* 나무 책상 */
+function GDESK(c, W, H){ c.fillStyle = KG(c, 0, 0, 0, H, ['#EBCFA3', '#DDB984']); c.fillRect(0, 0, W, H); c.strokeStyle = 'rgba(150,105,55,.2)'; c.lineWidth = 1; for (var y = 26; y < H; y += 46){ c.beginPath(); c.moveTo(0, y); c.bezierCurveTo(W * 0.3, y + 5, W * 0.6, y - 5, W, y + 2); c.stroke(); } }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var IG = [
@@ -443,8 +490,18 @@ var LAB = (function(){
         {n:'콩', home:'우리나라와 만주 일대', h:0, ago:0, came:'아주 오래전부터', path:'home'}
       ];
       var GO = ['우리 땅과 가까운 이웃 지역', '아메리카 대륙', '유럽', '아프리카'];
+      /* 큰 땅의 윤곽(경도, 위도 어림): 개략도 */
+      var EARTH = [[[-168, 65], [-156, 71], [-128, 70], [-95, 72], [-82, 68], [-94, 59], [-80, 52], [-78, 62], [-64, 58], [-56, 52], [-66, 44], [-75, 38], [-81, 31], [-80, 25], [-84, 30], [-97, 27], [-97, 20], [-91, 18], [-87, 21], [-88, 16], [-83, 10], [-78, 8], [-85, 10], [-95, 15], [-105, 20], [-110, 24], [-114, 31], [-118, 34], [-124, 41], [-124, 49], [-135, 58], [-150, 60], [-162, 56]], [[-72, 78], [-30, 82], [-20, 72], [-42, 60], [-53, 67]],
+        [[-78, 8], [-72, 12], [-60, 9], [-50, 1], [-35, -6], [-39, -14], [-42, -23], [-49, -27], [-57, -37], [-66, -46], [-69, -54], [-74, -50], [-73, -38], [-70, -19], [-77, -12], [-81, -5], [-79, 1]],
+        [[-9, 37], [-9, 43], [-2, 43.5], [-4, 48.5], [3, 51], [9, 55], [5, 59], [6, 62], [14, 68], [26, 71], [42, 67], [60, 69], [72, 73], [105, 77], [140, 73], [178, 69], [188, 66], [178, 62], [163, 60], [160, 52], [155, 58], [142, 59], [136, 54], [140, 48], [131, 43], [128, 39.5], [129.5, 36], [126.5, 34.5], [126, 37.5], [122, 39.5], [118, 39], [122, 37], [120, 33], [122, 30], [117, 23], [108, 21], [109, 12], [105, 9], [101, 13], [104, 2], [98, 9], [97, 17], [90, 22], [80, 15], [78, 8], [73, 17], [70, 22], [62, 25], [57, 26], [59, 22], [52, 16], [44, 12.5], [35, 28], [35, 36], [27, 37], [26, 41], [22, 37], [19, 41], [13, 45], [18, 40], [16, 38], [10, 44], [3, 43], [0, 39], [-5, 36]],
+        [[-6, 35], [10, 37], [20, 31], [32, 31], [37, 21], [43, 12], [51, 12], [42, -2], [40, -15], [35, -22], [32, -29], [20, -35], [17, -29], [12, -17], [13, -6], [9, 4], [-7, 4.5], [-13, 9], [-17, 15], [-16, 22], [-10, 30]], [[114, -22], [122, -18], [131, -12], [136, -12], [142, -11], [146, -19], [153, -27], [150, -37], [140, -38], [131, -32], [116, -35]], [[130, 32], [136, 34.5], [141, 36], [142, 43], [145, 44], [140, 41], [137, 37]]];
+      var ISL = [[-3, 54, 3.4, 5], [102, -1, 7, 2.4], [113, 0, 5, 5], [121, -2, 2.4, 4], [122, 13, 2.6, 5], [141, -5, 9, 4], [47, -19, 2.4, 6], [173, -41, 3, 5]], ORG = [[-100, 19], [-88, 15], [-72, -14], [126, 41]];
+      function food(c, i, x, y, s){ c.save(); c.translate(x, y); c.scale(s, s); if (i === 0){ c.beginPath(); c.moveTo(9, -13); c.bezierCurveTo(16, -4, 6, 12, -14, 15); c.bezierCurveTo(-4, 8, -2, -4, 1, -12); c.closePath(); KP(c, KG(c, -14, 0, 14, 0, ['#F0564A', '#C1261C']), '#8A1A14', 1); KPOLY(c, [[-1, -11], [5, -16], [12, -12], [6, -9]], '#58A03E', '#3A7A28', 0.8); KL(c, [[5, -14], [7, -19], [11, -21]], 2.4, '#58A03E'); KL(c, [[2, -6], [-1, 4]], 1.6, 'rgba(255,255,255,.45)'); }
+        if (i === 1){ c.rotate(-0.4); c.beginPath(); c.moveTo(-18, 1); c.quadraticCurveTo(-7, -11, 6, -9); c.quadraticCurveTo(16, -6, 18, 1); c.quadraticCurveTo(7, 11, -6, 9); c.quadraticCurveTo(-14, 6, -18, 1); KP(c, KG(c, 0, -10, 0, 10, ['#C2587E', '#8E3558']), '#6A2440', 1); [[-6, -2], [3, 2], [9, -3]].forEach(function(q){ seg(c, q[0], q[1], q[0] + 4, q[1] - 1, '#6A2440', 1); }); } if (i === 2){ KE(c, 0, 0, 15, 11, KG(c, 0, -11, 0, 11, ['#E3C489', '#BD9450']), '#83602A', 1, 0.15); [[-6, -2], [4, -5], [8, 2], [-2, 5]].forEach(function(q){ KE(c, q[0], q[1], 1.6, 1, '#83602A'); }); }
+        if (i === 3) [[-9, 4], [1, -5], [9, 5], [-1, 8]].forEach(function(q){ KE(c, q[0], q[1], 6.4, 5.8, KG(c, 0, q[1] - 6, 0, q[1] + 6, ['#F6E3A8', '#D8B865']), '#9A7A2E', 0.9); KE(c, q[0], q[1] + 1, 1.6, 0.8, '#7E5A22'); }); c.restore(); }
+      function book(c, x, y){ KB(c, x - 8, y - 20, 16, 20, 1, '#C99A4E', '#6E4E22', 1); KB(c, x - 6, y - 18, 5, 15, 0, '#FBF4DF', '#6E4E22', 0.6); [-16, -11, -6].forEach(function(q){ seg(c, x + 5, y + q, x + 8, y + q, '#A8302A', 1); }); }
       return {
-        sceneHeight: function(w){ return w < 500 ? 400 : 420; },
+        sceneHeight: KH(520),
         idle: '재료와 나의 짐작을 고른 뒤 <b>지도와 연표에 놓기</b>를 누르세요.',
         shortHint: '고추를 먼저 놓아 보세요. 연표에서 고추 점은 훈민정음보다 왼쪽인가요, 오른쪽인가요? 그다음 콩과 비교해 보세요.',
         params: [
@@ -460,38 +517,31 @@ var LAB = (function(){
             : err <= 40 ? '연표 자리를 거의 맞혔어요' : err <= 120 ? '조금 어긋났어요 — 손잡이를 옮겨 고쳐 보세요' : '많이 어긋났어요 — 자료를 보고 고쳐 보세요';
           return {it:it, ok:p.g === it.h, cm:it.ago / 10, after:it.ago > 0 && it.ago < 580, gy:p.gy, err:err, vd:vd};
         },
-        draw: function(c, W, H, p, r, tau){
-          var mh = H * 0.56, k = r ? Math.min(tau / 0.7, 1) : 0;
-          c.fillStyle = '#DDEEF7'; c.fillRect(12, 10, W - 24, mh);
-          function blob(x, y, rx, ry, lab){ c.fillStyle = '#C9DDB8'; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); c.fill(); txt(c, lab, x, y + 6, {align:'center', color:'#4A5868'}); }
-          var A = {x:W * 0.16, y:mh * 0.5}, E = {x:W * 0.47, y:mh * 0.3}, F = {x:W * 0.5, y:mh * 0.72}, S = {x:W * 0.75, y:mh * 0.45}, K = {x:W * 0.88, y:mh * 0.4};
-          blob(A.x, A.y, W * 0.09, mh * 0.36, '아메리카'); blob(E.x, E.y, W * 0.07, mh * 0.13, '유럽'); blob(F.x, F.y, W * 0.07, mh * 0.2, '아프리카'); blob(S.x, S.y + 10, W * 0.12, mh * 0.25, '아시아');
-          c.fillStyle = PAL[4]; c.beginPath(); c.arc(K.x, K.y, 6, 0, Math.PI * 2); c.fill(); txt(c, '우리나라', K.x, K.y - 12, {align:'center', bold:true, color:PAL[4]});
-          txt(c, '개략도', W - 18, mh, {align:'right', color:'#7A8694'});
-          if (r){
-            if (r.it.path === 'am'){
-              var pts = [A, E, S, K], segs = 3, u = k * segs;
-              for (var s = 0; s < segs; s++){ var a = pts[s], b = pts[s + 1], t = Math.max(0, Math.min(1, u - s)); if (t <= 0) break;
-                arrow(c, a.x, a.y, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, PAL[6], 3); }
-            } else if (k > 0) glow(c, K.x, K.y, 30 * k + 10, 'rgba(46,158,120,.6)', 1);
-          }
-          var ty = H - 70, x0 = 16, x1 = W - 16, span = x1 - x0, mxcm = 80;
-          c.fillStyle = '#FFF4D6'; c.fillRect(x0, ty - 10, span, 20);
-          c.fillStyle = PAL[4]; c.fillRect(x1 - 3, ty - 18, 6, 36); txt(c, '오늘', x1, ty + 38, {align:'right', bold:true, color:PAL[4]});
-          if (W < 560){ c.font = '13px ' + FONT; c.fillStyle = '#9AA5B1'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText('← 80cm (800년 전)', x0, ty + 38); }
-          else txt(c, '← 80cm (800년 전)', x0, ty + 38, {color:'#9AA5B1'});
-          var gcm = Math.min(p.gy / 10, mxcm), gx2 = x1 - span * gcm / mxcm;
-          seg(c, gx2, ty - 24, gx2, ty + 24, '#7657B3', 2, [5, 4]);
-          c.fillStyle = '#7657B3'; c.beginPath(); c.moveTo(gx2 - 6, ty - 24); c.lineTo(gx2 + 6, ty - 24); c.lineTo(gx2, ty - 13); c.closePath(); c.fill();
-          var hx = x1 - span * 58 / mxcm; c.fillStyle = PAL[0]; c.beginPath(); c.arc(hx, ty, 7, 0, Math.PI * 2); c.fill();
-          txt(c, '훈민정음 58cm', hx, ty - 18, {align:'center', color:PAL[0]});
-          if (r && tau >= 0.7){
-            if (r.it.ago > 0){ var ix = x1 - span * r.cm / mxcm; c.fillStyle = PAL[4]; c.beginPath(); c.arc(ix, ty, 8, 0, Math.PI * 2); c.fill();
-              txt(c, r.it.n + ' ' + f(r.cm, 0) + 'cm', ix, W < 520 ? ty + 60 : ty + 38, {align:'center', bold:true, color:PAL[4]}); }
-            else txt(c, '콩: 띠 밖 아주 먼 옛날부터 ←', x0, ty - 18, {bold:true, color:PAL[1]});
-            txt(c, (r.ok ? '맞음! ' : '처음 기른 곳: ') + r.it.home, 16, mh + 32, {bold:true, color:r.ok ? PAL[1] : PAL[4]});
-          }
-        },
+        draw: KDRAW(function(c, W, H){ GDESK(c, W, H); }, function(c, W, H, p, r, tau){
+          var k = r ? Math.min(tau / 0.7, 1) : 0, end = r && tau >= 0.7, X0 = 10, kx = (W - 20) / 360, ky = kx * 1.2, top = 12, bot = 172, i, it = IG[p.i];
+          function M(lo, la){ return [X0 + (lo + 170) * kx, top + (80 - la) * ky]; }
+          GPAPER(c, 7, 8, W - 14, 166, '#CFE6F2'); c.save(); KRR(c, 7, 8, W - 14, 166, 5); c.clip(); [60, 30, 0, -30].forEach(function(q){ var a = M(0, q)[1]; seg(c, 0, a, W, a, q ? 'rgba(255,255,255,.5)' : 'rgba(255,255,255,.9)', 1); });
+          EARTH.forEach(function(P){ KPOLY(c, P.map(function(q){ return M(q[0], q[1]); }), '#CFE0B0', '#8FAE7C', 1); }); ISL.forEach(function(q){ var a = M(q[0], q[1]); KE(c, a[0], a[1], q[2] * kx, q[3] * ky, '#CFE0B0', '#8FAE7C', 0.8); }); c.restore();
+          /* 내 짐작 자리 */
+          var G = [[126, 41, 20, 15], [-88, 12, 47, 66], [16, 50, 27, 17], [18, 3, 32, 38]][p.g], ga = M(G[0], G[1]); KE(c, ga[0], ga[1], G[2] * (p.g === 1 ? kx * 1.05 : kx), G[3] * ky, 'rgba(118,87,179,.14)', '#7657B3', 2.2);
+          [['아메리카', -98, 42], ['유럽', 20, 50], ['아프리카', 20, 8], ['아시아', 88, 48]].forEach(function(q){ var a = M(q[1], q[2]); KT(c, q[0], a[0], a[1] + 5, 13, '#3E5A3A', 'center', true, 'rgba(255,255,255,.85)'); });
+          var K = M(127.5, 36.5); if (end && it.path === 'home') glow(c, K[0], K[1], 34, 'rgba(46,158,120,.9)', 1);
+          if (r && it.path === 'am'){ var S = ORG[p.i], P = [[S[0], S[1]], p.i === 2 ? [-84, -2] : [S[0] + 14, S[1] + 6]].concat(p.i === 2 ? [[-80, 12]] : []).concat([[-60, 28], [-30, 38], [-12, 36], [-22, 14], [-8, -10], [12, -40], [40, -34], [62, -5], [82, 2], [98, 5], [108, 6], [118, 20], [127, 31], [127.5, 35]]).map(function(q){ return M(q[0], q[1]); }), L = [0], z; for (z = 1; z < P.length; z++) L.push(L[z - 1] + Math.hypot(P[z][0] - P[z - 1][0], P[z][1] - P[z - 1][1])); var g = k * L[L.length - 1], o = P[0]; [['#fff', 5], ['#E0721E', 2.8]].forEach(function(st, q0){ c.beginPath(); c.moveTo(P[0][0], P[0][1]); for (z = 1; z < P.length; z++){ if (L[z] >= g){ var w = (g - L[z - 1]) / (L[z] - L[z - 1] || 1); o = [P[z - 1][0] + (P[z][0] - P[z - 1][0]) * w, P[z - 1][1] + (P[z][1] - P[z - 1][1]) * w]; c.lineTo(o[0], o[1]); break; } o = P[z]; c.lineTo(o[0], o[1]); } c.strokeStyle = st[0]; c.lineWidth = st[1]; c.lineJoin = 'round'; c.setLineDash(q0 ? [6, 4] : []); c.stroke(); c.setLineDash([]); }); KE(c, P[0][0], P[0][1], 10, 10, '#fff', '#E0721E', 2); food(c, p.i, P[0][0], P[0][1], 0.42); if (!end){ KE(c, o[0], o[1], 9, 9, '#fff', '#E0721E', 2); food(c, p.i, o[0], o[1], 0.4); } }
+          KE(c, K[0], K[1], 4.6, 4.6, '#C8463D', '#fff', 1.6); GTAG(c, '우리나라', K[0] + 24, K[1] - 9, 12.5, '#C8463D'); KT(c, '개략도', 14, 168, 12, '#5E8CA6', 'left');
+          /* 재료 카드 */
+          KB(c, 8, 182, W - 16, 64, 8, '#fff', '#C9BC98', 1.2); KB(c, 14, 188, 58, 52, 6, '#FFF6E0', '#E0C78E', 1); food(c, p.i, 43, 215, 1.12); GF(c, it.n + ': 처음 기른 곳은 어디일까요?'.replace(end ? '처음 기른 곳은 어디일까요?' : '\u0000', it.home), 82, 209, 15.5, '#1E2833', 'left', true, W - 100);
+          GF(c, (end ? (r.ok ? '○ ' : '✕ ') : '') + '내 짐작: ' + GO[p.g], 82, 232, 14.5, end ? (r.ok ? PAL[1] : PAL[4]) : '#7657B3', 'left', true, W - 100);
+          /* 연표: 1cm = 10년, 80cm = 800년 */
+          KB(c, 8, 254, W - 16, 184, 8, 'rgba(255,255,255,.96)', '#C9BC98', 1.2); var x0 = 26, x1 = W - 26, sp = x1 - x0, ty = 348; function T(yr){ return x1 - sp * yr / 800; }
+          KT(c, '종이 띠 연표 (1cm = 10년)', 18, 274, 13.5, '#4A5868', 'left', true); KB(c, x0, ty, sp, 20, 1, KG(c, 0, ty, 0, ty + 20, ['#FFF9E6', '#FBEBC0']), '#D9B865', 1.2); var gx = T(p.gy);
+          for (i = 0; i <= 8; i++){ var q = T(i * 100); seg(c, q, ty, q, ty + (i % 2 ? 5 : 8), '#8C7B55', 1.1); if (i % 2 === 0 && Math.abs(q - gx) > 15) KT(c, i ? i * 100 + '년 전' : '오늘', i === 8 ? Math.max(q, 40) : q, ty + 35, 12.5, i ? '#7A6A45' : '#C8463D', 'center', !i); } KB(c, x1 - 2, ty - 5, 5, 30, 1, '#C8463D');
+          var hx = T(580); seg(c, hx, ty - 6, hx, ty + 20, '#2B5FA3', 2); book(c, hx, ty - 2); KT(c, '훈민정음 58cm', Math.max(hx, 62), ty - 28, 13, '#2B5FA3', 'center', true);
+          seg(c, gx, ty, gx, ty + 44, '#7657B3', 2.4, [5, 3]); KPOLY(c, [[gx - 6, ty + 40], [gx + 6, ty + 40], [gx, ty + 28]], '#7657B3'); var gs = '내 자리: ' + (p.gy ? p.gy + '년 전' : '오늘'), gw = KW(c, gs, 13.5, true) / 2 + 6; GTAG(c, gs, Math.max(12 + gw, Math.min(W - 12 - gw, gx)), ty + 57, 13.5, '#fff', '#7657B3', '#fff');
+          if (it.ago) KT(c, end ? (r.err ? '실제와의 차이: 약 ' + r.err + '년' : '실제 자리와 꼭 맞아요!') : '', 18, 430, 13.5, end && r.err <= 40 ? PAL[1] : PAL[4], 'left', true);
+          if (end && it.ago){ var ix = T(it.ago); seg(c, ix, ty - 34, ix, ty + 20, '#C8463D', 2.4); KE(c, ix, ty + 10, 5, 5, '#C8463D', '#fff', 1.6); GTAG(c, it.n + ' ' + f(r.cm, 0) + 'cm', ix + 46, ty - 40, 14, '#fff', '#C8463D', '#fff'); KE(c, ix + 46 - KW(c, it.n + ' 40cm', 14, true) / 2 - 20, ty - 45, 12, 12, '#fff', '#C8463D', 1.6); food(c, p.i, ix + 46 - KW(c, it.n + ' 40cm', 14, true) / 2 - 20, ty - 45, 0.5); }
+          if (end && !it.ago){ arrow(c, x0 + 16, ty + 10, x0 - 14, ty + 10, '#2E9E78', 4); KT(c, '← 콩은 띠 밖, 아주 먼 옛날부터 있었어요', 20, ty - 52, 13.5, PAL[1], 'left', true); }
+          KCAP(c, 8, 446, W - 16, 66, !r ? [['처음 기른 곳과 우리나라에 들어온 때를', '#1E2833', true, 14.5], ['지도와 연표에 놓아 볼까요?', '#1E2833', true, 14.5]] : !end ? [[it.path === 'am' ? '바다를 건너오고 있어요…' : '자리를 찾고 있어요…', '#1E2833', true, 16]] : it.ago ? [[it.came + ' 들어왔어요.'.replace(/^/, /[)쯤]$/.test(it.came) ? '에' : ''), '#C8463D', true, 15], ['훈민정음을 펴낸 때보다 나중이에요.', '#1E2833', true, 14.5]] : [['콩은 우리나라와 만주 일대에서', PAL[1], true, 15], ['아주 오래전부터 길렀어요.', '#1E2833', true, 14.5]], end ? (it.ago ? '#C8463D' : PAL[1]) : '#7657B3');
+        }),
         stats: function(p, r){
           return [['재료', r.it.n], ['처음 기른 곳', r.it.home, PAL[2]], ['우리나라에 들어온 때', r.it.came, PAL[4]],
             ['연표 (1cm = 10년)', r.it.ago ? '약 ' + f(r.cm, 0) + 'cm — 훈민정음(58cm)보다 ' + (r.after ? '오늘 쪽' : '먼 쪽') : '띠(80cm) 밖 아주 먼 옛날부터'],
@@ -602,7 +652,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }

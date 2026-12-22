@@ -311,7 +311,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -431,6 +431,107 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KS(c, x, y, rx, ry, a){ KE(c, x, y, rx, ry, 'rgba(40,50,65,' + (a || 0.16) + ')'); }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1, w / 330)); }; }
+/* 좁은 화면은 그림째 줄이고, 넓은 화면은 가운데에 모은다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1, W / 330), w; c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p);
+  w = Math.min(W, 400); c.translate((W - w) / 2, 0); fn(c, w, H, p, r, tau); c.restore();
+}; }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+/* 매끈한 닫힌 곡선(점을 지나감) */
+function KSM(c, P, open){ var n = P.length, g = function(i){ return open ? P[Math.max(0, Math.min(n - 1, i))] : P[(i + n) % n]; }, m = open ? n - 1 : n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+  for (var i = 0; i < m; i++){ var a = g(i - 1), b = g(i), d = g(i + 1), e = g(i + 2); c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); } if (!open) c.closePath(); }
+/* 둥근 끝 굵은 선(팔·다리·손가락): 테두리 + 속 */
+function KL(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; KSM(c, P, true); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.8; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+var KSKIN = ['#F7D6B8', '#F2CBA6', '#E9BC94', '#F9DCC4', '#DDAA80'], KHAIR = ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'];
+/* 얼굴 (x, y) = 얼굴 가운데, r = 얼굴 반지름. o = {i 머리·피부, hs 머리 모양, mood 표정, look 보는 쪽 -1~1, glass 안경} */
+function KHEAD(c, x, y, r, o){ var i = o.i || 0, HR = KHAIR[i % 5], SK = o.mood === 'sick' ? '#EBD9B4' : KSKIN[i % 5], hs = o.hs == null ? i % 5 : o.hs, m = o.mood || 'smile', dx = (o.look || 0) * 2.6, ink = '#2B2F38', q; c.save(); c.translate(x, y); c.scale(r / 14, r / 14); c.lineCap = 'round';
+  if (hs === 1) KB(c, -17.5, -14, 35, 28, 12, HR); if (hs === 2){ KE(c, -16, 0, 5, 10, HR, null, 0, 0.35); KE(c, 16, 0, 5, 10, HR, null, 0, -0.35); KE(c, -14.5, -8, 2.6, 2.6, '#E26B5B'); KE(c, 14.5, -8, 2.6, 2.6, '#E26B5B'); } if (hs === 3) [[-13, -7], [-9, -14], [0, -17], [9, -14], [13, -7], [-15, 1], [15, 1]].forEach(function(v){ KE(c, v[0], v[1], 6, 6, HR); });
+  KE(c, -14, 1.5, 3, 4, SK, 'rgba(140,85,50,.35)', 0.7); KE(c, 14, 1.5, 3, 4, SK, 'rgba(140,85,50,.35)', 0.7); KE(c, 0, 0, 14, 14.5, SK, 'rgba(140,85,50,.35)', 0.7);
+  c.beginPath(); c.moveTo(-15, 0); c.bezierCurveTo(-17, -21, 17, -21, 15, 0); if (hs === 4){ c.quadraticCurveTo(12, -8, 9, -8); c.quadraticCurveTo(0, -5, -7, -10); c.quadraticCurveTo(-12, -7, -15, 0); } else if (hs === 1){ c.quadraticCurveTo(13, -7, 10, -7); c.lineTo(-10, -7); c.quadraticCurveTo(-13, -7, -15, 0); } else { c.quadraticCurveTo(12, -8, 4, -9); c.quadraticCurveTo(-5, -9, -9, -6); c.quadraticCurveTo(-13, -5, -15, 0); } KP(c, HR);
+  c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 1.6; c.beginPath(); c.arc(0, -1, 13, Math.PI * 1.2, Math.PI * 1.42); c.stroke();
+  c.translate(dx, 0); function ln(P, w, col){ c.strokeStyle = col || ink; c.lineWidth = w || 1.2; c.beginPath(); c.moveTo(P[0], P[1]); if (P.length > 4) c.quadraticCurveTo(P[2], P[3], P[4], P[5]); else c.lineTo(P[2], P[3]); c.stroke(); }
+  function eye(ex, ey, k){ KE(c, ex, ey, 1.8 * (k || 1), 2.4 * (k || 1), ink); KE(c, ex + 0.6, ey - 0.8, 0.7, 0.7, '#fff'); }
+  var bl = m === 'shy' ? 0.75 : m === 'angry' ? 0.6 : m === 'sick' ? 0.15 : 0.34; KE(c, -8.6, 5.5, 2.8, 1.8, 'rgba(230,105,90,' + bl + ')'); KE(c, 8.6, 5.5, 2.8, 1.8, 'rgba(230,105,90,' + bl + ')'); ln([0, 2.4, 0.9, 3.6, -0.3, 3.9], 0.9, 'rgba(150,85,50,.6)');
+  if (m === 'happy'){ ln([-7.3, 0.6, -5, -2.6, -2.7, 0.6], 1.5); ln([2.7, 0.6, 5, -2.6, 7.3, 0.6], 1.5); c.beginPath(); c.moveTo(-4.6, 5.8); c.quadraticCurveTo(0, 12.6, 4.6, 5.8); c.closePath(); KP(c, '#A8403A'); KE(c, 0, 8.7, 2, 0.9, '#F08A80'); }
+  else if (m === 'sleepy'){ ln([-7.4, 0, -5, 1.6, -2.6, 0], 1.5); ln([2.6, 0, 5, 1.6, 7.4, 0], 1.5); ln([-7.4, -4.4, -2.8, -3.6], 1); ln([7.4, -4.4, 2.8, -3.6], 1); KE(c, 0, 7.4, 2.3, 2.9, '#A8403A'); }
+  else if (m === 'sick'){ ln([-7, -0.6, -3, 0.6], 1.5); ln([7, -0.6, 3, 0.6], 1.5); ln([-7.4, -2.8, -2.8, -5], 1.1); ln([7.4, -2.8, 2.8, -5], 1.1); ln([-3.4, 8.4, 0, 5.2, 3.4, 8.4], 1.3, '#8E4A40'); }
+  else { q = m === 'shy' || m === 'envy' ? 1.6 : 0; eye(-5 + q, 0.2 + (m === 'shy' ? 1.2 : 0), m === 'wow' ? 1.15 : 1); eye(5 + q, 0.2 + (m === 'shy' ? 1.2 : 0), m === 'wow' ? 1.15 : 1);
+    if (m === 'angry'){ ln([-7.8, -5, -2.6, -2.8], 1.5); ln([7.8, -5, 2.6, -2.8], 1.5); ln([-3.2, 8.2, 0, 5.8, 3.2, 8.2], 1.4, '#A8403A'); }
+    else if (m === 'sad' || m === 'hurt'){ ln([-7.6, -3, -2.8, -5], 1.1); ln([7.6, -3, 2.8, -5], 1.1); ln([-3, 8.4, 0, 6, 3, 8.4], 1.3, '#A8503F'); if (m === 'hurt'){ c.beginPath(); c.moveTo(6.6, 3); c.quadraticCurveTo(9.4, 7.4, 6.6, 7.8); c.quadraticCurveTo(4.2, 7.4, 6.6, 3); KP(c, '#7CC0EE', '#4C93C8', 0.5); } }
+    else if (m === 'worry'){ ln([-7.6, -3.2, -2.8, -5.2], 1.1); ln([7.6, -3.2, 2.8, -5.2], 1.1); ln([-3.4, 7.4, -1.6, 5.8, 0, 7.2], 1.2, '#A8503F'); ln([0, 7.2, 1.6, 8.6, 3.4, 7], 1.2, '#A8503F'); c.beginPath(); c.moveTo(11, -7); c.quadraticCurveTo(14, -2.4, 11, -2); c.quadraticCurveTo(8.4, -2.4, 11, -7); KP(c, '#9BD2F4', '#4C93C8', 0.5); }
+    else { ln([-7.2, -4.4, -5, -5.4, -2.9, -4.6], 1, 'rgba(60,45,40,.75)'); ln([7.2, -4.4, 5, -5.4, 2.9, -4.6], 1, 'rgba(60,45,40,.75)');
+      if (m === 'talk'){ KE(c, 0, 7.2, 3, 2.7, '#A8403A'); KE(c, 0, 8.5, 1.7, 0.9, '#F08A80'); } else if (m === 'wow') KE(c, 0, 7.6, 1.9, 2.5, '#A8403A'); else if (m === 'flat') ln([-2.8, 7, 2.8, 7], 1.3, '#A8503F'); else if (m === 'shy') ln([-2.4, 7, 0, 5.9, 2.4, 7.2], 1.2, '#A8503F'); else if (m === 'envy') ln([-2, 7.6, 1, 6, 3.6, 6.9], 1.3, '#A8503F'); else ln([-3.8, 6, 0, 9.6, 3.8, 6], 1.3, '#A8503F'); } }
+  if (o.glass){ c.strokeStyle = '#4A5868'; c.lineWidth = 1; [-5.2, 5.2].forEach(function(e){ c.beginPath(); c.arc(e, 0, 4.1, 0, Math.PI * 2); c.stroke(); }); ln([-1.1, 0, 1.1, 0], 1, '#4A5868'); }
+  c.restore(); }
+/* 손: a = 손끝이 향하는 쪽 */
+function KHAND(c, x, y, a, s, kind, SK){ c.save(); c.translate(x, y); c.rotate(a); c.scale(s, s); var L = 'rgba(140,85,50,.55)';
+  if (kind === 'point'){ KL(c, [[1, -0.6], [8.4, -0.8]], 2.2, SK, L); KE(c, 0.8, 0.4, 3.4, 3, SK, L, 0.7); KL(c, [[0, -2.4], [3.2, -3.6]], 1.7, SK, L); c.strokeStyle = L; c.lineWidth = 0.6; [0.4, 1.9].forEach(function(v){ c.beginPath(); c.moveTo(2.2, v); c.lineTo(4, v); c.stroke(); }); }
+  else if (kind === 'open'){ [-2.4, -0.8, 0.8, 2.4].forEach(function(v, k){ KL(c, [[1.5, v * 0.8], [k === 0 || k === 3 ? 5.8 : 6.8, v * 1.35]], 1.6, SK, L); }); KL(c, [[-0.5, -2], [1.6, -4.8]], 1.6, SK, L); KE(c, 0.6, 0, 3, 3, SK); }
+  else { KE(c, 1, 0, 3.4, 3, SK, L, 0.7); KL(c, [[-0.5, -1.6], [2.2, -2.6]], 1.5, SK, L); c.strokeStyle = L; c.lineWidth = 0.6; [-0.6, 0.9].forEach(function(v){ c.beginPath(); c.moveTo(2.4, v); c.lineTo(4.2, v); c.stroke(); }); }
+  c.restore(); }
+/* 온몸 사람: (x, y) 두 발 사이, h = 키. L·R = 보는 사람 쪽 왼손·오른손 자리(키 100 기준), hl·hr = 손 모양 */
+function KPER(c, x, y, h, o){ var A = o.adult, s = h / 100, hip = A ? -46 : -34, sh = A ? -74 : -59, hy = A ? -87.5 : -79, R = A ? 10.4 : 15.5, sw = A ? 11 : 10.5, SK = KSKIN[(o.i || 0) % 5], ln = 'rgba(120,75,45,.4)', st = o.step || 0, pt = o.pants || '#44597A', T = o.shirt || '#5B8FD0'; c.save(); c.translate(x, y); c.scale(s, s);
+  if (!o.bust){ KS(c, 0, 0, 20, 3, 0.18); [[-1, -st], [1, st]].forEach(function(q){ var fx = q[0] * 5.6 + q[1]; KL(c, [[q[0] * 5, hip + 2], [q[0] * 5.4 + q[1] * 0.5, hip * 0.5], [fx, -5]], o.skirt ? 5.4 : 8, o.skirt ? SK : pt, o.skirt ? ln : 'rgba(30,40,60,.25)'); var d = (o.look || 0) * 1.6; KB(c, fx - 5.6 + d, -6, 11.2, 6, 3, '#C8584A', 'rgba(80,30,25,.4)', 0.6); c.fillStyle = '#fff'; c.fillRect(fx - 5 + d, -1.7, 10, 1.4); });
+    if (o.skirt) KPOLY(c, [[-sw + 1, hip - 5], [sw - 1, hip - 5], [sw + 5, hip + 13], [-sw - 5, hip + 13]], pt, 'rgba(30,40,60,.3)', 0.8); else KB(c, -sw, hip - 6, sw * 2, 12, 4, pt); }
+  c.fillStyle = SK; c.fillRect(-3.6, sh - 6, 7.2, 9);
+  KB(c, -sw - 1, sh - 1, sw * 2 + 2, hip - sh + 3, 6, T, 'rgba(40,50,70,.3)', 0.8); KB(c, -sw + 1, sh + 3, 4, hip - sh - 6, 2, 'rgba(255,255,255,.22)');
+  c.beginPath(); c.arc(0, sh - 1.4, 4.6, 0, Math.PI); KP(c, SK, 'rgba(255,255,255,.7)', 1.4); if (A){ KPOLY(c, [[-5, sh - 1], [0, sh + 4], [-4, sh + 8]], '#fff', 'rgba(40,50,70,.25)', 0.5); KPOLY(c, [[5, sh - 1], [0, sh + 4], [4, sh + 8]], '#fff', 'rgba(40,50,70,.25)', 0.5); }
+  function arm(sd, tg, kind){ var ax = sd * (sw - 1), ay = sh + 4, t = tg || [sd * (sw + 5), A ? -39 : -27.5], len = A ? 33 : 29, dx = t[0] - ax, dy = t[1] - ay, d = Math.hypot(dx, dy) || 1; if (d > len){ dx *= len / d; dy *= len / d; d = len; } var tx = ax + dx, ty = ay + dy, of = Math.sqrt(Math.max(0, len * len / 4 - d * d / 4)), nx = -dy / d, ny = dx / d; if (ny * 3 + nx * sd < 0){ nx = -nx; ny = -ny; }
+    var ex = ax + dx / 2 + nx * of, ey = ay + dy / 2 + ny * of; KL(c, [[ax, ay], [ex, ey], [tx, ty]], 5, SK, ln); KL(c, [[ax, ay], [ax + (ex - ax) * 0.85, ay + (ey - ay) * 0.85]], 7.6, T, 'rgba(40,50,70,.3)'); KHAND(c, tx, ty, Math.atan2(ty - ey, tx - ex), A ? 0.9 : 1, kind, SK); }
+  arm(-1, o.L, o.hl); arm(1, o.R, o.hr);
+  KHEAD(c, 0, hy, R, o); c.restore(); }
+/* 가슴 위만 보이는 사람: (x, y) 아래 가운데, h = 보이는 키 */
+function KBUST(c, x, y, h, o){ c.save(); c.beginPath(); c.rect(x - h * 1.2, y - h * 1.3, h * 2.4, h * 1.3); c.clip(); var k = h / 58, q = {}, a; for (a in o) q[a] = o[a]; q.bust = 1; KPER(c, x, y + 40 * k, 100 * k, q); c.restore(); }
+/* 이름표: (x, y) = 글자 밑줄 가운데 */
+function GTAG(c, s, x, y, sz, col, bg, ln){ var w = KW(c, s, sz, true) + 10; KB(c, x - w / 2, y - sz * 1.02, w, sz * 1.4, 5, bg || 'rgba(255,255,255,.93)', ln || 'rgba(70,85,105,.35)', 1); KT(c, s, x, y, sz, col || '#1E2833', 'center', true); }
+/* 안내하는 아이와 말풍선 */
+function GSAY(c, x, y, w, h, o, lines, acc){ KCAP(c, x + 72, y, w - 72, h, lines, acc); KPOLY(c, [[x + 73, y + h * 0.42], [x + 62, y + h * 0.5], [x + 73, y + h * 0.6]], '#fff'); seg(c, x + 72, y + h * 0.42, x + 62, y + h * 0.5, '#D5DEE7', 1); seg(c, x + 62, y + h * 0.5, x + 72, y + h * 0.6, '#D5DEE7', 1); KBUST(c, x + 31, y + h, Math.min(h, 76), o); }
+/* 나무 (x, y) = 밑동 */
+function GTREE(c, x, y, s, a){ KS(c, x, y, 13 * s, 3.4 * s, 0.16); KPOLY(c, [[x - 3 * s, y], [x - 1.8 * s, y - 16 * s], [x + 1.8 * s, y - 16 * s], [x + 3 * s, y]], '#93683F'); var A = a || '#6FB05E'; KE(c, x - 7 * s, y - 19 * s, 8.5 * s, 7.5 * s, '#5B9A4E'); KE(c, x + 7 * s, y - 19 * s, 8.5 * s, 7.5 * s, '#5B9A4E'); KE(c, x, y - 26 * s, 11 * s, 10 * s, A); KE(c, x - 3.5 * s, y - 29 * s, 5 * s, 3.8 * s, 'rgba(255,255,255,.22)'); }
+/* 산: 밑변 가운데 (x, y) */
+function GMTN(c, x, y, w, h, col, snow){ KPOLY(c, [[x - w / 2, y], [x - w * 0.24, y - h * 0.52], [x - w * 0.1, y - h * 0.78], [x, y - h], [x + w * 0.12, y - h * 0.72], [x + w * 0.27, y - h * 0.5], [x + w / 2, y]], KG(c, 0, y - h, 0, y, [col || '#7FA66E', '#A9C692'])); KPOLY(c, [[x, y - h], [x + w * 0.12, y - h * 0.72], [x + w * 0.27, y - h * 0.5], [x + w / 2, y], [x + w * 0.12, y], [x + w * 0.02, y - h * 0.45]], 'rgba(40,70,50,.16)'); if (snow) KPOLY(c, [[x, y - h], [x + w * 0.09, y - h * 0.78], [x + w * 0.03, y - h * 0.72], [x - w * 0.02, y - h * 0.79], [x - w * 0.08, y - h * 0.81]], '#fff'); }
+/* 학교 */
+function GSCH(c, x, y, s){ KS(c, x, y + s, 30 * s, 3 * s, 0.16); KB(c, x - 27 * s, y - 19 * s, 54 * s, 19 * s, 1, KG(c, 0, y - 19 * s, 0, y, ['#FBEBD0', '#EFD3A6']), 'rgba(100,75,45,.5)', 0.8); KB(c, x - 8 * s, y - 27 * s, 16 * s, 27 * s, 1, KG(c, 0, y - 27 * s, 0, y, ['#FFF5E2', '#F3DDB6']), 'rgba(100,75,45,.5)', 0.8); KB(c, x - 29 * s, y - 21 * s, 21 * s, 3 * s, 0.6, '#C8584A'); KB(c, x + 8 * s, y - 21 * s, 21 * s, 3 * s, 0.6, '#C8584A'); KPOLY(c, [[x - 10 * s, y - 26.5 * s], [x, y - 33 * s], [x + 10 * s, y - 26.5 * s]], '#C8584A'); KE(c, x, y - 20 * s, 3.6 * s, 3.6 * s, '#fff', '#5C6B7A', 0.9); seg(c, x, y - 20 * s, x, y - 22.4 * s, '#26313D', 0.9); seg(c, x, y - 20 * s, x + 1.7 * s, y - 20 * s, '#26313D', 0.9); KB(c, x - 3.4 * s, y - 9 * s, 6.8 * s, 9 * s, 0.6, '#8A6038'); [-23, -15.5, 15.5, 23].forEach(function(d){ [-14.5, -7.5].forEach(function(e){ KB(c, x + d * s - 2.4 * s, y + e * s, 4.8 * s, 4.2 * s, 0.4, '#BFE0F2', '#7E93A5', 0.6); }); }); seg(c, x, y - 33 * s, x, y - 43 * s, '#7A8694', 1); KPOLY(c, [[x, y - 43 * s], [x + 8.5 * s, y - 40.4 * s], [x, y - 37.8 * s]], '#3A8FB7'); }
+/* 길: 점들을 잇는 둥근 길 */
+function GROAD(c, P, w, col, dash){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; KSM(c, P, true); c.strokeStyle = 'rgba(130,120,100,.55)'; c.lineWidth = w + 2; c.stroke(); c.strokeStyle = col || '#F7F3E8'; c.lineWidth = w; c.stroke(); if (dash){ c.strokeStyle = dash; c.lineWidth = Math.max(1, w * 0.1); c.setLineDash([6, 5]); c.stroke(); c.setLineDash([]); } c.restore(); }
+/* 강 */
+function GRIVER(c, P, w){ c.save(); c.lineCap = 'butt'; c.lineJoin = 'round'; KSM(c, P, true); c.strokeStyle = '#7DB4D8'; c.lineWidth = w + 2.4; c.stroke(); c.strokeStyle = '#A9D3EC'; c.lineWidth = w; c.stroke(); c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 1.2; c.setLineDash([10, 14]); c.stroke(); c.setLineDash([]); c.restore(); }
+/* 확인 표시 ○ ✕ */
+function GMARK(c, x, y, r, ok){ KE(c, x, y, r + 2.6, r + 2.6, '#fff', 'rgba(60,70,85,.25)', 1); if (ok){ c.beginPath(); c.arc(x, y, r * 0.72, 0, Math.PI * 2); c.strokeStyle = '#2E9E78'; c.lineWidth = r * 0.36; c.stroke(); } else { seg(c, x - r * 0.6, y - r * 0.6, x + r * 0.6, y + r * 0.6, '#C8463D', r * 0.36); seg(c, x + r * 0.6, y - r * 0.6, x - r * 0.6, y + r * 0.6, '#C8463D', r * 0.36); } }
+/* 종이 지도 바탕 */
+function GPAPER(c, x, y, w, h, col){ KB(c, x + 3, y + 4, w, h, 5, 'rgba(60,45,25,.22)'); KB(c, x, y, w, h, 5, col || '#EFF4DF', '#BFAF85', 1.6); }
+function GCLIP(c, x, y, w, h, fn){ c.save(); KRR(c, x, y, w, h, 5); c.clip(); fn(); c.restore(); }
+/* 나무 책상 */
+function GDESK(c, W, H){ c.fillStyle = KG(c, 0, 0, 0, H, ['#EBCFA3', '#DDB984']); c.fillRect(0, 0, W, H); c.strokeStyle = 'rgba(150,105,55,.2)'; c.lineWidth = 1; for (var y = 26; y < H; y += 46){ c.beginPath(); c.moveTo(0, y); c.bezierCurveTo(W * 0.3, y + 5, W * 0.6, y - 5, W, y + 2); c.stroke(); } }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var MAPS = [{n:'지도 가', cir:'버스 정류장'}, {n:'지도 나', cir:'학교'}];
@@ -442,8 +543,15 @@ var LAB = (function(){
         else if (what === '버스 정류장'){ seg(c, x, y + sz * 0.8, x, y - sz * 0.6, '#5C6B7A', 3); c.fillStyle = '#2B5FA3'; c.fillRect(x - sz * 0.5, y - sz * 0.9, sz, sz * 0.6); }
         else { c.fillStyle = '#D9A066'; c.fillRect(x - sz * 0.7, y - sz * 0.3, sz * 1.4, sz); c.fillStyle = '#C8463D'; c.beginPath(); c.moveTo(x - sz * 0.8, y - sz * 0.3); c.lineTo(x, y - sz * 0.9); c.lineTo(x + sz * 0.8, y - sz * 0.3); c.fill(); }
       }
+      /* 지도 가·나는 땅 모습과 기호 자리가 서로 다르다: [▲ 다섯 곳, ● 다섯 곳] */
+      var SPT = [[[[0.13, 0.2], [0.36, 0.13], [0.6, 0.2], [0.86, 0.15], [0.12, 0.8]], [[0.24, 0.42], [0.46, 0.42], [0.86, 0.44], [0.37, 0.66], [0.37, 0.89]]],
+        [[[0.12, 0.44], [0.36, 0.14], [0.62, 0.13], [0.88, 0.2], [0.13, 0.86]], [[0.13, 0.17], [0.36, 0.46], [0.62, 0.42], [0.87, 0.5], [0.365, 0.8]]]];
+      function sym(c, s, x, y, k, on){ if (on) KE(c, x, y, 16 * k, 16 * k, 'rgba(255,240,170,.95)', '#D98E04', 2); if (s === 0) KPOLY(c, [[x - 9 * k, y + 7 * k], [x, y - 9 * k], [x + 9 * k, y + 7 * k]], '#1E2833', '#fff', 1); else KE(c, x, y, 7.6 * k, 7.6 * k, '#1E2833', '#fff', 1); }
+      function real(c, what, x, y){ if (what === '산') GMTN(c, x, y + 12, 40, 30, '#6E9A5C', true); else if (what === '학교') GSCH(c, x, y + 12, 0.62);
+        else { KS(c, x, y + 13, 18, 3); KB(c, x - 17, y - 14, 25, 3.4, 1, '#3A6EA8'); seg(c, x - 14, y - 11, x - 14, y + 12, '#6C7A8A', 1.8); seg(c, x + 5, y - 11, x + 5, y + 12, '#6C7A8A', 1.8); KB(c, x - 13, y - 10, 17, 13, 1, 'rgba(190,222,240,.8)'); KB(c, x - 13, y + 4, 17, 3.4, 1, '#A8733F'); seg(c, x + 14, y + 12, x + 14, y - 8, '#6C7A8A', 2); KB(c, x + 7.5, y - 17, 13, 12, 2.5, '#2B5FA3', '#fff', 1); KB(c, x + 10, y - 14, 8, 5, 1, '#fff'); KE(c, x + 12, y - 8.2, 1, 1, '#fff'); KE(c, x + 16, y - 8.2, 1, 1, '#fff'); } }
+      function guessPic(c, g, x, y){ if (g === '텐트'){ KPOLY(c, [[x - 17, y], [x, y - 25], [x + 17, y]], KG(c, x - 17, 0, x + 17, 0, ['#F6B04A', '#E08A2E']), '#9A5C14', 1); KPOLY(c, [[x - 5, y], [x, y - 25], [x + 6, y]], '#7A4A1C'); seg(c, x, y - 25, x, y - 29, '#7A4A1C', 1.4); } else if (g === '공'){ KE(c, x, y - 12, 12, 12, '#fff', '#26313D', 1.4); KPOLY(c, [[x, y - 17], [x + 5, y - 13.4], [x + 3, y - 7.6], [x - 3, y - 7.6], [x - 5, y - 13.4]], '#26313D'); [[0, -17, 0, -24], [5, -13.4, 11, -16], [3, -7.6, 7, -2.6], [-3, -7.6, -7, -2.6], [-5, -13.4, -11, -16]].forEach(function(q){ seg(c, x + q[0], y + q[1], x + q[2], y + q[3], '#26313D', 1); }); } else real(c, g, x, y - 12); }
       return {
-        sceneHeight: 400,
+        sceneHeight: KH(484),
         idle: '지도·기호·맞히는 방법을 고른 뒤 <b>실제 모습 확인하기</b>를 누르세요.',
         shortHint: '같은 기호를 "모양만"과 "범례 읽기"로 한 번씩 해 보세요. 지도 나의 ●도 확인해 보세요.',
         params: [
@@ -456,31 +564,29 @@ var LAB = (function(){
           var mean_ = meaning(p.m, p.s), guess = p.h === 0 ? SYM[p.s].guess : mean_, hit = guess === mean_ ? 5 : 0;
           return {real:mean_, guess:guess, hit:hit};
         },
-        draw: function(c, W, H, p, r, tau){
-          var k = r ? Math.min(tau / 0.8, 1) : 0, mx = 16, my = 16, mw = W - 32, mh = H - 80;
-          c.fillStyle = '#EEF5E6'; c.fillRect(mx, my, mw, mh); c.strokeStyle = '#B7C9A3'; c.lineWidth = 2; c.strokeRect(mx, my, mw, mh);
-          seg(c, mx, my + mh * 0.48, mx + mw, my + mh * 0.5, '#D8D2C2', 8);
-          SPOT.forEach(function(q, i){
-            var x = mx + q[0] * mw, y = my + q[1] * mh, sx = (p.s === 0 ? 0 : 0.05) * mw;
-            x += sx; y += p.s === 0 ? 0 : 0.06 * mh;
-            var show = r ? Math.max(0, Math.min(1, k * 6 - i)) : 0;
-            if (show < 1){
-              c.globalAlpha = 1 - show; c.fillStyle = '#1E2833';
-              if (p.s === 0){ c.beginPath(); c.moveTo(x - 9, y + 7); c.lineTo(x, y - 9); c.lineTo(x + 9, y + 7); c.fill(); } else { c.beginPath(); c.arc(x, y, 8, 0, Math.PI * 2); c.fill(); }
-              c.globalAlpha = 1;
-            }
-            if (show > 0){ c.globalAlpha = show; icon(c, x, y, r.real, 16); c.globalAlpha = 1;
-              if (show >= 1) txt(c, r.hit ? '○' : '✕', x + 18, y - 10, {bold:true, color:r.hit ? PAL[1] : PAL[4]}); }
+        draw: KDRAW(GDESK, function(c, W, H, p, r, tau){
+          var k = r ? Math.min(tau / 0.8, 1) : 0, end = r && k >= 1, mx = 9, my = 9, mw = W - 18, mh = 302, S = SPT[p.m], read = p.h === 1;
+          GPAPER(c, mx, my, mw, mh);
+          GCLIP(c, mx, my, mw, mh, function(){ function X(q){ return mx + q * mw; } function Y(q){ return my + q * mh; }
+            KE(c, X(p.m ? 0.72 : 0.25), Y(0.1), mw * 0.5, mh * 0.18, '#DCEAC0'); KE(c, X(0.1), Y(0.85), mw * 0.25, mh * 0.18, '#DCEAC0');
+            if (p.m === 0){ GRIVER(c, [[X(-0.05), Y(0.6)], [X(0.25), Y(0.56)], [X(0.55), Y(0.62)], [X(0.8), Y(0.55)], [X(1.05), Y(0.58)]], 15); GROAD(c, [[X(-0.05), Y(0.32)], [X(0.35), Y(0.33)], [X(0.7), Y(0.32)], [X(1.05), Y(0.33)]], 11, '#FFFDF6', '#D9CDAE'); GROAD(c, [[X(0.33), Y(0.33)], [X(0.31), Y(0.62)], [X(0.31), Y(1.05)]], 11, '#FFFDF6', '#D9CDAE'); GROAD(c, [[X(0.72), Y(-0.05)], [X(0.71), Y(0.32)]], 11, '#FFFDF6', '#D9CDAE'); }
+            else { GRIVER(c, [[X(0.24), Y(-0.05)], [X(0.26), Y(0.3)], [X(0.22), Y(0.65)], [X(0.28), Y(1.05)]], 15); GROAD(c, [[X(-0.05), Y(0.3)], [X(0.4), Y(0.3)], [X(1.05), Y(0.31)]], 11, '#FFFDF6', '#D9CDAE'); GROAD(c, [[X(0.49), Y(0.3)], [X(0.5), Y(0.62)], [X(0.3), Y(0.66)], [X(-0.05), Y(0.64)]], 11, '#FFFDF6', '#D9CDAE'); GROAD(c, [[X(0.75), Y(0.31)], [X(0.75), Y(0.6)], [X(1.05), Y(0.62)]], 11, '#FFFDF6', '#D9CDAE'); }
+            (p.m ? [[0.5, 0.24], [0.76, 0.16], [0.24, 0.94]] : [[0.24, 0.24], [0.5, 0.2], [0.06, 0.95]]).forEach(function(q){ GTREE(c, X(q[0]), Y(q[1]), 0.55); });
           });
-          var lw = Math.min(190, mw * (mw < 400 ? 0.64 : 0.5)), lx = mx + mw - lw - 8, ly = my + mh - 72;
-          c.fillStyle = '#fff'; c.fillRect(lx, ly, lw, 64); c.strokeStyle = '#5C6B7A'; c.lineWidth = 1; c.strokeRect(lx, ly, lw, 64);
-          c.fillStyle = '#1E2833'; c.beginPath(); c.moveTo(lx + 12, ly + 26); c.lineTo(lx + 20, ly + 12); c.lineTo(lx + 28, ly + 26); c.fill();
-          c.beginPath(); c.arc(lx + 20, ly + 46, 7, 0, Math.PI * 2); c.fill();
-          if (p.h !== 0){ txt(c, '산', lx + 38, ly + 26, {}); txt(c, MAPS[p.m].cir, lx + 38, ly + 52, {}); }
-          if (p.h === 0){ c.fillStyle = 'rgba(92,107,122,.85)'; c.fillRect(lx, ly, lw, 64); txt(c, '범례 안 읽음', lx + lw / 2, ly + 38, {align:'center', color:'#fff', bold:true}); }
-          txt(c, '범례', lx, ly - 6, {color:'#4A5868'});
-          txt(c, r ? (k >= 1 ? '추측 "' + r.guess + '" → 5곳 중 ' + r.hit + '곳 맞음' : '확인하는 중…') : MAPS[p.m].n + ' · ' + SYM[p.s].n, 16, H - 20, {bold:true, color:r && k >= 1 ? (r.hit ? PAL[1] : PAL[4]) : '#1E2833'});
-        },
+          GTAG(c, MAPS[p.m].n, mx + mw - 34, my + 22 + (p.m ? 78 : 66), 14, '#7A5A1E', '#FFF6DC', '#CDB47A');
+          S[1 - p.s].forEach(function(q){ sym(c, 1 - p.s, mx + q[0] * mw, my + q[1] * mh, 0.78, false); });
+          S[p.s].forEach(function(q, i){ var x = mx + q[0] * mw, y = my + q[1] * mh, show = r ? Math.max(0, Math.min(1, k * 6 - i)) : 0;
+            if (show < 1) sym(c, p.s, x, y, 1, true);
+            if (show > 0){ c.globalAlpha = show; KE(c, x, y, 25, 21, 'rgba(255,255,255,.95)', r.hit ? PAL[1] : PAL[4], 1.8); real(c, r.real, x, y); c.globalAlpha = 1; if (show >= 1) GMARK(c, x + 21, y - 15, 6.5, !!r.hit); } });
+          /* 범례 */
+          var lw = 164, lx = mx + mw - lw - 6, ly = my + mh - 92; KB(c, lx + 2, ly + 3, lw, 86, 6, 'rgba(60,45,25,.2)'); KB(c, lx, ly, lw, 86, 6, '#fff', read ? '#2E9E78' : '#8C99A8', read ? 2.6 : 1.2); KB(c, lx, ly, lw, 24, 6, '#F1E7CC'); KT(c, '범례', lx + lw / 2, ly + 17.5, 14.5, '#5A4720', 'center', true);
+          if (read){ sym(c, 0, lx + 24, ly + 42, 0.85, p.s === 0); sym(c, 1, lx + 24, ly + 69, 0.85, p.s === 1); KT(c, '산', lx + 48, ly + 47, 15.5, '#1E2833', 'left', true); KT(c, MAPS[p.m].cir, lx + 48, ly + 74, 15.5, '#1E2833', 'left', true); }
+          else { c.save(); c.translate(lx + lw / 2, ly + 55); c.rotate(-0.03); KB(c, -lw / 2 + 6, -27, lw - 12, 52, 2, KG(c, 0, -27, 0, 26, ['#FFE98F', '#FBD75E']), 'rgba(150,110,20,.35)', 0.8); c.restore(); KT(c, '범례를 안 읽었어요', lx + lw / 2, ly + 60, 14.5, '#6A4E10', 'center', true); }
+          var g = p.h === 0 ? SYM[p.s].guess : meaning(p.m, p.s), bx = 80, by = 326;
+          GSAY(c, 8, 322, W - 16, 152, {i:read ? 1 : 3, hs:read ? 1 : 4, shirt:read ? '#E98B9A' : '#7FA83E', mood:end ? (r.hit ? 'happy' : 'wow') : 'smile', R:[17, -62], hr:'point'},
+            [['', '#fff', false, 30]].concat(!r ? [[read ? '범례에서 뜻을 찾았어요.' : '모양만 보고 “' + g + '”라고 생각했어요.', '#1E2833', true, 15], ['진짜 모습을 확인해 볼까요?', '#4A5868', true, 14.5]] : !end ? [['하나씩 확인하고 있어요…', '#1E2833', true, 15.5]] : [['5곳 중 ' + r.hit + '곳 맞았어요!', r.hit ? PAL[1] : PAL[4], true, 17], [r.hit ? '범례를 읽으면 뜻을 알 수 있어요.' : '진짜 뜻은 “' + r.real + '”이에요.', '#1E2833', true, 15]]), end ? (r.hit ? PAL[1] : PAL[4]) : '#A9B6C4');
+          sym(c, p.s, bx + 46, by + 27, 1.15, true); arrow(c, bx + 74, by + 27, bx + 104, by + 27, '#8C99A8', 2.4); guessPic(c, g, bx + 136, by + 42); KT(c, g + '?', bx + 166, by + 33, 15, '#4A5868', 'left', true);
+        }),
         stats: function(p, r){
           return [['지도 · 기호', MAPS[p.m].n + ' · ' + SYM[p.s].n], ['나의 추측', r.guess], ['범례에 적힌 뜻', r.real, PAL[1]],
             ['맞힌 곳', '5곳 중 ' + r.hit + '곳', r.hit ? PAL[1] : PAL[4]],
@@ -586,7 +692,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }
