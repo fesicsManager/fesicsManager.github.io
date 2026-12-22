@@ -257,7 +257,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="돈을 많이 찍으면 모두 부자가 되는가 — 통화량과 물가 실험 장면"></canvas>
-          <p class="note">왼쪽은 나라 안의 돈(지폐 더미), 오른쪽은 살 수 있는 물건(빵)입니다. 돈이 물건보다 빨리 늘면 빵 하나에 붙는 지폐가 많아져요.</p>
+          <p class="note">왼쪽 지폐는 나라 안의 돈, 오른쪽 빵은 살 수 있는 물건이에요. 돈이 너무 많아지면 지폐 그림 한 장이 여러 장을 나타내요. 아래 줄은 같은 월급으로 살 수 있는 빵의 양이에요.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -435,13 +435,135 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1.26, w / 340)); }; }
+/* 장면은 340 너비로 그리고 화면 너비에 맞춰 그림째 줄이거나 키운다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1.26, W / 340); c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p, r);
+  c.translate((W - 340) / 2, 0); fn(c, 340, H, p, r, tau); c.restore();
+}; }
+function KCL(v){ return Math.max(0, Math.min(1, v)); }
+/* 두 마디 팔다리의 가운데 관절 자리 */
+function KIK(a, b, l, sd){ var dx = b[0] - a[0], dy = b[1] - a[1], d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy)); if (d > 2 * l) l = d / 2 + 0.01; var t = Math.atan2(dy, dx) + sd * Math.acos(Math.min(1, d / 2 / l)); return [a[0] + l * Math.cos(t), a[1] + l * Math.sin(t)]; }
+function KLIMB(c, P, w, col, ln){ c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(P[0][0], P[0][1]); c.quadraticCurveTo(P[1][0], P[1][1], (P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2); c.lineTo(P[2][0], P[2][1]); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.6; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.lineCap = 'butt'; }
+/* 사람: (x, y) = 두 발 사이 바닥, h = 키. 중학생·어른 몸(키 100: 발 0, 허리 -47, 어깨 -75, 머리 가운데 -90).
+   o: i 살빛·머리빛, hair 0 짧은 1 단발 2 양갈래 3 쪽머리 4 곱슬 5 묶음, shirt, pants, skirt, lh·rh 손 자리, lf·rf 발 자리,
+   lean 어깨 기울기, dn 몸 낮춤, look 보는 쪽(-1~1), mood 표정, bk 몸 뒤로 가는 팔, bust 다리 안 그림, hs 머리 크기 */
+function KMAN(c, x, y, h, o){
+  var s = h / 100, i = o.i || 0, SK = ['#F8D8BC', '#F3CDA9', '#EABF98', '#FBE0CA', '#E0B088'][i % 5], HR = o.hcol || ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'][i % 5], ln = 'rgba(110,70,45,.45)', cl = 'rgba(40,50,70,.35)';
+  var le = o.lean || 0, dn = o.dn || 0, lk = o.look || 0, hs = (o.hs || 1) * 0.74, sy = -75 + dn, hy = -47 + dn, hipx = o.hip || 0, shirt = o.shirt || '#4F86C6', pants = o.pants || '#46597A';
+  c.save(); c.translate(x, y); c.scale(s, s); c.lineJoin = 'round';
+  function leg(sd){ var ft = (sd < 0 ? o.lf : o.rf) || [sd * 6, 0], a = [hipx + sd * 4.6, hy], b = [ft[0], ft[1] - 4], k = KIK(a, b, 21.8, o.kn ? o.kn : -sd);
+    if (o.skirt || o.shorts){ KLIMB(c, [a, k, b], 6, SK, ln); KLIMB(c, [[(k[0] + b[0] * 2) / 3, (k[1] + b[1] * 2) / 3], [b[0], b[1] - 2], b], 6.4, '#FFFFFF', cl); if (!o.skirt) KLIMB(c, [a, [(a[0] + k[0]) / 2, (a[1] + k[1]) / 2], [(a[0] + k[0] * 2) / 3, (a[1] + k[1] * 2) / 3]], 9.5, pants, cl); }
+    else KLIMB(c, [a, k, b], 8.4, pants, cl);
+    var dir = lk ? (lk > 0 ? 1 : -1) : sd; KB(c, ft[0] - 5 + dir * 1.6, ft[1] - 5, 11, 5, 2.4, o.shoe || '#C9584E', 'rgba(60,30,30,.4)', 0.7); c.fillStyle = '#fff'; c.fillRect(ft[0] - 4.4 + dir * 1.6, ft[1] - 1.4, 9.8, 1.2); }
+  function arm(sd){ var hd = (sd < 0 ? o.lh : o.rh) || [le * 0.6 + sd * 15, sy + 31], a = [le + sd * 9.4, sy + 3.5], up = hd[1] < a[1] - 3 ? -1 : 1, k = KIK(a, hd, 15.6, (sd < 0 ? o.le : o.re) || (sd < 0 ? up : -up));
+    KLIMB(c, [a, k, hd], 5.6, SK, ln); var m = o.long ? [(k[0] + hd[0] * 2) / 3, (k[1] + hd[1] * 2) / 3] : [(a[0] + k[0] * 2.4) / 3.4, (a[1] + k[1] * 2.4) / 3.4];
+    if (o.long) KLIMB(c, [a, k, m], 7, shirt, cl); else KLIMB(c, [a, [(a[0] + m[0]) / 2, (a[1] + m[1]) / 2], m], 8, shirt, cl);
+    var t = Math.atan2(hd[1] - k[1], hd[0] - k[0]); c.save(); c.translate(hd[0], hd[1]); c.rotate(t); KE(c, 1.3, -3 * sd * up, 2.6, 1.3, SK, ln, 0.6, -0.5 * sd * up); KE(c, 1, 0, 4, 3.4, SK, ln, 0.7); c.strokeStyle = ln; c.lineWidth = 0.6; c.beginPath(); c.moveTo(2.4, -1.1); c.lineTo(4.8, -1.1); c.moveTo(2.4, 1.1); c.lineTo(4.8, 1.1); c.stroke(); c.restore(); }
+  if (!o.bust){ leg(-1); leg(1); }
+  var bk = o.bk || ''; if (bk.indexOf('l') >= 0) arm(-1); if (bk.indexOf('r') >= 0) arm(1);
+  c.fillStyle = SK; c.fillRect(le - 3, sy - 6, 6, 8);
+  c.beginPath(); c.moveTo(le - 5, sy - 1.5); c.quadraticCurveTo(le - 12.4, sy, le - 12.4, sy + 6); c.lineTo(hipx - 10, hy + 3); c.quadraticCurveTo(hipx, hy + 5, hipx + 10, hy + 3); c.lineTo(le + 12.4, sy + 6); c.quadraticCurveTo(le + 12.4, sy, le + 5, sy - 1.5); c.quadraticCurveTo(le, sy + 3, le - 5, sy - 1.5); c.closePath(); KP(c, shirt, cl, 0.9);
+  c.save(); c.clip(); c.fillStyle = 'rgba(255,255,255,.2)'; c.fillRect(le - 12, sy - 4, 6, 40); c.fillStyle = 'rgba(30,40,70,.1)'; c.fillRect(le + 6, sy - 4, 8, 40); if (o.stripe){ c.fillStyle = o.stripe; for (var q = 0; q < 3; q++) c.fillRect(le - 14, sy + 7 + q * 7, 30, 2.6); } c.restore();
+  if (o.skirt) KPOLY(c, [[hipx - 9.6, hy - 1], [hipx + 9.6, hy - 1], [hipx + 15, hy + 17], [hipx - 15, hy + 17]], o.skirt, cl, 0.9);
+  if (o.apron){ KPOLY(c, [[le - 6, sy + 7], [le + 6, sy + 7], [hipx + 9, hy - 9], [hipx + 10, hy + 17], [hipx - 10, hy + 17], [hipx - 9, hy - 9]], o.apron, cl, 0.8); c.strokeStyle = o.apron; c.lineWidth = 1.6; c.beginPath(); c.moveTo(le - 6, sy + 6); c.lineTo(le - 5, sy); c.moveTo(le + 6, sy + 6); c.lineTo(le + 5, sy); c.stroke(); }
+  if (o.vest){ KPOLY(c, [[le - 10, sy + 1], [le - 4, sy + 1], [le - 2, sy + 12], [le + 2, sy + 12], [le + 4, sy + 1], [le + 10, sy + 1], [hipx + 9.5, hy + 1], [hipx - 9.5, hy + 1]], o.vest, cl, 0.8); }
+  /* 머리 */
+  c.save(); c.translate(le * 1.3 + (o.hx || 0), sy - 3.2); c.rotate(o.tilt || 0); c.scale(hs, hs); c.translate(0, -15.5);
+  var hair = o.hair || 0, fx = lk * 4;
+  if (hair === 1) KB(c, -16 - lk, -13, 32, 29, 11, HR); if (hair === 2){ KE(c, -17 - lk, 5, 4.6, 9, HR, null, 0, 0.25); KE(c, 17 - lk, 5, 4.6, 9, HR, null, 0, -0.25); KE(c, -15 - lk, -3, 2, 2, '#E5677A'); KE(c, 15 - lk, -3, 2, 2, '#E5677A'); }
+  if (hair === 3) KE(c, -lk * 6, -17, 7, 6, HR, 'rgba(90,90,100,.4)', 0.8); if (hair === 5) KE(c, -(lk || 1) * 16, 0, 4.4, 11, HR, null, 0, (lk || 1) * 0.35);
+  if (lk < 0.6) KE(c, 13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6); if (lk > -0.6) KE(c, -13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6);
+  KE(c, 0, 0, 13.6, 14.6, SK, ln, 0.7);
+  if (hair === 4){ for (var g = 0; g < 9; g++){ var ga = Math.PI * (1 + g / 8); KE(c, 12.6 * Math.cos(ga), -2 + 12.6 * Math.sin(ga), 4.6, 4.6, HR); } KE(c, 0, -10, 11, 5, HR); }
+  else { var hR = lk >= 0.6 ? [13, -5.4] : [14.6, 1], hL = lk <= -0.6 ? [-13, -5.4] : [-14.6, 1]; c.beginPath(); c.moveTo(hL[0], hL[1]); c.bezierCurveTo(-17, -19, 17, -19, hR[0], hR[1]); c.quadraticCurveTo(Math.min(13 + fx * 0.3, 12.6), -6, Math.min(9 + fx, 11), -8); if (hair === 3){ c.quadraticCurveTo(fx, -13, -9 + fx, -8); } else { c.quadraticCurveTo(4 + fx, -5, 1 + fx, -8.6); c.quadraticCurveTo(-4 + fx, -4.6, -9 + fx, -7); } c.quadraticCurveTo(Math.max(-13 + fx * 0.3, -12.6), -6, hL[0], hL[1]); c.closePath(); KP(c, HR); c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 1.6; c.beginPath(); c.arc(-1, -1, 12, -2.3, -1.5); c.stroke(); }
+  var m = o.mood || 'smile', E = '#2A2F3A', ey = 1.2, a1 = fx - 5.2, a2 = fx + 5.2;
+  c.lineCap = 'round'; c.strokeStyle = E; c.lineWidth = 1.3;
+  if (m === 'laugh' || m === 'sleep'){ var u = m === 'laugh'; [a1, a2].forEach(function(e){ c.beginPath(); if (u) c.arc(e, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); else c.arc(e, ey - 1, 2.3, 0.3, Math.PI - 0.3); c.stroke(); }); }
+  else if (m === 'wink'){ KE(c, a1, ey, 1.9, 2.5, E); KE(c, a1 + 0.6, ey - 0.9, 0.7, 0.7, '#fff'); c.beginPath(); c.arc(a2, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); }
+  else { var es = m === 'shock' ? 1.25 : 1; [a1, a2].forEach(function(e){ KE(c, e, ey, 1.9 * es, 2.5 * es, E); KE(c, e + 0.6 + lk * 0.4, ey - 0.9, 0.75, 0.75, '#fff'); }); }
+  c.strokeStyle = o.hair === 3 ? '#8B8F98' : HR; c.lineWidth = 1.1; var b1 = m === 'sad' || m === 'tired' ? 1.4 : m === 'cross' ? -1.4 : 0; c.beginPath(); c.moveTo(a1 - 2.4, ey - 5.2 + b1); c.lineTo(a1 + 2, ey - 5.2 - b1); c.moveTo(a2 + 2.4, ey - 5.2 + b1); c.lineTo(a2 - 2, ey - 5.2 - b1); c.stroke();
+  c.save(); c.beginPath(); c.ellipse(0, 0, 13.4, 14.4, 0, 0, Math.PI * 2); c.clip(); KE(c, fx - 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); KE(c, fx + 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); c.restore();
+  c.strokeStyle = 'rgba(160,95,60,.6)'; c.lineWidth = 0.9; c.beginPath(); c.arc(fx + lk * 0.8, 3.6, 1.1, 0.2, Math.PI - 0.2); c.stroke();
+  c.strokeStyle = '#A8453A'; c.lineWidth = 1.3; c.beginPath();
+  if (m === 'laugh'){ c.arc(fx, 6.8, 3.9, 0, Math.PI); c.closePath(); c.fillStyle = '#B9483F'; c.fill(); KE(c, fx, 9.4, 1.9, 1, '#EE8D86'); }
+  else if (m === 'talk') KE(c, fx, 8.4, 2.6, 2.3, '#A8403A'); else if (m === 'shock') KE(c, fx, 8.8, 2.6, 3.4, '#A8403A');
+  else { if (m === 'sad' || m === 'cross' || m === 'tired') c.arc(fx, 11.4, 3.2, Math.PI * 1.2, Math.PI * 1.8); else if (m === 'flat') { c.moveTo(fx - 2.6, 8.4); c.lineTo(fx + 2.6, 8.4); } else c.arc(fx, 5.6, 3.9, 0.35, Math.PI - 0.35); c.stroke(); }
+  if (m === 'tired'){ c.beginPath(); c.moveTo(fx + 12, -7); c.quadraticCurveTo(fx + 15.5, -1.5, fx + 12, -1); c.quadraticCurveTo(fx + 8.8, -1.5, fx + 12, -7); KP(c, '#7CC1EA', '#4A8FBF', 0.6); }
+  if (o.hair === 3){ c.strokeStyle = 'rgba(150,95,70,.5)'; c.lineWidth = 0.7; c.beginPath(); c.arc(a1 - 2.5, 3, 3.4, 0.4, 1.3); c.moveTo(a2 + 3, 6); c.arc(a2 + 2.5, 3, 3.4, 1.8, 2.7); c.stroke(); }
+  if (o.glass){ c.strokeStyle = '#5A6478'; c.lineWidth = 1; c.beginPath(); c.arc(a1, ey, 4.1, 0, 7); c.moveTo(a2 + 4.1, ey); c.arc(a2, ey, 4.1, 0, 7); c.moveTo(a1 + 4.1, ey - 0.6); c.lineTo(a2 - 4.1, ey - 0.6); c.stroke(); }
+  c.lineCap = 'butt'; c.restore();
+  if (bk.indexOf('l') < 0) arm(-1); if (bk.indexOf('r') < 0) arm(1);
+  c.restore();
+}
+/* 방: 벽·걸레받이·마루 */
+function KROOM(c, W, H, fy, wall, fl){ c.fillStyle = KG(c, 0, 0, 0, fy, wall || ['#FFF6E6', '#FCEBD0']); c.fillRect(0, 0, W, fy); c.fillStyle = 'rgba(255,255,255,.4)'; for (var x = 14; x < W; x += 34) c.fillRect(x, 0, 12, fy); c.fillStyle = KG(c, 0, fy, 0, H, fl || ['#E4C296', '#F1DDBE']); c.fillRect(0, fy, W, H - fy); c.fillStyle = '#FFFDF8'; c.fillRect(0, fy - 7, W, 7); c.fillStyle = 'rgba(120,85,45,.25)'; c.fillRect(0, fy, W, 1.4);
+  c.strokeStyle = 'rgba(140,95,50,.2)'; c.lineWidth = 1; for (var y = fy + 12, j = 0; y < H; y += 14, j++){ c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); for (x = (j % 2) * 40 + 20; x < W; x += 80){ c.moveTo(x, y); c.lineTo(x, y + 14); } c.stroke(); } }
+/* 흰 종이 칸 */
+function KCARD(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 11, 'rgba(60,50,35,.15)'); KB(c, x, y, w, h, 11, 'rgba(255,255,255,.97)', '#DCD5C8', 1); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 아래 설명 상자: lines = [글, 색, 굵게, 크기] */
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+/* 상체만: 허리 아래를 잘라 (x, y) 에 맞춘다 */
+function KHALF(c, x, y, h, o){ c.save(); c.beginPath(); c.rect(x - h, y - h * 1.2, h * 2, h * 1.2); c.clip(); var q = {}, a; for (a in o) q[a] = o[a]; q.bust = 1; KMAN(c, x, y + h * 0.46, h, q); c.restore(); }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 
 var PROD = [0, 3, 6], PN = ['0 % (생산 그대로)', '3 % (보통 성장)', '6 % (고성장)'];
 function calc(m, pi, years, wage){ var g = PROD[pi], mult = (1 + m / 100) / (1 + g / 100), infl = (mult - 1) * 100, bread = 1000 * Math.pow(mult, years), real = wage / Math.pow(mult, years), hyper = infl >= 100; return {m:m, g:g, years:years, mult:mult, infl:infl, bread:bread, wage:wage, real:real, hyper:hyper, monthly:(Math.pow(mult, 1 / 12) - 1) * 100}; }
+function bill(c, x, y, w){ var h = w * 0.5; KB(c, x, y, w, h, 1.4, '#BFE3CF', '#2E7A5C', 0.9); KE(c, x + w / 2, y + h / 2, h * 0.27, h * 0.3, '#F1FAF4', '#2E7A5C', 0.8); }
+function loaf(c, x, y, s){ c.save(); c.translate(x, y); c.scale(s, s); c.beginPath(); c.moveTo(-9, 5); c.lineTo(-9, -2); c.bezierCurveTo(-13, -9, -4, -10, -2, -8.4); c.bezierCurveTo(2, -10.4, 13, -9.4, 9, -2); c.lineTo(9, 5); c.quadraticCurveTo(9, 6.4, 7.6, 6.4); c.lineTo(-7.6, 6.4); c.quadraticCurveTo(-9, 6.4, -9, 5); c.closePath(); KP(c, KG(c, 0, -9, 0, 6, ['#E09A48', '#F3C57F']), '#8E5A1E', 1); c.strokeStyle = '#A86A22'; c.lineWidth = 1; [-4, 0.6, 5].forEach(function(v){ c.beginPath(); c.moveTo(v - 1.4, -6); c.lineTo(v + 1.2, -2.6); c.stroke(); }); c.restore(); }
+function won(v){ if (v < 1e6) return (Math.round(v) + '').replace(/\B(?=(\d{3})+$)/g, ',') + '원'; if (v < 1e8) return '약 ' + (Math.round(v / 1e4) + '').replace(/\B(?=(\d{3})+$)/g, ',') + '만 원'; return '약 ' + f(v / 1e8, 1) + '억 원'; }
+function big(v){ return v < 1e4 ? (Math.round(v) + '').replace(/\B(?=(\d{3})+$)/g, ',') : f(v / 1e4, 0) + '만'; }
+function BG(c, W, H){ KROOM(c, W, H, 206, ['#EAF1F7', '#DDE7F0'], ['#D9C6A5', '#EFE5D2']); }
+function SCENE(c, W, H, p, r, tau){
+  var k = r ? KCL(tau / 0.9) : 0, done = r && k >= 1, C = r || calc(p.m, p.p, p.y, p.w), M = Math.pow(1 + C.m / 100, C.years * k), G = Math.pow(1 + C.g / 100, C.years * k), i;
+  /* 햇수 */
+  KCARD(c, 8, 8, 324, 38); KT(c, '기간 ' + C.years + '년', 18, 32, 13.5, '#1E2833', 'left', true); for (i = 0; i < 10; i++){ var on = i < C.years, past = r && i < Math.round(C.years * k); KB(c, 92 + i * 23.6, 15, 21, 24, 3, on ? '#FFFFFF' : '#EEF1F5', on ? '#5C6B7A' : '#D3DAE2', 1); KB(c, 92 + i * 23.6, 15, 21, 7, 2, on ? '#E9785A' : '#D3DAE2'); KT(c, String(i + 1), 102.5 + i * 23.6, 34.5, 12, on ? '#1E2833' : '#A9B4C0', 'center', on); if (past){ c.strokeStyle = PAL[0]; c.lineWidth = 2; c.beginPath(); c.moveTo(95 + i * 23.6, 37); c.lineTo(110 + i * 23.6, 24); c.stroke(); } }
+  /* 돈 찍는 기계 */
+  KB(c, 10, 74, 88, 48, 6, KG(c, 0, 74, 0, 122, ['#7C8FA3', '#54677B']), '#33404E', 1.4); KB(c, 16, 80, 76, 20, 3, '#1F2C38', '#33404E', 1); KT(c, '+' + C.m + ' %/년', 54, 94.5, 13, '#8CF0C0', 'center', true); KB(c, 17, 106, 74, 9, 3, '#33404E'); if (C.m) KB(c, 18, 107, 72 * C.m / 300, 7, 2.5, '#F2A93C'); KB(c, 98, 90, 12, 24, 2, '#54677B', '#33404E', 1); if (r && !done && C.m) bill(c, 104 + ((tau * 900) % 40), 96, 24); else if (C.m) bill(c, 101, 97, 22); KE(c, 24, 74, 7, 7, '#9AA7B5', '#33404E', 1.2); KE(c, 84, 74, 7, 7, '#9AA7B5', '#33404E', 1.2); KT(c, '돈 찍는 곳', 54, 62, 12.5, '#33404E', 'center', true);
+  /* 빵집 */
+  KHALF(c, 258, 122, 96, {i:4, hair:0, shirt:'#FFFFFF', apron:'#D9785A', long:1, mood:'smile', look:-0.4, lh:[-13, -46], rh:[14, -46]}); c.beginPath(); c.ellipse(258, 70, 13, 8, 0, Math.PI, 0); c.lineTo(269, 75); c.lineTo(247, 75); c.closePath(); KP(c, '#FFFFFF', '#9FAEBD', 1); KB(c, 176, 118, 156, 9, 2, '#E3BC86', '#7B5227', 1); KB(c, 177, 76, 60, 38, 4, '#FFFFFF', '#C98A4B', 1.2); KT(c, '생산', 207, 91, 12, '#5C4A20', 'center', false); KT(c, '+' + C.g + ' %/년', 207, 107, 12.5, '#8A5410', 'center', true);
+  KB(c, 283, 78, 50, 36, 3, '#FFF6DA', '#C9A24B', 1.2); KT(c, '빵 1덩이', 308, 92, 12, '#5C4A20', 'center', false); KT(c, '1,000원', 308, 107, 12.5, '#1E2833', 'center', true);
+  /* 두 더미 */
+  var tot = 10 * M, U = 1; while (tot / U > 60) U *= 10; var nb = Math.max(1, Math.round(tot / U)), ng = Math.round(10 * G); KCARD(c, 8, 128, 158, 126); KCARD(c, 174, 128, 158, 126);
+  for (i = 0; i < nb; i++) bill(c, 15 + (i % 6) * 24, 216 - Math.floor(i / 6) * 7.4, 23); for (i = 0; i < ng; i++) loaf(c, 189 + (i % 6) * 25.6, 219 - Math.floor(i / 6) * 22, 1.12);
+  KT(c, '나라 안의 돈', 16, 246, 12.5, '#1F7A5C', 'left', true); KT(c, r && M >= 1e4 ? '약 ' + big(M) + '배' : r ? '×' + (M < 1e4 ? f(M, M < 100 ? 1 : 0).replace(/\B(?=(\d{3})+(?!\d))/g, M < 100 ? '' : ',') : '약 ' + big(M)) : '×1', 158, 246, 13.5, '#1F7A5C', 'right', true); KT(c, '살 수 있는 물건', 182, 246, 12.5, '#A8650F', 'left', true); KT(c, '×' + (r ? f(G, 2) : '1'), 324, 246, 13.5, '#A8650F', 'right', true); if (U > 1) KT(c, '지폐 그림 1장 = ' + big(U) + '장', 87, 145, 12, '#4A5868', 'center', false);
+  /* 빵값 */
+  KCARD(c, 8, 262, 324, 52); loaf(c, 32, 291, 1.5); KT(c, C.years + '년 뒤 빵 1덩이', 58, 293, 13, '#33404E', 'left', true); KT(c, done ? won(C.bread) : '?', 320, 295, done ? 20 : 22, done ? (C.infl > 10 ? PAL[4] : C.infl < 0 ? PAL[0] : '#1F7A5C') : '#9AA7B5', 'right', true);
+  /* 월급 */
+  KCARD(c, 8, 322, 324, 96); var nw = C.wage / 50; for (i = 0; i < nw; i++) bill(c, 20 + i * 2.7, 341 - i * 1.2, 29); KPOLY(c, [[14, 344], [76, 344], [76, 372], [14, 372]], '#F6E4BE', '#A8843C', 1.2); c.strokeStyle = '#A8843C'; c.lineWidth = 1; c.beginPath(); c.moveTo(14, 344); c.lineTo(45, 358); c.lineTo(76, 344); c.stroke(); KT(c, '월급', 45, 370, 12, '#5C4A20', 'center', true); KT(c, C.wage + '만 원', 86, 348, 15, '#1E2833', 'left', true); KT(c, '그대로 받는다면', 86, 366, 12.5, '#4A5868', 'left', false);
+  var sh = Math.pow(C.mult, -C.years * k), pc = sh * 100; KT(c, done ? '살 수 있는 빵' : C.years + '년 뒤 살 수 있는 빵', 320, 348, 12.5, '#4A5868', 'right', false); KT(c, done ? (pc < 1 ? '1 % 미만' : f(pc, 0) + ' %') : '?', 320, 368, 17, done ? (sh < 0.995 ? PAL[4] : '#1F7A5C') : '#9AA7B5', 'right', true);
+  for (i = 0; i < 18; i++){ var bx = 25 + i * 17, base = i < 10; if (base){ c.globalAlpha = 0.18; loaf(c, bx, 393, 0.8); c.globalAlpha = 1; } var part = KCL(sh * 10 - i); if (part > 0){ c.save(); c.beginPath(); c.rect(bx - 9, 380, 18 * part, 24); c.clip(); loaf(c, bx, 393, 0.8); c.restore(); } } c.strokeStyle = '#8C99A8'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(16, 402); c.lineTo(16, 406); c.lineTo(187, 406); c.lineTo(187, 402); c.stroke(); KT(c, '처음에 사던 양', 194, 411, 12, '#5C6B7A', 'left', false);
+  KCAP(c, 8, 426, 324, 68, done ? [[C.infl > 0.05 ? '돈이 물건보다 빨리 늘어 물가가 올랐어요' : C.infl < -0.05 ? '물건이 돈보다 빨리 늘어 물가가 내렸어요' : '돈도 물건도 그대로라 물가가 그대로예요', '#1E2833', true, 14], ['물가 상승률 연 ' + sgn(C.infl, 1) + ' %' + (C.hyper ? ' · 해마다 2배 이상' : ''), C.infl > 10 ? PAL[4] : '#4A5868', true, 13]] : [['돈을 더 찍으면 모두 부자가 될까요?', '#1E2833', true, 15], ['돈과 물건 가운데 무엇이 더 빨리 늘까요?', '#4A5868', false, 13]], done ? (C.infl > 10 ? PAL[4] : C.infl < 0 ? PAL[0] : PAL[1]) : null);
+}
 return {
-  sceneHeight: 400,
+  sceneHeight: KH(500),
   idle: '통화량 증가율·생산 증가율·기간·월급을 정한 뒤 <b>돈 찍어 보기</b>를 누르세요.',
   shortHint: '자유 탐구 탭에서 통화량 증가율을 3, 10, 50, 200 %로 바꿔 가며 기록하세요.',
   params: [
@@ -452,20 +574,14 @@ return {
       note:'빵 한 덩이 1,000원에서 시작합니다. 월급은 물가만큼 안 오른다고 두고 "실제 가치"를 봅니다.'}
   ],
   compute: function(p){ return calc(p.m, p.p, p.y, p.w); },
-  draw: function(c, W, H, p, r, tau){
-    var k = r ? Math.min(tau / 0.9, 1) : 0, C = r || calc(p.m, p.p, p.y, p.w), money = Math.pow(1 + p.m / 100, C.years * k), goods = Math.pow(1 + C.g / 100, C.years * k);
-    var cols = Math.max(4, Math.min(10, Math.floor((W / 2 - 52) / 24) + 1)), nar = cols < 10;
-    var lx = nar ? 20 : 40, ly = H - 90; txt(c, '나라 안의 돈', lx, 40, {bold:true}); var nM = Math.min(60, Math.round(10 * money)); for (var i = 0; i < nM; i++){ c.fillStyle = '#2E9E78'; c.fillRect(lx + (i % cols) * 22, ly - Math.floor(i / cols) * 14, 18, 10); } txt(c, '×' + f(money, 1), lx, ly + 30, {color:'#2E9E78', bold:true});
-    var rx = W / 2 + (nar ? 10 : 20); txt(c, '살 수 있는 물건', rx, 40, {bold:true}); var nG = Math.min(30, Math.round(10 * goods)); for (var j = 0; j < nG; j++) txt(c, '🍞', rx + (j % cols) * 24, ly - Math.floor(j / cols) * 26, {}); txt(c, '×' + f(goods, 2), rx, ly + 30, {color:'#D98E04', bold:true});
-    txt(c, r ? C.years + '년 뒤 빵값 ' + (C.bread < 1e6 ? f(C.bread, 0).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : C.bread.toExponential(1)) + '원 (' + f(Math.pow(C.mult, C.years), 1) + '배)' : '', 12, H - 14, {bold:true, color:C.hyper ? '#C8463D' : '#1E2833'});
-  },
+  draw: KDRAW(BG, SCENE),
   stats: function(p, r){
-    return [['통화량 · 생산 · 기간', '+' + r.m + ' % · +' + r.g + ' % · ' + r.years + '년'], ['연 물가 상승률', sgn(r.infl, 1) + ' %', r.infl > 10 ? PAL[4] : r.infl < 0 ? PAL[0] : PAL[1]], [r.years + '년 뒤 빵값', (r.bread < 1e9 ? f(r.bread, 0).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : r.bread.toExponential(2)) + '원', r.hyper ? PAL[4] : PAL[3]], ['월급이 그대로면', '살 수 있는 빵은 ' + f(r.real / r.wage * 100, 0) + ' % (월급 ' + r.wage + '만 원의 실제 가치 ' + f(r.real, 0) + '만 원)', PAL[4]],
+    return [['통화량 · 생산 · 기간', '+' + r.m + ' % · +' + r.g + ' % · ' + r.years + '년'], ['연 물가 상승률', sgn(r.infl, 1) + ' %', r.infl > 10 ? PAL[4] : r.infl < 0 ? PAL[0] : PAL[1]], [r.years + '년 뒤 빵값', won(r.bread), r.hyper ? PAL[4] : PAL[3]], ['월급이 그대로면', '살 수 있는 빵은 ' + (r.real / r.wage < 0.01 ? '1 % 미만' : f(r.real / r.wage * 100, 0) + ' %') + ' (월급 ' + r.wage + '만 원의 실제 가치 ' + (r.real < 1 ? '1만 원 미만' : f(r.real, 0) + '만 원') + ')', PAL[4]],
       ['판정', r.hyper ? '초고물가 (연 +100 % 이상, 월 약 ' + f(r.monthly, 0) + ' %) — 물가가 해마다 2배 이상 올라 돈의 가치가 빠르게 사라짐. 하이퍼인플레이션(월 50 % 이상)으로 치닫는 단계' : r.infl > 10 ? '높은 인플레이션 — 저축·월급 가치 급감' : r.infl < 0 ? '디플레이션 — 물가 하락' : '안정 (많은 나라가 2 % 안팎을 목표로 삼음)', r.hyper || r.infl > 10 ? PAL[4] : PAL[1]]];
   },
   columns: ['통화량', '생산', '기간', '물가 (%/년)', '빵값 (원)', '월급 실제 가치'],
   record: function(p, r){ return {m:r.m, g:r.g, years:r.years, infl:r.infl, bread:r.bread, real:r.real}; },
-  row: function(d){ return ['+' + d.m + '%', '+' + d.g + '%', d.years, sgn(d.infl, 1), d.bread < 1e9 ? f(d.bread, 0) : d.bread.toExponential(1), f(d.real, 0) + '만']; },
+  row: function(d){ return ['+' + d.m + '%', '+' + d.g + '%', d.years, sgn(d.infl, 1), f(d.bread, 0), f(d.real, 0) + '만']; },
   verify: function(rec, box){
     box.innerHTML = '<div class="vgrid">' +
       card('통화량 증가율과 물가 상승률', '<canvas class="chart" id="ch1" role="img" aria-label="통화량 증가율에 따른 물가 상승률"></canvas><ul class="readout" id="ro1"></ul><p class="ask">돈을 생산보다 빨리 찍으면 물가가 어떻게 되나요? 돈이 2배가 되었는데 살 수 있는 빵이 그대로면 누가 부자가 됐나요?</p>') +
@@ -474,7 +590,7 @@ return {
     Object.keys(byG).forEach(function(k, i){ var g = byG[k]; s1.push({color:PAL[i], pts:g.map(function(d){ return {x:d.m, y:d.infl}; })}); r1.push('<li>' + dot(PAL[i]) + '생산 +' + k + ' %: 기록 ' + g.length + '개</li>'); });
     drawScatter($('ch1'), {xLabel:'통화량 증가율 (%/년)', yLabel:'물가 상승률 (%/년)', series:s1});
     $('ro1').innerHTML = r1.join('') + '<li>점들이 거의 45° 직선 — 생산 증가분만큼만 물가가 덜 올라요.</li>';
-    $('ro2').innerHTML = tableHTML(['통화량', '생산', '기간', '물가/년', '빵값', '월급 실제 가치'], rec.map(function(d){ return ['+' + d.m + ' %', '+' + d.g + ' %', d.years + '년', sgn(d.infl, 1) + ' %', (d.bread < 1e9 ? f(d.bread, 0) : d.bread.toExponential(1)) + '원', f(d.real, 0) + '만 원']; }));
+    $('ro2').innerHTML = tableHTML(['통화량', '생산', '기간', '물가/년', '빵값', '월급 실제 가치'], rec.map(function(d){ return ['+' + d.m + ' %', '+' + d.g + ' %', d.years + '년', sgn(d.infl, 1) + ' %', won(d.bread), f(d.real, 0) + '만 원']; }));
   }
 };
 })();
