@@ -426,152 +426,291 @@ const TRUEM={1:[15,8],2:[60,9],3:[80,16],4:[50,8]};
 function estAct(cw,nd){ return Math.max(0,Math.min(100,Math.round(((nd/cw)-0.12)/0.43*92))); }
 
 function cellWall(col,w){ dctx.strokeStyle=col; dctx.lineWidth=w||2.2; dctx.lineJoin='round'; }
-function nucleus(x,y,r){
-  dctx.fillStyle='#8a6fd0'; dctx.beginPath(); dctx.arc(x,y,r,0,Math.PI*2); dctx.fill();
-  dctx.fillStyle='rgba(255,255,255,0.45)'; dctx.beginPath(); dctx.arc(x-r*0.3,y-r*0.3,r*0.32,0,Math.PI*2); dctx.fill();
+/* 그림 1 μm 가 몇 px 인지 (조직마다 배율이 다름) — 눈금 막대로 보여 주고, 세포·핵 크기를 TRUEM 에 맞춰 그린다 */
+const PXUM={1:37/15, 2:60/60, 3:76/80, 4:54/50};
+const BARUM={1:10, 2:50, 3:50, 4:50};
+/* 염색한 표본 위에 그린 핵: 핵막 + 염색질 알갱이 + 인 */
+function nucleusOn(g,x,y,r){
+  const ng=g.createRadialGradient(x-r*0.35,y-r*0.35,r*0.1,x,y,r);
+  ng.addColorStop(0,'#b7a2ea'); ng.addColorStop(1,'#6f55b8');
+  g.fillStyle=ng; g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.fill();
+  g.strokeStyle='#4f3a8f'; g.lineWidth=1; g.stroke();
+  g.fillStyle='rgba(70,45,130,0.55)';
+  for(let i=0;i<6;i++){ const a=i*2.1, d=r*0.55; g.beginPath(); g.arc(x+Math.cos(a)*d*((i%3)/3+0.3), y+Math.sin(a)*d*((i%2)/2+0.4), Math.max(0.8,r*0.11),0,Math.PI*2); g.fill(); }
+  g.fillStyle='#3d2a75'; g.beginPath(); g.arc(x+r*0.2,y+r*0.15,r*0.26,0,Math.PI*2); g.fill();
+  g.fillStyle='rgba(255,255,255,0.5)'; g.beginPath(); g.arc(x-r*0.38,y-r*0.38,r*0.22,0,Math.PI*2); g.fill();
+}
+function nucleus(x,y,r){ nucleusOn(dctx,x,y,r); }
+/* 엽록체: 타원 + 그라나 줄무늬 */
+function chloroOn(g,x,y,a,s){
+  s=s||1;
+  g.save(); g.translate(x,y); g.rotate(a);
+  g.fillStyle='#3f9b5b'; g.beginPath(); g.ellipse(0,0,4.2*s,2.7*s,0,0,Math.PI*2); g.fill();
+  g.strokeStyle='#226b36'; g.lineWidth=0.8; g.stroke();
+  g.strokeStyle='rgba(20,80,35,0.8)'; g.lineWidth=0.9;
+  for(let k=-1;k<=1;k++){ g.beginPath(); g.moveTo(k*2*s,-1.4*s); g.lineTo(k*2*s,1.4*s); g.stroke(); }
+  g.restore();
 }
 function chloroplasts(x,y,rx,ry,n,seed){
-  dctx.fillStyle='#3f9b5b';
   for(let i=0;i<n;i++){
-    const a=(i*2.399+seed);
-    const rr=0.62+((i*7)%5)*0.07;
-    dctx.beginPath();
-    dctx.ellipse(x+Math.cos(a)*rx*rr, y+Math.sin(a)*ry*rr, 3.6, 2.4, a, 0, Math.PI*2);
-    dctx.fill();
+    const a=(i*2.399+seed), rr=0.62+((i*7)%5)*0.07;
+    chloroOn(dctx, x+Math.cos(a)*rx*rr, y+Math.sin(a)*ry*rr, a, 0.9);
   }
+}
+/* 현미경 시야 배경 (표본 슬라이드) — 한 번만 만든다 */
+const FIELD=document.createElement('canvas'); FIELD.width=DW; FIELD.height=DH;
+(function(){
+  const g=FIELD.getContext('2d');
+  const rg=g.createRadialGradient(DW/2,DH/2-20,30,DW/2,DH/2,DW*0.62);
+  rg.addColorStop(0,'#fdfdf6'); rg.addColorStop(0.75,'#f3f6ec'); rg.addColorStop(1,'#dfe6da');
+  g.fillStyle=rg; g.fillRect(0,0,DW,DH);
+  /* 슬라이드 위 작은 먼지·염색 얼룩 */
+  for(let i=0;i<70;i++){
+    g.fillStyle='rgba(120,140,110,'+(0.05+(i%5)*0.02)+')';
+    g.beginPath(); g.arc((i*97)%DW,(i*53)%DH,0.8+(i%4)*0.5,0,Math.PI*2); g.fill();
+  }
+  /* 현미경 시야 가장자리 어둡게 */
+  const vg=g.createRadialGradient(DW/2,DH/2,DH*0.55,DW/2,DH/2,DW*0.66);
+  vg.addColorStop(0,'rgba(23,50,56,0)'); vg.addColorStop(1,'rgba(23,50,56,0.16)');
+  g.fillStyle=vg; g.fillRect(0,0,DW,DH);
+})();
+const TCACHE={};
+function tissueCanvas(id){
+  if(TCACHE[id]) return TCACHE[id];
+  const c=document.createElement('canvas'); c.width=DW; c.height=DH;
+  const g=c.getContext('2d'); g.lineJoin='round';
+  const k=PXUM[id];
+  if(id===1){
+    const x0=52,y0=44,cw=40,ch=34,cols=8,rows=5;
+    /* 생장점을 감싼 뿌리골무 쪽으로 갈수록 세포질이 진하다 */
+    for(let r=0;r<rows;r++) for(let cc=0;cc<cols;cc++){
+      const x=x0+cc*cw, y=y0+r*ch, w=cw-3, h=ch-3;
+      const cg=g.createLinearGradient(x,y,x+w,y+h);
+      cg.addColorStop(0,'#f1faee'); cg.addColorStop(1,'#d7ecd3');
+      g.fillStyle=cg; g.beginPath(); g.roundRect?g.roundRect(x,y,w,h,4):g.rect(x,y,w,h); g.fill();
+      /* 세포질 알갱이 */
+      g.fillStyle='rgba(63,122,74,0.25)';
+      for(let q=0;q<6;q++){ g.beginPath(); g.arc(x+4+((q*13+cc*5)%(w-8)), y+4+((q*7+r*3)%(h-8)), 0.9,0,Math.PI*2); g.fill(); }
+      /* 세포벽: 두 겹(진한 선 + 안쪽 밝은 선) */
+      g.strokeStyle='#3f7a4a'; g.lineWidth=2.4; g.beginPath(); g.roundRect?g.roundRect(x,y,w,h,4):g.rect(x,y,w,h); g.stroke();
+      g.strokeStyle='rgba(255,255,255,0.7)'; g.lineWidth=1; g.beginPath(); g.roundRect?g.roundRect(x+2.5,y+2.5,w-5,h-5,3):g.rect(x+2.5,y+2.5,w-5,h-5); g.stroke();
+      nucleusOn(g, x+w/2, y+h/2, 8*k/2);
+    }
+  }else if(id===2){
+    const y0=44, rows=4, rowH=36, x0=40, x1=400;
+    const eg=g.createLinearGradient(0,y0,0,y0+rows*rowH);
+    eg.addColorStop(0,'#f7fbf6'); eg.addColorStop(1,'#e6f1e4');
+    g.fillStyle=eg; g.fillRect(x0,y0,x1-x0,rows*rowH);
+    /* 큐티클처럼 반짝이는 결 */
+    g.fillStyle='rgba(255,255,255,0.45)';
+    for(let i=0;i<8;i++){ g.beginPath(); g.ellipse(x0+20+i*46, y0+10+(i%4)*34, 14, 3, 0.3, 0, Math.PI*2); g.fill(); }
+    /* 핵: 세포마다 하나 (기공 자리는 비움) */
+    for(let r=0;r<rows;r++) for(let kk=0;kk<6;kk++){
+      const nx=x0+kk*((x1-x0)/6)+((r%2)?18:0)+30, ny=y0+r*rowH+rowH/2+((kk%2)?5:-5);
+      if(nx>x1-8) continue;
+      if(Math.abs(nx-220)<44 && Math.abs(ny-(y0+rows*rowH/2))<44) continue;
+      nucleusOn(g, nx, ny, 9*k/2);
+    }
+    g.strokeStyle='#3f7a4a'; g.lineWidth=2.4; g.lineCap='round';
+    for(let r=0;r<=rows;r++){
+      const y=y0+r*rowH;
+      g.beginPath();
+      for(let x=x0;x<=x1;x+=4){ const yy=y+Math.sin((x/26)+r*1.7)*5; if(x===x0) g.moveTo(x,yy); else g.lineTo(x,yy); }
+      g.stroke();
+    }
+    for(let r=0;r<rows;r++){
+      for(let kk=1;kk<6;kk++){
+        const bx=x0+kk*((x1-x0)/6)+((r%2)?18:0);
+        g.beginPath();
+        for(let y=y0+r*rowH;y<=y0+(r+1)*rowH;y+=3){ const xx=bx+Math.sin((y/13)+kk)*4.5; if(y===y0+r*rowH) g.moveTo(xx,y); else g.lineTo(xx,y); }
+        g.stroke();
+      }
+    }
+    /* 기공 둘레 부세포 */
+    const gx=220, gy=y0+rows*rowH/2;
+    g.fillStyle='rgba(230,243,226,0.95)'; g.beginPath(); g.ellipse(gx,gy,40,32,0,0,Math.PI*2); g.fill();
+    g.strokeStyle='#3f7a4a'; g.lineWidth=2; g.stroke();
+  }else if(id===3){
+    const cols=5, rows=3, rx=38, ry=30, x0=76, y0=64;
+    for(let r=0;r<rows;r++) for(let cc=0;cc<cols;cc++){
+      const x=x0+cc*(rx*2-6)+((r%2)?rx-3:0), y=y0+r*(ry*1.8);
+      if(x>DW-40) continue;
+      const cg=g.createRadialGradient(x-rx*0.3,y-ry*0.3,4,x,y,rx);
+      cg.addColorStop(0,'#f6fcf4'); cg.addColorStop(1,'#dcefd8');
+      g.fillStyle=cg; g.beginPath(); g.ellipse(x,y,rx,ry,0,0,Math.PI*2); g.fill();
+      g.strokeStyle='#3f7a4a'; g.lineWidth=2.4; g.stroke();
+      g.strokeStyle='rgba(255,255,255,0.75)'; g.lineWidth=1; g.beginPath(); g.ellipse(x,y,rx-3,ry-3,0,0,Math.PI*2); g.stroke();
+      /* 큰 액포 */
+      const vg=g.createRadialGradient(x-6,y-6,2,x,y,rx*0.62);
+      vg.addColorStop(0,'rgba(225,242,252,0.9)'); vg.addColorStop(1,'rgba(160,205,232,0.75)');
+      g.fillStyle=vg; g.beginPath(); g.ellipse(x+2,y-1,rx*0.58,ry*0.55,0,0,Math.PI*2); g.fill();
+      g.strokeStyle='rgba(90,150,190,0.6)'; g.lineWidth=1; g.stroke();
+      nucleusOn(g, x-rx*0.55, y+ry*0.45, Math.min(16*k/2, ry*0.3));
+    }
+  }else{
+    const vx=118, vw=54, top=70, bot=DH-104, sx=252, sw=44;
+    /* 주변 유조직 세포(흐리게) */
+    g.strokeStyle='rgba(63,122,74,0.28)'; g.lineWidth=1.5;
+    for(let yy=top-6;yy<bot+6;yy+=26) for(let xx=40;xx<DW-30;xx+=34){
+      if((xx>vx-36&&xx<vx+vw+4)||(xx>sx-36&&xx<sx+sw+28)) continue;
+      g.beginPath(); g.ellipse(xx+(Math.round((yy-top)/26)%2?10:0), yy, 15, 11, 0, 0, Math.PI*2); g.stroke();
+    }
+    /* 물관: 나무질 벽 + 나선무늬 두께 + 벽공 */
+    const xg=g.createLinearGradient(vx,0,vx+vw,0);
+    xg.addColorStop(0,'#ead7bd'); xg.addColorStop(0.5,'#fbf3e8'); xg.addColorStop(1,'#e2cba9');
+    g.fillStyle=xg; g.fillRect(vx,top,vw,bot-top);
+    g.strokeStyle='#a86825'; g.lineWidth=3; g.strokeRect(vx,top,vw,bot-top);
+    g.strokeStyle='#c89a5e'; g.lineWidth=2.6;
+    for(let y=top+6;y<bot;y+=13){ g.beginPath(); g.moveTo(vx+3,y); g.quadraticCurveTo(vx+vw/2,y+7,vx+vw-3,y-4); g.stroke(); }
+    g.fillStyle='rgba(168,104,37,0.35)';
+    for(let y=top+10;y<bot;y+=16){ g.beginPath(); g.ellipse(vx+5,y,1.6,3,0,0,Math.PI*2); g.fill(); g.beginPath(); g.ellipse(vx+vw-5,y+8,1.6,3,0,0,Math.PI*2); g.fill(); }
+    /* 체관 */
+    const pg=g.createLinearGradient(sx,0,sx+sw,0);
+    pg.addColorStop(0,'#e0f0d4'); pg.addColorStop(0.5,'#f6fbf1'); pg.addColorStop(1,'#d9ecca');
+    g.fillStyle=pg; g.fillRect(sx,top,sw,bot-top);
+    g.strokeStyle='#3f7a4a'; g.lineWidth=3; g.strokeRect(sx,top,sw,bot-top);
+    for(let y=top+42;y<bot;y+=42){
+      g.strokeStyle='#3f7a4a'; g.lineWidth=2.4;
+      g.beginPath(); g.moveTo(sx,y); g.quadraticCurveTo(sx+sw/2,y+3,sx+sw,y); g.stroke();
+      g.fillStyle='#fdfefb';
+      for(let q=0;q<5;q++){ g.beginPath(); g.arc(sx+8+q*7, y+1, 2.2, 0, Math.PI*2); g.fill(); g.strokeStyle='rgba(63,122,74,0.6)'; g.lineWidth=0.8; g.stroke(); }
+    }
+    /* 반세포: 진한 세포질 + 핵 */
+    const cg=g.createLinearGradient(sx+sw+4,0,sx+sw+24,0);
+    cg.addColorStop(0,'#cfe6bd'); cg.addColorStop(1,'#bcdba7');
+    g.fillStyle=cg; g.fillRect(sx+sw+4, top, 20, bot-top);
+    g.strokeStyle='#3f7a4a'; g.lineWidth=2; g.strokeRect(sx+sw+4, top, 20, bot-top);
+    for(let y=top+34;y<bot;y+=34){ g.beginPath(); g.moveTo(sx+sw+4,y); g.lineTo(sx+sw+24,y); g.stroke(); }
+    for(let y=top+17;y<bot;y+=34) nucleusOn(g, sx+sw+14, y, 8*k/2);
+  }
+  TCACHE[id]=c; return c;
+}
+/* 눈금 막대 — 오른쪽 위 */
+function scaleBar(id){
+  const um=BARUM[id], L=um*PXUM[id], xr=418, y=30;
+  dctx.fillStyle='rgba(255,255,255,0.92)';
+  if(dctx.roundRect){ dctx.beginPath(); dctx.roundRect(xr-Math.max(L,52)-8, 6, Math.max(L,52)+16, 32, 7); dctx.fill(); }
+  dctx.strokeStyle='#173238'; dctx.lineWidth=3;
+  dctx.beginPath(); dctx.moveTo(xr-L,y); dctx.lineTo(xr,y); dctx.stroke();
+  dctx.lineWidth=1.6;
+  dctx.beginPath(); dctx.moveTo(xr-L,y-5); dctx.lineTo(xr-L,y+4); dctx.moveTo(xr,y-5); dctx.lineTo(xr,y+4); dctx.stroke();
+  dctx.font="700 12px 'Noto Sans KR', sans-serif"; dctx.textAlign='center'; dctx.fillStyle='#173238';
+  dctx.fillText(um+' μm', xr-L/2, y-8);
+  dctx.textAlign='left';
 }
 /* 1. 분열조직 — 작고 크기가 고른 네모 세포, 핵이 크고, 가끔 세포가 둘로 나뉜다 */
 function drawMeristem(now){
   const x0=52,y0=44,cw=40,ch=34,cols=8,rows=5;
   const divIdx=Math.floor(now/2600)%(cols*rows);
   const divF=((now%2600)/2600);
-  for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
-    const x=x0+c*cw, y=y0+r*ch, i=r*cols+c;
-    dctx.fillStyle='#eaf6ea';
-    dctx.fillRect(x,y,cw-3,ch-3);
-    cellWall('#3f7a4a',2.4); dctx.strokeRect(x,y,cw-3,ch-3);
-    nucleus(x+(cw-3)/2, y+(ch-3)/2, 7.5);
-    if(i===divIdx && divF>0.25){
-      /* 세포판이 자라며 세포가 둘로 갈라진다 */
-      const f=Math.min(1,(divF-0.25)/0.5);
-      dctx.strokeStyle='#a86825'; dctx.lineWidth=2.5;
-      dctx.beginPath();
-      dctx.moveTo(x+(cw-3)/2, y+(ch-3)/2-(ch-3)/2*f);
-      dctx.lineTo(x+(cw-3)/2, y+(ch-3)/2+(ch-3)/2*f);
-      dctx.stroke();
-    }
+  dctx.drawImage(tissueCanvas(1),0,0);
+  const c=divIdx%cols, r=Math.floor(divIdx/cols);
+  const x=x0+c*cw, y=y0+r*ch;
+  if(divF>0.08){
+    /* 나뉘는 세포: 핵 대신 염색체가 두 무리로 갈라진다 */
+    const w=cw-3, h=ch-3, cx=x+w/2, cy=y+h/2;
+    dctx.fillStyle='#e9f6e6'; dctx.fillRect(x+3,y+3,w-6,h-6);
+    const sp=Math.min(1,divF/0.45)*8;
+    dctx.strokeStyle='#5a3fa0'; dctx.lineWidth=2; dctx.lineCap='round';
+    [-1,1].forEach(s=>{ for(let q=-2;q<=2;q++){ dctx.beginPath(); dctx.moveTo(cx+s*sp-2,cy+q*3.4); dctx.lineTo(cx+s*sp+2,cy+q*3.4+1.2); dctx.stroke(); } });
+    dctx.strokeStyle='rgba(90,63,160,0.25)'; dctx.lineWidth=0.8;
+    for(let q=-2;q<=2;q++){ dctx.beginPath(); dctx.moveTo(cx-sp,cy+q*3.4); dctx.lineTo(cx+sp,cy+q*3.4); dctx.stroke(); }
+    dctx.lineCap='butt';
   }
+  if(divF>0.25){
+    /* 세포판이 자라며 세포가 둘로 갈라진다 */
+    const f=Math.min(1,(divF-0.25)/0.5);
+    dctx.strokeStyle='#a86825'; dctx.lineWidth=2.5;
+    dctx.beginPath();
+    dctx.moveTo(x+(cw-3)/2, y+(ch-3)/2-(ch-3)/2*f);
+    dctx.lineTo(x+(cw-3)/2, y+(ch-3)/2+(ch-3)/2*f);
+    dctx.stroke();
+  }
+  scaleBar(1);
   CAPL('세포가 작고 크기가 고르며 핵이 크다 — 계속 분열해 식물을 자라게 한다', 'rgba(255,255,255,0.96)', '#173238', 17);
 }
 /* 2. 표피조직 — 퍼즐 조각처럼 구불구불한 세포 + 기공(공변세포 한 쌍) */
 function drawEpidermis(now){
-  const y0=44, rows=4, rowH=36, x0=40, x1=400;
-  dctx.fillStyle='#f2f8f4'; dctx.fillRect(x0,y0,x1-x0,rows*rowH);
-  cellWall('#3f7a4a',2.4);
-  for(let r=0;r<=rows;r++){
-    const y=y0+r*rowH;
-    dctx.beginPath();
-    for(let x=x0;x<=x1;x+=4){
-      const yy=y+Math.sin((x/26)+r*1.7)*5;
-      if(x===x0) dctx.moveTo(x,yy); else dctx.lineTo(x,yy);
-    }
-    dctx.stroke();
-  }
-  for(let r=0;r<rows;r++){
-    for(let k=1;k<6;k++){
-      const bx=x0+k*((x1-x0)/6)+((r%2)?18:0);
-      dctx.beginPath();
-      for(let y=y0+r*rowH;y<=y0+(r+1)*rowH;y+=3){
-        const xx=bx+Math.sin((y/13)+k)*4.5;
-        if(y===y0+r*rowH) dctx.moveTo(xx,y); else dctx.lineTo(xx,y);
-      }
-      dctx.stroke();
-    }
-  }
+  const y0=44, rows=4, rowH=36;
+  dctx.drawImage(tissueCanvas(2),0,0);
   /* 기공: 콩팥 모양 공변세포 두 개가 마주 본 형태 */
   const gx=220, gy=y0+rows*rowH/2, open=7+Math.sin(now/900)*2;
-  [-1,1].forEach(s=>{
-    dctx.fillStyle='#5fae68';
-    dctx.beginPath();
-    dctx.ellipse(gx+s*(open+7), gy, 8, 20, s*0.14, 0, Math.PI*2);
-    dctx.fill();
-    dctx.strokeStyle='#2f7a3c'; dctx.lineWidth=2; dctx.stroke();
-    chloroplasts(gx+s*(open+7), gy, 4, 12, 5, s);
-  });
+  /* 구멍(안쪽이 어둡다) */
   dctx.fillStyle='#173238';
-  dctx.beginPath(); dctx.ellipse(gx, gy, open*0.55, 15, 0, 0, Math.PI*2); dctx.fill();
+  dctx.beginPath(); dctx.ellipse(gx, gy, open*0.55+1, 16, 0, 0, Math.PI*2); dctx.fill();
+  dctx.fillStyle='rgba(90,120,130,0.5)';
+  dctx.beginPath(); dctx.ellipse(gx, gy, open*0.3, 11, 0, 0, Math.PI*2); dctx.fill();
+  [-1,1].forEach(s=>{
+    const cx=gx+s*(open+7);
+    dctx.fillStyle='#5fae68';
+    dctx.beginPath(); dctx.ellipse(cx, gy, 8, 20, s*0.14, 0, Math.PI*2); dctx.fill();
+    dctx.fillStyle='rgba(255,255,255,0.25)';
+    dctx.beginPath(); dctx.ellipse(cx+s*2.5, gy-4, 3, 11, s*0.14, 0, Math.PI*2); dctx.fill();
+    dctx.strokeStyle='#2f7a3c'; dctx.lineWidth=2;
+    dctx.beginPath(); dctx.ellipse(cx, gy, 8, 20, s*0.14, 0, Math.PI*2); dctx.stroke();
+    /* 구멍 쪽 두꺼운 벽 */
+    dctx.strokeStyle='#245f30'; dctx.lineWidth=3;
+    dctx.beginPath(); dctx.ellipse(cx, gy, 8, 20, s*0.14, s<0?-0.9:Math.PI-0.9, s<0?0.9:Math.PI+0.9); dctx.stroke();
+    chloroplasts(cx, gy, 4, 12, 5, s);
+  });
   CAP(gx, gy-42, '기공', 'rgba(255,255,255,0.96)', '#173238', 18);
+  scaleBar(2);
   CAPL('조각을 맞춘 듯 구불구불한 세포 — 겉을 덮어 보호하고, 기공으로 기체가 드나든다', 'rgba(255,255,255,0.96)', '#173238', 17);
 }
-/* 3. 유조직 — 크고 둥근 세포, 큰 액포와 엽록체 */
+/* 3. 유조직 — 크고 둥근 세포, 큰 액포와 엽록체 (엽록체가 액포 둘레를 천천히 돈다: 원형질 흐름) */
 function drawParenchyma(now){
   const cols=5, rows=3, rx=38, ry=30, x0=76, y0=64;
+  dctx.drawImage(tissueCanvas(3),0,0);
   for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
     const x=x0+c*(rx*2-6)+((r%2)?rx-3:0), y=y0+r*(ry*1.8);
     if(x>DW-40) continue;
-    dctx.fillStyle='#eef8ee';
-    dctx.beginPath(); dctx.ellipse(x,y,rx,ry,0,0,Math.PI*2); dctx.fill();
-    cellWall('#3f7a4a',2.2); dctx.stroke();
-    /* 큰 액포 */
-    dctx.fillStyle='rgba(180,215,235,0.55)';
-    dctx.beginPath(); dctx.ellipse(x,y,rx*0.6,ry*0.58,0,0,Math.PI*2); dctx.fill();
-    chloroplasts(x,y,rx*0.82,ry*0.82,9,r+c);
-    nucleus(x-rx*0.5, y+ry*0.42, 5.5);
+    const seed=r+c, rot=now/6000*((seed%2)?1:-1);
+    for(let i=0;i<9;i++){
+      const a=i*0.70+seed+rot;
+      chloroOn(dctx, x+Math.cos(a)*rx*0.78, y+Math.sin(a)*ry*0.76, a+Math.PI/2, 1);
+    }
   }
+  scaleBar(3);
   CAPL('크고 둥근 세포에 큰 액포와 엽록체 — 광합성과 양분 저장을 맡는다', 'rgba(255,255,255,0.96)', '#173238', 17);
 }
 /* 4. 관다발조직 — 물관(위아래로 뚫린 굵은 관) + 체관(체판이 있는 관) */
 function drawVascular(now){
-  /* 물관 */
   const vx=118, vw=54, top=70, bot=DH-104;   /* 제목·아래 두 줄 설명과 이름표가 겹치지 않게 */
-  dctx.fillStyle='#f6ece0';
-  dctx.fillRect(vx,top,vw,bot-top);
-  cellWall('#a86825',3); dctx.strokeRect(vx,top,vw,bot-top);
-  dctx.strokeStyle='#c89a5e'; dctx.lineWidth=3;
-  for(let y=top+14;y<bot;y+=20){
-    dctx.beginPath(); dctx.moveTo(vx+3,y); dctx.lineTo(vx+vw-3,y-4); dctx.stroke();
-  }
+  dctx.drawImage(tissueCanvas(4),0,0);
   /* 물이 위로 흐름 */
   const ph=(now/900)%1;
-  dctx.fillStyle='rgba(90,169,214,0.85)';
   for(let i=0;i<5;i++){
-    const f=((ph+i/5)%1);
-    dctx.beginPath(); dctx.arc(vx+vw/2, bot-6-f*(bot-top-12), 5, 0, Math.PI*2); dctx.fill();
+    const f=((ph+i/5)%1), yy=bot-6-f*(bot-top-12);
+    dctx.fillStyle='rgba(90,169,214,0.9)';
+    dctx.beginPath(); dctx.arc(vx+vw/2, yy, 5, 0, Math.PI*2); dctx.fill();
+    dctx.fillStyle='rgba(255,255,255,0.8)';
+    dctx.beginPath(); dctx.arc(vx+vw/2-1.6, yy-1.6, 1.6, 0, Math.PI*2); dctx.fill();
   }
   CAP(vx+vw/2, top-16, '물관', 'rgba(47,143,157,0.95)', '#fff', 18);
   CAP(vx+vw/2, bot+18, '물 ↑', 'rgba(255,255,255,0.96)', '#2f8f9d', 18);
-
-  /* 체관 + 반세포 */
   const sx=252, sw=44;
-  dctx.fillStyle='#f0f7ea';
-  dctx.fillRect(sx,top,sw,bot-top);
-  cellWall('#3f7a4a',3); dctx.strokeRect(sx,top,sw,bot-top);
-  dctx.strokeStyle='#3f7a4a'; dctx.lineWidth=2;
-  for(let y=top+42;y<bot;y+=42){
-    dctx.beginPath(); dctx.moveTo(sx,y); dctx.lineTo(sx+sw,y); dctx.stroke();
-    dctx.fillStyle='#fff';
-    for(let k=0;k<5;k++){ dctx.beginPath(); dctx.arc(sx+8+k*7, y, 2.2, 0, Math.PI*2); dctx.fill(); }
-  }
-  /* 반세포 */
-  dctx.fillStyle='#dff0d0';
-  dctx.fillRect(sx+sw+4, top, 20, bot-top);
-  cellWall('#3f7a4a',2); dctx.strokeRect(sx+sw+4, top, 20, bot-top);
-  for(let y=top+22;y<bot;y+=34) nucleus(sx+sw+14, y, 5);
   /* 양분이 아래로 흐름 */
-  dctx.fillStyle='rgba(217,142,59,0.9)';
   for(let i=0;i<5;i++){
-    const f=((now/1100+i/5)%1);
-    dctx.beginPath(); dctx.arc(sx+sw/2, top+6+f*(bot-top-12), 5, 0, Math.PI*2); dctx.fill();
+    const f=((now/1100+i/5)%1), yy=top+6+f*(bot-top-12);
+    dctx.fillStyle='rgba(217,142,59,0.92)';
+    dctx.beginPath(); dctx.arc(sx+sw/2, yy, 5, 0, Math.PI*2); dctx.fill();
+    dctx.fillStyle='rgba(255,255,255,0.7)';
+    dctx.beginPath(); dctx.arc(sx+sw/2-1.6, yy-1.6, 1.5, 0, Math.PI*2); dctx.fill();
   }
   CAP(sx+sw/2, top-16, '체관', 'rgba(63,155,91,0.95)', '#fff', 18);
   CAP(sx+sw/2+10, bot+18, '양분 ↓', 'rgba(255,255,255,0.96)', '#a86825', 18);
+  scaleBar(4);
   CAPL('물관은 뚫린 관으로 물을, 체관은 체판이 있는 관으로 양분을 나른다', 'rgba(255,255,255,0.96)', '#173238', 17);
 }
 function drawDevice(){
   const now=performance.now();
   dctx.clearRect(0,0,DW,DH);
-  dctx.fillStyle='#fbfdfb'; dctx.fillRect(0,0,DW,DH);
+  dctx.drawImage(FIELD,0,0);
   if(!curX){
+    /* 아직 고르지 않았을 때: 빈 현미경 시야 */
+    dctx.strokeStyle='rgba(23,50,56,0.18)'; dctx.lineWidth=2;
+    dctx.beginPath(); dctx.arc(DW/2,DH/2,110,0,Math.PI*2); dctx.stroke();
+    dctx.beginPath(); dctx.moveTo(DW/2-14,DH/2); dctx.lineTo(DW/2+14,DH/2); dctx.moveTo(DW/2,DH/2-14); dctx.lineTo(DW/2,DH/2+14); dctx.stroke();
     CAP(DW/2, DH/2, '관찰할 조직을 선택하세요', 'rgba(255,255,255,0.96)', '#4a636a', 20);
   }else{
     if(curX===1) drawMeristem(now);
