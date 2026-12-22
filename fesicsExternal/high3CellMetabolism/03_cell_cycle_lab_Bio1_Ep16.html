@@ -450,6 +450,89 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 띄어쓰기에서 줄바꿈. 다음 줄이 시작할 y 를 돌려준다 */
+  function wrap(c, s, x, y, mw, o, lh){
+    o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 15) + 'px ' + FONT; var l = '', out = [];
+    String(s).split(' ').forEach(function(w){ var t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > mw){ out.push(l); l = w; } else l = t; }); out.push(l);
+    out.forEach(function(q, i){ tx(c, q, x, y + i * (lh || 21), o); }); return y + out.length * (lh || 21);
+  }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.86)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function plain(c, x0, x1, H, a, b){ c.fillStyle = lg(c, 0, 0, 0, H, [0, a || '#F6FAFD', 1, b || '#E8EFF6']); c.fillRect(x0, 0, x1 - x0, H); }
+  function rnd(i, j){ var q = Math.sin(i * 127.1 + (j || 0) * 311.7 + 17.3) * 43758.5453; return q - Math.floor(q); }
+  /* 핵: 이중막·핵공·염색질·인 */
+  function nucleus(c, x, y, r, o){
+    o = o || {}; ell(c, x, y, r, r); c.fillStyle = rg(c, x - r * .3, y - r * .35, r * .1, r, [0, o.a || '#EFE6FA', .7, o.b || '#C9B5E8', 1, o.d || '#A78BD3']); c.fill();
+    if (r > 9){ c.save(); c.clip(); c.strokeStyle = 'rgba(90,60,150,.35)'; c.lineWidth = Math.max(.8, r * .05); for (var i = 0; i < 7; i++){ var a = rnd(i, 1) * 6.3, d = r * (.25 + .5 * rnd(i, 2)), px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; c.beginPath(); c.moveTo(px - r * .25, py); c.bezierCurveTo(px - r * .1, py - r * .3, px + r * .1, py + r * .3, px + r * .28, py - r * .05); c.stroke(); } c.restore(); }
+    ell(c, x + r * .22, y + r * .18, r * .28, r * .26); c.fillStyle = '#6A4AA8'; c.fill();
+    ell(c, x, y, r, r); c.strokeStyle = o.line || '#7657B3'; c.lineWidth = o.lw || Math.max(1, r * .07); c.stroke();
+    if (r > 14){ ell(c, x, y, r + 3, r + 3); c.lineWidth = Math.max(1, r * .05); c.setLineDash([r * .42, r * .12]); c.stroke(); c.setLineDash([]); }
+  }
+  return {hx:hx, mix:mix, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, wrap:wrap, sheet:sheet, ball:ball, stage:stage, plain:plain, rnd:rnd, nucleus:nucleus};
+})();
+/* 염색체 한 개(염색 분체 dbl 이면 두 가닥). 동원체가 (x, y), 팔 길이 L, 팔이 휘는 방향 bend */
+function chrom(c, x, y, L, w, dbl, bend, rot, col){
+  c.save(); c.translate(x, y); c.rotate(rot || 0); c.lineCap = 'round'; c.lineJoin = 'round';
+  var g = dbl ? w * .62 : 0, one = function(o){ c.beginPath(); c.moveTo(o * 1.6 + bend * L, -L); c.quadraticCurveTo(o, -L * .35, o * .6, 0); c.quadraticCurveTo(o, L * .35, o * 1.6 + bend * L, L); };
+  [[w + .9, G.mix(col, '#180818', .45)], [w, col], [w * .35, G.mix(col, '#FFFFFF', .4)]].forEach(function(s, i){ if (i === 2 && w < 2.4) return; c.strokeStyle = s[1]; c.lineWidth = s[0]; if (dbl){ one(-g); c.stroke(); one(g); c.stroke(); } else { one(0); c.stroke(); } });
+  c.restore();
+}
+/* 세포벽과 세포질 */
+function cellBox(c, x, y, w, h, ph){
+  var r = Math.min(8, h * .14); G.rr(c, x - w / 2, y - h / 2, w, h, r); c.fillStyle = ph < 0 ? '#F6EDE4' : h > 40 ? G.rg(c, x, y, h * .1, w * .6, [0, '#FCF1EC', 1, '#F0DCD3']) : '#F6E6DE'; c.fill();
+  if (h > 40){ c.fillStyle = 'rgba(170,110,130,.22)'; for (var i = 0; i < 60; i++){ c.beginPath(); c.arc(x + (G.rnd(i, 1) - .5) * w * .94, y + (G.rnd(i, 2) - .5) * h * .9, .7 + G.rnd(i, 3), 0, 7); c.fill(); } }
+  G.rr(c, x - w / 2, y - h / 2, w, h, r); c.strokeStyle = '#BFA68F'; c.lineWidth = h > 40 ? 5 : 1.6; c.stroke(); if (h > 40){ c.strokeStyle = '#E9D9C6'; c.lineWidth = 1.6; c.stroke(); }
+}
+/* 한 세포 안의 모습: 0 간기, 1 전기, 2 중기, 3 후기, 4 말기 (방추사 축은 가로). stop: 억제제로 방추사가 없음 */
+function phasePic(c, x, y, w, h, ph, G0, stop){
+  var big = h > 40, CH = ['#7A2E6E', '#8C3A8C', '#6A3A9E'], i, s, n = big ? 8 : 5, lw = Math.max(1.5, h * .06);
+  function spindle(op){ c.strokeStyle = 'rgba(110,90,160,' + op + ')'; c.lineWidth = big ? 1.2 : .7; var m = big ? 5 : 2; for (var z = -m; z <= m; z++){ c.beginPath(); c.moveTo(x - w * .43, y); c.quadraticCurveTo(x, y + z / m * h * .62, x + w * .43, y); c.stroke(); } }
+  if (ph === 0) G.nucleus(c, x, y, h * .3, {a:'#F0D8EE', b:'#D49CCB', d:'#B06FA8', line:'#8E4F86'});
+  else if (ph === 1){
+    G.ell(c, x, y, h * .36, h * .36); c.fillStyle = 'rgba(215,165,208,.35)'; c.fill(); c.strokeStyle = 'rgba(142,79,134,.7)'; c.lineWidth = big ? 1.8 : 1; c.setLineDash(big ? [6, 7] : [2, 2]); c.stroke(); c.setLineDash([]);
+    for (i = 0; i < n; i++){ var a = i * 2.4 + G0() * .6, d = h * .245 * Math.sqrt((i + .4) / n); chrom(c, x + Math.cos(a) * d, y + Math.sin(a) * d, h * .1, lw * .75, big, .35 * (i % 2 ? 1 : -1), G0() * 3.1, CH[i % 3]); }
+  } else if (ph === 2){
+    if (!stop) spindle(.42);
+    for (i = 0; i < n; i++){ var yy = y + (i - (n - 1) / 2) * h * (big ? .1 : .15), sx = stop ? (G0() - .5) * w * .22 : 0; chrom(c, x + sx, yy, h * (big ? .06 : .08), lw * (big ? .72 : 1), big, 0, stop ? (G0() - .5) * 2 : 1.571, CH[i % 3]); }
+  } else if (ph === 3){
+    spindle(.36);
+    [-1, 1].forEach(function(sd){ for (i = 0; i < n; i++){ var u = (i - (n - 1) / 2) / (n / 2); chrom(c, x + sd * w * (.29 - .05 * u * u), y + u * h * .32, h * .07, lw * .7, false, -sd * 1.1, 0, CH[i % 3]); } });
+  } else {
+    [-1, 1].forEach(function(sd){ G.nucleus(c, x + sd * w * .26, y, h * .23, {a:'#EBD0E8', b:'#C88ABF', d:'#A05E98', line:'#8E4F86'}); });
+    /* 식물 세포(양파)는 가운데에 세포판이 생겨 둘로 나뉨 */
+    if (big){ spindle(.16); for (i = -4; i <= 4; i++) G.ball(c, x + (i % 2) * 1.5, y + i * h * .085, 4, '#D9B98C'); } else G.line(c, [[x, y - h * .4], [x, y + h * .4]], '#A5835F', 2);
+  }
+}
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 function rng(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -529,7 +612,7 @@ function drawPhase(c, x, y, w, h, ph, G){
   c.lineCap = 'butt';
 }
 return {
-  sceneHeight: 470,
+  sceneHeight: function(w){ return Math.round(474 * Math.min(w / 340, 1.2)); },
   idle: '관찰할 세포 수와 조건을 정한 뒤 <b>현미경 관찰</b>을 누르세요. 누를 때마다 새로 세어 봅니다.',
   shortHint: '자유 탐구 탭에서 세포 수를 늘려 가며 관찰하고, 억제제 처리도 기록하세요.',
   params: [
@@ -545,55 +628,48 @@ return {
     return {run:run, n:n, treat:treat, cnt:cnt, frac:frac, times:times, P:PHASE[p.p], pi:p.p, t:Math.round(times[p.p] * 100) / 100};
   },
   draw: function(c, W, H, p, r, tau){
-    var k = r ? Math.min(tau / 0.85, 1) : 0, pi = p.p;
-    // 현미경 시야
-    var cx = Math.min(W * 0.26, 145), cy = 150, R = Math.min(100, W * 0.24);
-    c.fillStyle = '#FBF7F2'; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = '#5B6776'; c.lineWidth = 3; c.stroke();
-    c.save(); c.beginPath(); c.arc(cx, cy, R - 2, 0, Math.PI * 2); c.clip();
-    /* 시야 안 세포를 벽돌처럼 놓고, 시기는 측정한 비율(측정 전에는 조건의 대표 비율)대로 나눠 줌 */
-    var cw = R * 0.40, chh = R * 0.27, full = [], edge = [];
-    for (var row = -5; row <= 5; row++) for (var col = -5; col <= 5; col++){
-      var ccx = cx + col * cw + (row & 1 ? cw / 2 : 0), ccy = cy + row * chh, dd = Math.hypot(ccx - cx, ccy - cy);
-      if (dd + Math.hypot(cw, chh) * 0.42 < R) full.push({x:ccx, y:ccy}); else if (dd - Math.hypot(cw, chh) / 2 < R) edge.push({x:ccx, y:ccy});
-    }
-    var mix = cellMix(r ? r.frac : phaseFrac(TREAT[p.t].on), full.length, pi), G = rng(r ? r.run * 977 + 5 : 11 + p.t * 131 + p.n);
-    for (var si = mix.length - 1; si > 0; si--){ var sj = Math.floor(G() * (si + 1)), tmp = mix[si]; mix[si] = mix[sj]; mix[sj] = tmp; }
-    edge.forEach(function(e){ cellWall(c, e.x, e.y, cw, chh, -1); });
-    full.forEach(function(e, i){ cellWall(c, e.x, e.y, cw, chh, mix[i]); drawPhase(c, e.x, e.y, cw, chh, mix[i], G); });
-    full.forEach(function(e, i){ if (mix[i] === pi){ c.strokeStyle = '#C8463D'; c.lineWidth = 2.2; c.strokeRect(e.x - cw / 2 + 1.5, e.y - chh / 2 + 1.5, cw - 3, chh - 3); } });
-    c.restore();
-    txt(c, '양파 뿌리 끝 (400배)', cx - R, cy - R - 12, {bold:true});
-    // 시기별 막대
-    var bx = Math.max(cx + R + 40, W * 0.48), bw = W - bx - 24;
-    if (bw > 120 && r){
-      var narB = W < 420;   /* 좁은 화면은 결과 글이 y=250 에서 시작하므로 막대 간격을 줄여 겹치지 않게 */
-      txt(c, '시기별 세포 수', bx, narB ? 50 : 60, {color:'#4A5868'});
-      var mxv = Math.max.apply(null, r.cnt);
-      PHASE.forEach(function(P2, i){
-        var y = (narB ? 62 : 74) + i * (narB ? 32 : 40);
-        txt(c, P2.name.split(' ')[0], bx, y + 12, {base:'middle', bold:i === pi});
-        c.fillStyle = i === pi ? '#C8463D' : PAL[i % 8];
-        c.fillRect(bx + 46, y, (bw - 96) * r.cnt[i] / mxv * k, 22);   /* 오른쪽에 'NNN개' 자리 남김 */
-        txt(c, Math.round(r.cnt[i] * k) + '개', bx + 52 + (bw - 96) * r.cnt[i] / mxv * k, y + 12, {base:'middle'});
-      });
-    }
-    var by = 320, mw = W - 20, nar = W < 420;
-    if (!r) return;
-    if (nar) by = 250;   /* 좁은 화면: 줄바꿈 자리를 위해 결과 글을 위로 */
-    by += wtxt(c, r.P.name + ' — ' + r.P.see, 12, by, {bold:true}, mw, 22);
-    by += wtxt(c, 'DNA 상태: ' + r.P.dna, 12, by + 30, {color:'#4A5868'}, mw, 22);
-    /* 한 줄이면 오른쪽이 잘려 두 줄로 */
-    by += wtxt(c, '전체 ' + r.n + '개 중 ' + r.cnt[pi] + '개 (' + f(r.frac[pi] * 100, 1) + ' %)', 12, by + 62, {bold:true, color:'#2E9E78'}, mw, 22);
-    by += wtxt(c, '→ 이 시기에 머무는 시간 약 ' + f(r.t, 2) + ' 시간', 12, by + 90,
-      {bold:true, color:'#2E9E78'}, mw, 22);
-    if (r.treat){ if (nar) wtxt(c, '억제제를 처리하면 중기에서 멈춘 세포가 크게 늘어납니다', 12, Math.max(by + 124, H - 36), {color:'#C8463D'}, mw, 22);
-      else txt(c, '억제제를 처리하면 중기에서 멈춘 세포가 크게 늘어납니다', 12, H - 14, {color:'#C8463D'}); }
+    var k = r ? Math.min(tau / 0.85, 1) : 0, pi = p.p, treat = TREAT[p.t].on;
+    G.stage(c, W, H, function(x0, x1, HH){
+      var cx = 104, cy = 140, R = 90;
+      G.plain(c, x0, x1, HH);
+      G.tx(c, '양파 뿌리 끝 (400배)', 12, 26, {bold:true, size:16});
+      G.ell(c, cx + 2, cy + 4, R + 7, R + 7); c.fillStyle = 'rgba(40,56,76,.16)'; c.fill(); G.ell(c, cx, cy, R + 6, R + 6); c.fillStyle = G.lg(c, cx - R, cy - R, cx + R, cy + R, [0, '#6C7A89', .5, '#2E3945', 1, '#1B242E']); c.fill();
+      G.ell(c, cx, cy, R, R); c.fillStyle = '#FBF7F2'; c.fill(); c.save(); c.clip();
+      /* 시야 안 세포를 벽돌처럼 놓고, 시기는 측정한 비율(측정 전에는 조건의 대표 비율)대로 나눠 줌 */
+      var cw = R * 0.40, chh = R * 0.27, full = [], edge = [];
+      for (var row = -5; row <= 5; row++) for (var col = -5; col <= 5; col++){
+        var ccx = cx + col * cw + (row & 1 ? cw / 2 : 0), ccy = cy + row * chh, dd = Math.hypot(ccx - cx, ccy - cy);
+        if (dd + Math.hypot(cw, chh) * 0.42 < R) full.push({x:ccx, y:ccy}); else if (dd - Math.hypot(cw, chh) / 2 < R) edge.push({x:ccx, y:ccy});
+      }
+      var mix = cellMix(r ? r.frac : phaseFrac(treat), full.length, pi), R0 = rng(r ? r.run * 977 + 5 : 11 + p.t * 131 + p.n);
+      for (var si = mix.length - 1; si > 0; si--){ var sj = Math.floor(R0() * (si + 1)), tmp = mix[si]; mix[si] = mix[sj]; mix[sj] = tmp; }
+      edge.forEach(function(e){ cellBox(c, e.x, e.y, cw, chh, -1); });
+      full.forEach(function(e, i){ cellBox(c, e.x, e.y, cw, chh, mix[i]); phasePic(c, e.x, e.y, cw, chh, mix[i], R0, treat); });
+      var pick = null; full.forEach(function(e, i){ if (mix[i] === pi){ if (!pick || Math.hypot(e.x - cx - 40, e.y - cy) < Math.hypot(pick.x - cx - 40, pick.y - cy)) pick = e; c.strokeStyle = '#C8463D'; c.lineWidth = 2.2; c.strokeRect(e.x - cw / 2 + 1, e.y - chh / 2 + 1, cw - 2, chh - 2); } });
+      c.restore();
+      /* 고른 시기의 세포를 크게 */
+      var bx = 212, by = 56, bw = 120, bh = 84;
+      if (pick){ c.strokeStyle = 'rgba(200,70,61,.55)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(pick.x + cw / 2, pick.y - chh / 2); c.lineTo(bx - 2, by); c.moveTo(pick.x + cw / 2, pick.y + chh / 2); c.lineTo(bx - 2, by + bh); c.stroke(); }
+      G.tx(c, PHASE[pi].name, bx, 44, {bold:true, size:16, color:'#C8463D', max:122});
+      cellBox(c, bx + bw / 2, by + bh / 2, bw, bh, pi); phasePic(c, bx + bw / 2, by + bh / 2, bw, bh, pi, rng(7 + pi), treat); G.rr(c, bx - 3, by - 3, bw + 6, bh + 6, 10); c.strokeStyle = '#C8463D'; c.lineWidth = 2; c.stroke();
+      G.wrap(c, PHASE[pi].see, bx, 164, 122, {size:14, color:'#4A5868'}, 19);
+      /* 시기별 세포 수 */
+      G.sheet(c, 8, 246, 324, 126); var mxv = r ? Math.max.apply(null, r.cnt) : 1, col2 = ['#2B5FA3', '#2E9E78', '#A8702F', '#7657B3', '#5C6B7A'];
+      PHASE.forEach(function(P2, i){ var y = 254 + i * 23, bwid = r ? 200 * r.cnt[i] / mxv * k : 0;
+        G.tx(c, P2.name.split(' ')[0], 20, y + 13, {bold:i === pi, color:i === pi ? '#C8463D' : '#1E2833'}); G.rr(c, 58, y, 200, 17, 4); c.fillStyle = '#EEF2F6'; c.fill();
+        if (bwid > .5){ G.rr(c, 58, y, Math.max(3, bwid), 17, 4); var cl = i === pi ? '#C8463D' : col2[i]; c.fillStyle = G.lg(c, 0, y, 0, y + 17, [0, G.mix(cl, '#FFFFFF', .35), 1, cl]); c.fill(); }
+        G.tx(c, r ? Math.round(r.cnt[i] * k) + '개' : '?', 266, y + 13, {size:14}); });
+      G.tx(c, 'DNA 상태: ' + PHASE[pi].dna, 12, 393, {size:14, color:'#4A5868'});
+      if (!r){ G.tx(c, '세포 ' + N[p.n] + '개를 세어 시기별로 나눌 거예요', 12, 418, {color:'#4A5868'}); if (treat) G.tx(c, '억제제가 방추사를 만들지 못하게 막아요', 12, 462, {size:14, color:'#C8463D'}); return; }
+      G.tx(c, '전체 ' + r.n + '개 중 ' + r.cnt[pi] + '개 (' + f(r.frac[pi] * 100, 1) + ' %)', 12, 417, {bold:true, size:16, color:'#247A5C'});
+      G.tx(c, r.treat ? '→ 분열이 멈춰 머무는 시간은 구할 수 없음' : '→ 이 시기에 머무는 시간 약 ' + f(r.t, 2) + ' 시간', 12, 440, {bold:true, size:16, color:'#247A5C', max:318});
+      if (r.treat) G.tx(c, '억제제를 처리하면 중기에서 멈춘 세포가 크게 늘어납니다', 12, 463, {size:14, color:'#C8463D', max:318});
+    });
   },
   stats: function(p, r){
     return [['관찰한 세포 수', r.n + '개' + (r.treat ? ' (억제제 처리)' : '')], ['시기', r.P.name], ['보이는 모습', r.P.see],
       ['그 시기 세포 수', r.cnt[r.pi] + '개 (' + f(r.frac[r.pi] * 100, 1) + ' %)', PAL[0]],
-      ['머무는 시간 (주기 20시간 기준)', f(r.t, 2) + ' 시간', PAL[4]],
+      ['머무는 시간 (주기 20시간 기준)', r.treat ? '구할 수 없음 (억제제로 분열이 멈춤)' : f(r.t, 2) + ' 시간', PAL[4]],
       ['간기 비율', f(r.frac[0] * 100, 1) + ' %'], ['분열기 비율', f((1 - r.frac[0]) * 100, 1) + ' %']];
   },
   columns: ['세포 수', '처리', '간기', '전기', '중기', '후기', '말기', '분열기 비율 (%)'],

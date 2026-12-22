@@ -440,6 +440,70 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 띄어쓰기에서 줄바꿈. 다음 줄이 시작할 y 를 돌려준다 */
+  function wrap(c, s, x, y, mw, o, lh){
+    o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 15) + 'px ' + FONT; var l = '', out = [];
+    String(s).split(' ').forEach(function(w){ var t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > mw){ out.push(l); l = w; } else l = t; }); out.push(l);
+    out.forEach(function(q, i){ tx(c, q, x, y + i * (lh || 21), o); }); return y + out.length * (lh || 21);
+  }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.86)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function plain(c, x0, x1, H, a, b){ c.fillStyle = lg(c, 0, 0, 0, H, [0, a || '#F6FAFD', 1, b || '#E8EFF6']); c.fillRect(x0, 0, x1 - x0, H); }
+  function arw(c, x1, y1, x2, y2, col, w, h){ var a = Math.atan2(y2 - y1, x2 - x1); h = h || 9; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w || 2.5; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - h * .7 * Math.cos(a), y2 - h * .7 * Math.sin(a)); c.stroke(); c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - .45), y2 - h * Math.sin(a - .45)); c.lineTo(x2 - h * Math.cos(a + .45), y2 - h * Math.sin(a + .45)); c.closePath(); c.fill(); }
+  function rnd(i, j){ var q = Math.sin(i * 127.1 + (j || 0) * 311.7 + 17.3) * 43758.5453; return q - Math.floor(q); }
+  /* 핵: 이중막·핵공·염색질·인 */
+  function nucleus(c, x, y, r, o){
+    o = o || {}; ell(c, x, y, r, r); c.fillStyle = rg(c, x - r * .3, y - r * .35, r * .1, r, [0, o.a || '#EFE6FA', .7, o.b || '#C9B5E8', 1, o.d || '#A78BD3']); c.fill();
+    if (r > 9){ c.save(); c.clip(); c.strokeStyle = 'rgba(90,60,150,.35)'; c.lineWidth = Math.max(.8, r * .05); for (var i = 0; i < 7; i++){ var a = rnd(i, 1) * 6.3, d = r * (.25 + .5 * rnd(i, 2)), px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; c.beginPath(); c.moveTo(px - r * .25, py); c.bezierCurveTo(px - r * .1, py - r * .3, px + r * .1, py + r * .3, px + r * .28, py - r * .05); c.stroke(); } c.restore(); }
+    ell(c, x + r * .22, y + r * .18, r * .28, r * .26); c.fillStyle = '#6A4AA8'; c.fill();
+    ell(c, x, y, r, r); c.strokeStyle = o.line || '#7657B3'; c.lineWidth = o.lw || Math.max(1, r * .07); c.stroke();
+    if (r > 14){ ell(c, x, y, r + 3, r + 3); c.lineWidth = Math.max(1, r * .05); c.setLineDash([r * .42, r * .12]); c.stroke(); c.setLineDash([]); }
+  }
+  /* 미토콘드리아(단면) */
+  function mito(c, x, y, a, b, rot, o){
+    o = o || {}; c.save(); c.translate(x, y); c.rotate(rot || 0);
+    ell(c, 0, 0, a, b); c.fillStyle = lg(c, 0, -b, 0, b, [0, o.a || '#F6C9A2', 1, o.b || '#D98B58']); c.fill(); c.strokeStyle = o.line || '#A9602F'; c.lineWidth = Math.max(1, b * .09); c.stroke();
+    ell(c, 0, 0, a * .86, b * .78); c.fillStyle = o.m || '#FBE7D3'; c.fill(); c.lineWidth = Math.max(.8, b * .07); c.stroke();
+    var n = Math.max(3, Math.round(a / b * 2.4)); c.lineWidth = Math.max(1, b * .15); c.lineCap = 'round'; c.beginPath();
+    for (var i = 0; i < n; i++){ var px = -a * .64 + a * 1.28 * i / (n - 1), e = b * .74 * Math.sqrt(1 - Math.pow(px / (a * .87), 2)), s = i % 2 ? 1 : -1; c.moveTo(px, s * e); c.lineTo(px + a * .02, -s * e * .35); } c.stroke(); c.restore();
+  }
+  /* 물 분자 */
+  function water(c, x, y, r, al){ ball(c, x - r * .8, y + r * .65, r * .6, '#DCE6EF', {alpha:al}); ball(c, x + r * .8, y + r * .65, r * .6, '#DCE6EF', {alpha:al}); ball(c, x, y, r, '#D9544A', {alpha:al}); }
+  return {hx:hx, mix:mix, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, wrap:wrap, sheet:sheet, shadow:shadow, ball:ball, stage:stage, plain:plain, arw:arw, rnd:rnd, nucleus:nucleus, mito:mito, water:water};
+})();
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 // 포도당 1 mol 완전 산화: O₂ 6 mol, CO₂ 6 mol, ATP 약 30~32 (여기서는 32), ΔG ≈ −2870 kJ
@@ -456,7 +520,7 @@ var STAGE = [
 var COND = [{name:'산소 있음 (호기성)', o2:true}, {name:'산소 없음 (발효)', o2:false}];
 var AMT = [0.5, 1.0, 2.0];
 return {
-  sceneHeight: function(w){ return w < 520 ? 500 : 470; },
+  sceneHeight: function(w){ return Math.round(508 * Math.min(w / 340, 1.2)); },
   idle: '연료와 조건을 정한 뒤 <b>호흡 측정</b>을 누르세요. 산소 소비량, 이산화 탄소 배출량, ATP를 잽니다.',
   shortHint: '자유 탐구 탭에서 연료와 산소 조건, 양을 바꿔 가며 기록하세요.',
   params: [
@@ -471,65 +535,55 @@ return {
     if (!aer){
       return {F:F, n:n, aer:false, o2:0, co2:0, atp:2 * n, rq:null, pro:'젖산 (근육 세포의 젖산 발효 — CO₂ 안 나옴)', per:2, kj:Math.round(2 * n * 30.5)};
     }
-    var o2 = (p.f === 0 ? 6 : p.f === 1 ? 23 : 5.1) * n, co2 = o2 * F.RQ;
+    var o2 = (p.f === 0 ? 6 : p.f === 1 ? 23 : 5.1) * n, co2 = p.f === 1 ? 16 * n : o2 * F.RQ;
     var atp = (F.atp || 15) * n;
     return {F:F, n:n, aer:true, o2:Math.round(o2 * 100) / 100, co2:Math.round(co2 * 100) / 100, atp:Math.round(atp * 10) / 10,
       per:F.atp || 15, rq:Math.round(co2 / o2 * 100) / 100, pro:'CO₂ + H₂O', kj:Math.round(atp * 30.5)};
   },
   draw: function(c, W, H, p, r, tau){
-    var k = r ? Math.min(tau / 0.85, 1) : 0, aer = COND[p.o].o2;
-    // 세포 그림 (폭 270 미만이면 세포·화살표·물질 이름을 폭 270 기준으로 줄여 그린다)
-    var sc = W < 270 ? W / 270 : 1, W0 = W;
-    if (sc < 1){ c.save(); c.scale(sc, sc); W = 270; }
-    var nar = W < 520, cx = nar ? W / 2 : 110, cy = 130, rw = nar ? 70 : 90, rh = nar ? 66 : 76;
-    c.fillStyle = 'rgba(160,200,230,.3)'; c.beginPath(); c.ellipse(cx, cy, rw, rh, 0, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = '#5B6776'; c.lineWidth = 2; c.stroke();
-    txt(c, '세포', cx - rw, cy - rh - 10, {color:'#4A5868'});
-    if (aer){
-      c.fillStyle = '#E8A87C'; c.beginPath(); c.ellipse(cx + 22, cy + 12, 40, 22, -0.3, 0, Math.PI * 2); c.fill();
-      c.strokeStyle = '#B5754A'; c.lineWidth = 2; c.beginPath();
-      for (var q = -3; q <= 3; q++){ c.moveTo(cx + 22 + q * 10, cy + 12 - 16); c.lineTo(cx + 22 + q * 10 + 6, cy + 12 + 16); }
-      c.stroke();
-      if (nar) txt(c, '미토콘드리아', cx, cy + rh + 24, {color:'#B5754A', align:'center'});
-      else txt(c, '미토콘드리아', cx + 66, cy + 44, {color:'#B5754A'});
-    }
-    // 들어오고 나가는 물질
-    if (r && !r.fail){
-      var flows = aer ? [['O₂', -1, '#2B5FA3'], [['포도당', '지방산', '아미노산'][p.f], -1, '#7657B3'], ['CO₂', 1, '#C8463D']]   /* 고른 연료 이름으로 */ : [['포도당', -1, '#7657B3'], ['젖산', 1, '#D98E04']];
-      flows.forEach(function(fl, i){
-        var y = cy - 40 + i * 34, inw = fl[1] < 0;
-        var x1 = inw ? cx - rw - (nar ? 50 : 60) : cx + rw + (nar ? 4 : 10), x2 = inw ? cx - rw + 6 : cx + rw + (nar ? 48 : 64);
-        arrow(c, x1, y, x2, y, fl[2], 2.5);
-        if (nar) txt(c, fl[0], x1, y - 8, {color:fl[2], bold:true});
-        else txt(c, fl[0], inw ? x1 - 6 : x2 + 6, y + 4, {align:inw ? 'right' : 'left', color:fl[2], bold:true});
-      });
-    }
-    if (sc < 1){ c.restore(); W = W0; }
-    // 단계별 ATP
-    var sx = Math.max(cx + rw + 120, W * 0.5);
-    if (sx < W - 150 && aer){
-      txt(c, '단계별 ATP', sx, 50, {bold:true});
-      STAGE.forEach(function(S, i){
-        var y = 74 + i * 46, w = (W - sx - 20) * S.atp / 32 * k;
-        c.fillStyle = PAL[i]; c.fillRect(sx, y, Math.max(3, w), 20);
-        txt(c, S.name + ' ' + S.atp, sx, y + 36, {color:'#4A5868'});
-      });
-    }
-    var by = 300;
-    if (!r) return;
-    if (r.fail){
-      if (nar){ txt(c, '산소가 없으면 지방·단백질은', 12, by, {color:'#8A4B12', bold:true}); txt(c, '분해할 수 없습니다', 12, by + 26, {color:'#8A4B12', bold:true}); }
-      else txt(c, '산소가 없으면 지방·단백질은 분해할 수 없습니다', 12, by, {color:'#8A4B12', bold:true});
-      return;
-    }
-    var d2 = nar ? 26 : 0;
-    txt(c, r.aer ? r.F.form : 'C₆H₁₂O₆ → 2C₃H₆O₃ (젖산)', 12, by, {color:'#4A5868'});   /* 발효인데 산소 호흡 반응식이 나오던 것 */
-    if (nar){ txt(c, 'O₂ 소비 ' + f(r.o2 * k, 2) + ' mmol,', 12, by + 30, {}); txt(c, 'CO₂ 배출 ' + f(r.co2 * k, 2) + ' mmol', 12, by + 56, {}); }
-    else txt(c, 'O₂ 소비 ' + f(r.o2 * k, 2) + ' mmol, CO₂ 배출 ' + f(r.co2 * k, 2) + ' mmol', 12, by + 30, {});
-    txt(c, 'ATP ' + f(r.atp * k, 1) + ' mmol (약 ' + f(r.kj * k, 0) + ' J)', 12, by + 60 + d2, {bold:true, color:'#2E9E78'});
-    if (r.rq != null) txt(c, '호흡률 RQ = CO₂ ÷ O₂ = ' + f(r.rq, 2), 12, by + 90 + d2, {bold:true, color:'#C8463D'});
-    else if (nar){ txt(c, '산소를 쓰지 않아', 12, by + 90 + d2, {color:'#8A4B12'}); txt(c, 'RQ를 구할 수 없습니다', 12, by + 116 + d2, {color:'#8A4B12'}); }
-    else txt(c, '산소를 쓰지 않아 RQ를 구할 수 없습니다', 12, by + 90, {color:'#8A4B12'});
+    var k = r && !r.fail ? Math.min(tau / 0.85, 1) : 0, aer = COND[p.o].o2, bad = !aer && p.f > 0;
+    G.stage(c, W, H, function(x0, x1, HH){
+      var cx = 170, cy = 134, rw = 98, rh = 92, i, q, nm = [1, 2, 4][p.a], fc = ['#2E9E78', '#D9A520', '#9C6FC9'][p.f];
+      G.plain(c, x0, x1, HH);
+      G.tx(c, FUEL[p.f].name + ' ' + f(AMT[p.a], 1) + ' mmol · ' + COND[p.o].name, 12, 24, {bold:true, size:16, max:318});
+      /* 세포 */
+      G.shadow(c, cx, cy + rh + 4, rw * .8, 5);
+      G.ell(c, cx, cy, rw, rh); c.fillStyle = G.rg(c, cx - 25, cy - 30, 10, rw, [0, '#F6FBFE', .7, '#DCEBF6', 1, '#BDD6E8']); c.fill(); c.strokeStyle = '#6F93AF'; c.lineWidth = 4; c.stroke(); G.ell(c, cx, cy, rw - 3, rh - 3); c.strokeStyle = '#E3EEF6'; c.lineWidth = 1.4; c.stroke();
+      c.fillStyle = 'rgba(90,120,150,.25)'; for (i = 0; i < 46; i++){ var a0 = G.rnd(i, 1) * 6.28, d0 = Math.sqrt(G.rnd(i, 2)) * .9; c.beginPath(); c.arc(cx + Math.cos(a0) * d0 * rw, cy + Math.sin(a0) * d0 * rh, 1.2, 0, 7); c.fill(); }
+      G.nucleus(c, cx + 34, cy - 46, 23, {});
+      G.tx(c, '세포질', cx - 74, cy - 34, {size:13, color:'#3E607A'});
+      /* 미토콘드리아: 산소가 없으면 쉬는 빛깔 */
+      c.save(); if (!aer) c.globalAlpha = .4; G.mito(c, cx + 14, cy + 34, 62, 30, -.12, {}); c.restore();
+      G.tx(c, aer ? '미토콘드리아' : '미토콘드리아 (쉬는 중)', cx + 8, cy + 82, {size:13, bold:true, align:'center', color:'#8A4A1E', halo:true});
+      /* 연료 그림 */
+      var fuel = function(x, y, z){ if (p.f === 0){ c.beginPath(); for (var h = 0; h < 6; h++) c.lineTo(x + z * Math.cos(h * 1.047), y + z * Math.sin(h * 1.047)); c.closePath(); c.fillStyle = G.rg(c, x - z * .3, y - z * .3, 1, z * 1.1, [0, '#C9F0DC', 1, fc]); c.fill(); c.strokeStyle = '#1F7A5A'; c.lineWidth = 1.2; c.stroke(); }
+        else if (p.f === 1){ c.lineCap = 'round'; c.strokeStyle = fc; c.lineWidth = 3; c.beginPath(); for (h = 0; h <= 6; h++) c.lineTo(x - z * 1.2 + h * z * .4, y + (h % 2 ? -z * .28 : z * .28)); c.stroke(); c.lineCap = 'butt'; G.ball(c, x - z * 1.3, y, z * .42, '#D9544A'); }
+        else { G.ball(c, x - z * .6, y + 1, z * .55, '#9C6FC9'); G.ball(c, x + z * .2, y - 2, z * .55, '#C9A3E8'); G.ball(c, x + z * .95, y + 2, z * .55, '#7657B3'); } };
+      var o2 = function(x, y){ G.ball(c, x - 3.6, y, 5.4, '#D9544A'); G.ball(c, x + 3.6, y, 5.4, '#D9544A'); }, co2 = function(x, y){ G.ball(c, x - 7, y, 4.6, '#D9544A'); G.ball(c, x + 7, y, 4.6, '#D9544A'); G.ball(c, x, y, 5.2, '#4A5868'); };
+      /* 들어오고 나가는 물질: 연료의 양에 따라 알갱이 수가 늘어난다 */
+      var run2 = r && !r.fail, al = run2 ? 1 : .35; c.globalAlpha = al;
+      G.arw(c, 10, 84, 84, 96, fc, 3, 11); if (aer) G.arw(c, 10, 152, 74, 150, '#2B5FA3', 3, 11);
+      if (aer){ G.arw(c, 256, 106, 330, 94, '#C8463D', 3, 11); G.arw(c, 262, 158, 330, 166, '#3A8FB7', 3, 11); } else if (!bad) G.arw(c, 256, 106, 330, 94, '#D98E04', 3, 11);
+      c.globalAlpha = 1;
+      G.tx(c, ['포도당', '지방산', '아미노산'][p.f], 8, 72, {bold:true, size:14, color:G.mix(fc, '#101820', .3)}); if (aer) G.tx(c, 'O₂', 8, 140, {bold:true, size:15, color:'#2B5FA3'});
+      if (aer){ G.tx(c, 'CO₂', 332, 82, {bold:true, size:15, align:'right', color:'#C8463D'}); G.tx(c, 'H₂O', 332, 190, {bold:true, size:15, align:'right', color:'#2B7A9C'}); } else if (!bad) G.tx(c, '젖산', 332, 82, {bold:true, size:15, align:'right', color:'#A86A00'});
+      if (run2){ for (i = 0; i < nm; i++){ q = (tau * 1.6 + i / nm) % 1; fuel(14 + q * 72, 85 + q * 12, 7); if (aer){ q = (tau * 1.6 + i / nm + .3) % 1; o2(14 + q * 66, 152 - q * 2); q = (tau * 1.6 + i / nm + .15) % 1; co2(262 + q * 60, 105 - q * 10); q = (tau * 1.6 + i / nm + .45) % 1; G.water(c, 266 + q * 56, 158 + q * 8, 4.4); } else { q = (tau * 1.6 + i / nm) % 1; G.ball(c, 262 + q * 60, 105 - q * 10, 5.4, '#E8B04A'); } }
+        /* 세포 안의 ATP: 만든 양만큼 */
+        var na = Math.max(1, Math.min(26, Math.round(r.atp / 8 * k))); for (i = 0; i < na; i++){ var X = cx - 78 + (i % 6) * 13, Y = cy - 18 + Math.floor(i / 6) * 13; if (Y > cy + 6 && X > cx - 58) continue; G.ball(c, X, Y, 5, '#F2B632'); } }
+      else if (!r) fuel(cx - 54, cy - 8, 10);
+      if (bad){ G.line(c, [[14, 70 + 8], [72, 104]], '#C8463D', 4); }
+      /* 포도당 1분자에서 단계별로 생기는 ATP */
+      G.sheet(c, 8, 252, 324, 98);
+      var rows = p.f === 0 ? STAGE.map(function(S, z){ return [S.name.replace(' (전자 전달계)', '').replace('피루브산 산화 + ', ''), aer || z === 0 ? S.atp : 0, PAL[z]]; }) : [['포도당', 32, PAL[7]], [['', '지방산', '아미노산'][p.f], bad ? 0 : FUEL[p.f].atp || 15, G.mix(fc, '#101820', .1)]], mx = p.f === 0 ? 28 : 106;
+      G.tx(c, p.f === 0 ? '포도당 1분자당 단계별 ATP' : '1분자당 ATP 비교', 18, 270, {bold:true, size:14});
+      rows.forEach(function(w, z){ var y = 278 + z * 23; G.tx(c, w[0], 18, y + 14, {size:14}); G.rr(c, 118, y + 1, 170, 16, 4); c.fillStyle = '#EEF2F6'; c.fill(); var L = 170 * w[1] / mx * (r ? k : 0); if (L > .5){ G.rr(c, 118, y + 1, Math.max(3, L), 16, 4); c.fillStyle = G.lg(c, 0, y, 0, y + 17, [0, G.mix(w[2], '#FFFFFF', .35), 1, w[2]]); c.fill(); } G.tx(c, r && !r.fail ? w[1] : '?', 296, y + 14, {size:14, bold:true}); });
+      if (!r){ if (bad){ G.wrap(c, '산소가 없으면 지방·단백질은 분해할 수 없습니다', 12, 378, 318, {bold:true, color:'#8A4B12'}, 22); } else G.tx(c, '호흡 측정을 누르면 양을 잽니다', 12, 378, {color:'#4A5868'}); return; }
+      G.tx(c, r.aer ? r.F.form : 'C₆H₁₂O₆ → 2C₃H₆O₃ (젖산)', 12, 376, {color:'#4A5868', max:318});   /* 발효인데 산소 호흡 반응식이 나오던 것 */
+      G.tx(c, 'O₂ 소비 ' + f(r.o2 * k, 2) + ' mmol', 12, 402, {}); G.tx(c, 'CO₂ 배출 ' + f(r.co2 * k, 2) + ' mmol', 164, 402, {});
+      G.tx(c, 'ATP ' + f(r.atp * k, 1) + ' mmol (약 ' + f(r.kj * k, 0) + ' J)', 12, 430, {bold:true, size:17, color:'#247A5C'});
+      G.tx(c, r.rq != null ? '호흡률 RQ = CO₂ ÷ O₂ = ' + f(r.rq, 2) : '산소를 쓰지 않아 RQ를 구할 수 없습니다', 12, 457, {bold:r.rq != null, size:r.rq != null ? 17 : 15, color:r.rq != null ? '#C8463D' : '#8A4B12'});
+      G.ball(c, 18, 484, 5, '#F2B632'); G.tx(c, 'ATP — 많이 만들수록 알갱이가 늘어납니다', 30, 489, {size:14, color:'#4A5868'});
+    });
   },
   stats: function(p, r){
     var a = [['연료', r.F.name], ['조건', r.aer ? '산소 있음' : '산소 없음 (발효)'], ['연료의 양', f(r.n, 1) + ' mmol'],

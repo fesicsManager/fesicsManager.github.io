@@ -441,6 +441,114 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ var p = hx(h); return 'rgba(' + p.join(',') + ',' + a.toFixed(3) + ')'; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 실험대: yb 아래는 책상, 위는 옅은 타일 벽 */
+  function bench(c, W, H, yb){
+    c.fillStyle = lg(c, 0, 0, 0, yb, [0, '#F5F9FD', 1, '#E3ECF5']); c.fillRect(0, 0, W, yb);
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1.5; c.beginPath();
+    for (var y = yb - 46; y > 0; y -= 46){ c.moveTo(0, y); c.lineTo(W, y); } for (var x = 34; x < W; x += 68){ c.moveTo(x, 0); c.lineTo(x, yb); } c.stroke();
+    c.fillStyle = lg(c, 0, yb, 0, H, [0, '#E9EEF3', 1, '#D9E1EA']); c.fillRect(0, yb, W, H - yb);
+    c.fillStyle = '#FFFFFF'; c.fillRect(0, yb, W, 2); c.fillStyle = 'rgba(74,88,104,.18)'; c.fillRect(0, yb + 2, W, 1.5);
+  }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.86)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  /* 유리 그릇 공통: path 안쪽을 액체로 채우고(ly 부터) 유리 빛을 얹는다 */
+  function vessel(c, path, b, ly, o){
+    c.save(); path(); c.clip();
+    c.fillStyle = 'rgba(255,255,255,.42)'; c.fillRect(b.x, b.y, b.w, b.h);
+    if (ly != null && ly < b.y + b.h){
+      var a = o.alpha == null ? .5 : o.alpha, col = o.col || '#9CC9EA';
+      c.fillStyle = lg(c, b.x, 0, b.x + b.w, 0, [0, rgba(mix(col, '#20354A', .22), a), .22, rgba(col, a * .8), .6, rgba(mix(col, '#FFFFFF', .25), a * .75), 1, rgba(mix(col, '#20354A', .25), a)]);
+      c.fillRect(b.x, ly, b.w, b.y + b.h - ly);
+      c.fillStyle = lg(c, 0, ly, 0, b.y + b.h, [0, 'rgba(255,255,255,.16)', 1, rgba(mix(col, '#20354A', .3), a * .35)]); c.fillRect(b.x, ly, b.w, b.y + b.h - ly);
+      if (o.inside) o.inside(c, ly);
+      var sw = o.sw || b.w, sx = o.sx == null ? b.x + b.w / 2 : o.sx;
+      c.fillStyle = rgba(mix(col, '#FFFFFF', .55), .55 + a * .3); ell(c, sx, ly, sw / 2, Math.min(5, sw * .06 + 1)); c.fill();
+      c.strokeStyle = rgba(mix(col, '#20354A', .4), .55); c.lineWidth = 1; c.beginPath(); c.ellipse(sx, ly, sw / 2, Math.min(5, sw * .06 + 1), 0, 0, Math.PI); c.stroke();
+    } else if (o.inside) o.inside(c, ly);
+    c.restore();
+    path(); c.strokeStyle = '#6E8195'; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
+  }
+  function rim(c, x, y, a){ c.strokeStyle = '#6E8195'; c.lineWidth = 2; c.fillStyle = 'rgba(255,255,255,.55)'; ell(c, x, y, a, Math.min(5, a * .12 + 1)); c.fill(); c.stroke(); }
+  function shine(c, x, y0, y1, w){ c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = w || 4; c.lineCap = 'round'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); c.lineCap = 'butt'; }
+  /* 비커: level 은 높이에 대한 액체 비율 */
+  function beaker(c, x, y, w, h, o){
+    o = o || {}; var r = Math.min(12, w * .14), path = function(){ c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h - r); c.quadraticCurveTo(x, y + h, x + r, y + h); c.lineTo(x + w - r, y + h); c.quadraticCurveTo(x + w, y + h, x + w, y + h - r); c.lineTo(x + w, y); };
+    if (!o.noShadow) shadow(c, x + w / 2, y + h + 2, w * .54, 5);
+    vessel(c, path, {x:x, y:y, w:w, h:h}, o.level > 0 ? y + h * (1 - o.level) : null, o);
+    if (!o.noMarks) for (var i = 1; i <= 7; i++){ var yy = y + h - 10 - (h - 34) * i / 7; line(c, [[x + w - 5, yy], [x + w - (i % 2 ? 12 : 18), yy]], 'rgba(74,88,104,.6)', 1.2); }
+    rim(c, x + w / 2, y, w / 2 + 1); c.fillStyle = '#6E8195'; c.beginPath(); c.moveTo(x - 1, y - 2); c.quadraticCurveTo(x - 7, y - 4, x - 9, y - 1); c.quadraticCurveTo(x - 5, y + 2, x, y + 7); c.closePath(); c.fill();
+    shine(c, x + 8, y + 14, y + h - 18, Math.min(4, w * .05));
+  }
+  /* 액정 계기: 높이 34, 위에 title 글(선택) */
+  function lcd(c, x, y, w, s, title){
+    if (title) tx(c, title, x + 2, y - 8, {size:13, color:'#4A5868'});
+    rr(c, x, y + 2, w, 34, 8); c.fillStyle = 'rgba(40,56,76,.16)'; c.fill();
+    rr(c, x, y, w, 34, 8); c.fillStyle = lg(c, 0, y, 0, y + 34, [0, '#F2F5F8', 1, '#B9C4D0']); c.fill(); c.strokeStyle = '#8C99A8'; c.lineWidth = 1; c.stroke();
+    rr(c, x + 5, y + 4, w - 10, 26, 4); c.fillStyle = lg(c, 0, y, 0, y + 34, [0, '#1C2630', 1, '#2F3C49']); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.07)'; c.beginPath(); c.moveTo(x + 5, y + 4); c.lineTo(x + w * .5, y + 4); c.lineTo(x + w * .35, y + 30); c.lineTo(x + 5, y + 30); c.fill();
+    tx(c, s, x + w - 12, y + 18, {bold:true, size:17, color:'#7CF0B0', align:'right', base:'middle', max:w - 22});
+  }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function lab(c, x0, x1, H, yb){ c.save(); c.translate(x0, 0); bench(c, x1 - x0, H, yb); c.restore(); }
+  function arw(c, x1, y1, x2, y2, col, w, h){ var a = Math.atan2(y2 - y1, x2 - x1); h = h || 9; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w || 2.5; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - h * .7 * Math.cos(a), y2 - h * .7 * Math.sin(a)); c.stroke(); c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - .45), y2 - h * Math.sin(a - .45)); c.lineTo(x2 - h * Math.cos(a + .45), y2 - h * Math.sin(a + .45)); c.closePath(); c.fill(); }
+  function rnd(i, j){ var q = Math.sin(i * 127.1 + (j || 0) * 311.7 + 17.3) * 43758.5453; return q - Math.floor(q); }
+  /* 인지질 이중층: 가운데 y, 두께 t. skip(x) 가 참이면 그 자리는 비운다 */
+  function bilayer(c, x0, x1, y, t, skip){
+    var h = t / 2, r = 4.6;
+    c.fillStyle = lg(c, 0, y - h, 0, y + h, [0, '#F1D9A0', .5, '#FBF1D8', 1, '#F1D9A0']); c.fillRect(x0, y - h + 3, x1 - x0, t - 6);
+    var n0 = Math.ceil(x0 / 10), n1 = Math.floor(x1 / 10); c.strokeStyle = '#D2AE5C'; c.lineWidth = 1.2; c.beginPath();
+    for (var i = n0; i <= n1; i++){ var x = i * 10 + 5; if (skip && skip(x)) continue; [-1, 1].forEach(function(s){ [-2, 2].forEach(function(d){ c.moveTo(x + d, y + s * (h - r)); c.quadraticCurveTo(x + d * 1.7, y + s * h * .5, x + d * .8, y + s * 2); }); }); }
+    c.stroke();
+    for (i = n0; i <= n1; i++){ x = i * 10 + 5; if (skip && skip(x)) continue; ball(c, x, y - h + r, r, '#E0B94A'); ball(c, x, y + h - r, r, '#E0B94A'); }
+  }
+  /* 물 분자 */
+  function water(c, x, y, r, al){ ball(c, x - r * .8, y + r * .65, r * .6, '#DCE6EF', {alpha:al}); ball(c, x + r * .8, y + r * .65, r * .6, '#DCE6EF', {alpha:al}); ball(c, x, y, r, '#D9544A', {alpha:al}); }
+  return {hx:hx, mix:mix, rgba:rgba, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, bench:bench, sheet:sheet, shadow:shadow, ball:ball, vessel:vessel, rim:rim, shine:shine, beaker:beaker, lcd:lcd, stage:stage, lab:lab, arw:arw, rnd:rnd, bilayer:bilayer, water:water};
+})();
+/* 적혈구: 부피 v(처음 100), 종류 kind. 위에서 본 오목한 원반 → 부풀면 공, 쭈그러들면 뾰족뾰족 */
+function rbc(c, x, y, r0, v, kind, t){
+  var s = Math.sqrt(v / 100), r = r0 * s, i, a;
+  c.beginPath();
+  if (kind === 'hyper'){ var d = Math.min(1, (100 - v) / 40), n = 14; for (i = 0; i <= n * 2; i++){ a = i / (n * 2) * 6.2832; var q = r * (i % 2 ? 1 - .13 * d : 1 + .15 * d); if (i) c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q * .9); else c.moveTo(x + q, y); } }
+  else c.ellipse(x, y, r, r * (.86 + .12 * Math.min(1, Math.max(0, v - 100) / 40)), 0, 0, 6.2832);
+  c.closePath(); c.lineJoin = 'round';
+  c.fillStyle = G.rg(c, x - r * .25, y - r * .3, r * .1, r * 1.1, [0, '#F0857A', .55, '#DB534C', 1, '#A8332F']); c.fill(); c.strokeStyle = '#9A2E2B'; c.lineWidth = 2; c.stroke();
+  var pit = Math.max(0, Math.min(1, (128 - v) / 28)) * (kind === 'hyper' ? .7 : 1);      // 부풀수록 가운데 오목한 곳이 없어진다
+  if (pit > .02){ G.ell(c, x, y + 1, r * .45, r * .36); c.fillStyle = 'rgba(140,35,35,' + (.5 * pit).toFixed(3) + ')'; c.fill(); G.ell(c, x, y + 4, r * .34, r * .24); c.fillStyle = 'rgba(243,160,150,' + (.55 * pit).toFixed(3) + ')'; c.fill(); }
+  G.ell(c, x - r * .42, y - r * .5, r * .2, r * .1); c.fillStyle = 'rgba(255,255,255,.55)'; c.fill();
+}
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 // 적혈구를 여러 농도의 소금물에 넣었을 때 (0.9 %가 등장액)
@@ -466,14 +574,14 @@ function flux(S, cin){
 }
 var MODE = ['적혈구와 삼투', '물질별 수송 속도'];
 return {
-  sceneHeight: 460,
+  sceneHeight: function(w){ return Math.round(424 * Math.min(w / 340, 1.2)); },
   idle: '실험과 조건을 정한 뒤 <b>관찰하기</b>를 누르세요.',
   shortHint: '자유 탐구 탭에서 소금물 농도를 여러 개, 물질별 수송도 농도를 바꿔 가며 기록하세요.',
   params: [
     {key:'md', type:'seg', label:'실험', value:0, options:MODE},
     {key:'s', type:'seg', label:'소금물 농도 (적혈구 실험)', cols:5, value:2, options:SOL.map(function(v){ return f(v, 1) + ' %'; })},
     {key:'b', type:'seg', label:'수송할 물질', cols:4, value:2, options:SUB.map(function(x){ return x.name; })},
-    {key:'c', type:'seg', label:'세포 밖 농도', cols:5, value:2, options:CIN.map(function(v){ return v + ' mM'; }),
+    {key:'c', type:'seg', label:'물질의 세포 밖 농도 (펌프는 K⁺ 농도)', cols:5, value:2, options:CIN.map(function(v){ return v + ' mM'; }),
       note:'사람의 체액과 같은 농도(등장액)는 소금물 0.9 %입니다. 수송 속도는 상대값입니다.'}
   ],
   compute: function(p){
@@ -483,71 +591,69 @@ return {
   },
   draw: function(c, W, H, p, r, tau){
     var k = r ? Math.min(tau / 0.85, 1) : 0;
-    if (p.md === 0){
-      var C = r ? r.C : cell(SOL[p.s]);
-      var bx = 30, by = 70, bw = 170, bh = 150;
-      c.strokeStyle = '#5B6776'; c.lineWidth = 2.5;
-      c.beginPath(); c.moveTo(bx, by); c.lineTo(bx, by + bh); c.lineTo(bx + bw, by + bh); c.lineTo(bx + bw, by); c.stroke();
-      c.fillStyle = 'rgba(150,200,235,' + (0.15 + SOL[p.s] / 12) + ')'; c.fillRect(bx + 2, by + 24, bw - 4, bh - 26);
-      // 적혈구
-      var cxp = bx + bw / 2, cyp = by + bh / 2 + 10, base = 34, sc = Math.sqrt((100 + (C.vol - 100) * k) / 100);
-      if (C.kind === 'hypo' && C.state.indexOf('터짐') === 0 && k > 0.7){
-        for (var q = 0; q < 10; q++){ var a2 = q / 10 * Math.PI * 2, d2 = (k - 0.7) * 160;
-          c.fillStyle = 'rgba(200,60,60,.6)'; c.beginPath(); c.arc(cxp + Math.cos(a2) * d2, cyp + Math.sin(a2) * d2, 5, 0, Math.PI * 2); c.fill(); }
-        txt(c, '터짐', cxp, cyp, {align:'center', base:'middle', bold:true, color:'#C8463D'});
-      } else {
-        c.fillStyle = '#D9534F';
-        if (C.kind === 'hyper'){
-          c.beginPath();
-          for (var t2 = 0; t2 <= 64; t2++){ var th = t2 / 64 * Math.PI * 2, rr = base * sc * (1 + 0.18 * Math.sin(th * 6) * (1 - sc));
-            var xx = cxp + Math.cos(th) * rr, yy = cyp + Math.sin(th) * rr * 0.8; if (t2 === 0) c.moveTo(xx, yy); else c.lineTo(xx, yy); }
-          c.closePath(); c.fill();
-        } else { c.beginPath(); c.ellipse(cxp, cyp, base * sc, base * sc * (C.kind === 'iso' ? 0.72 : 0.9), 0, 0, Math.PI * 2); c.fill(); }
-        if (C.kind === 'iso'){ c.fillStyle = 'rgba(160,50,50,.6)'; c.beginPath(); c.ellipse(cxp, cyp, base * 0.4, base * 0.28, 0, 0, Math.PI * 2); c.fill(); }
+    G.stage(c, W, H, function(x0, x1, HH){
+      var i, a, q;
+      if (p.md === 0){
+        var pct = SOL[p.s], C = r ? r.C : cell(pct), burst = C.state.indexOf('터짐') === 0, v = 100 + (C.vol - 100) * Math.min(1, burst ? k / .7 : k), bx = 16, by = 62, bw = 196, bh = 190, X = bx + bw / 2, Y = 164, pop = burst && k > .7 ? (k - .7) / .3 : 0;
+        G.lab(c, x0, x1, HH, by + bh + 2);
+        G.tx(c, f(pct, 1) + ' % 소금물' + (r ? ' (' + r.tonic + ')' : ''), 16, 28, {bold:true, size:17});
+        G.beaker(c, bx, by, bw, bh, {level:.86, col:pop ? G.mix('#A9D3EE', '#E58A82', pop * .75) : '#A9D3EE', alpha:.38, noMarks:true, inside:function(){
+          /* 소금 알갱이(Na⁺·Cl⁻ 한 쌍씩): 농도만큼 */
+          var ns = Math.round(pct * 26); for (i = 0; i < ns; i++){ var px = bx + 12 + G.rnd(i, 1) * (bw - 24), py = by + 38 + G.rnd(i, 2) * (bh - 50); if (Math.hypot((px - X) / 1.05, py - Y) < 60) continue; G.ball(c, px, py, i % 2 ? 3.2 : 2.4, i % 2 ? '#6FB07A' : '#8C6FC0'); }
+        }});
+        if (pop){ c.save(); c.globalAlpha = 1 - pop * .35; for (i = 0; i < 26; i++){ a = i / 26 * 6.283; q = 30 + pop * (26 + 26 * G.rnd(i, 4)); G.ball(c, X + Math.cos(a) * q, Y + Math.sin(a) * q * .8, 3.4, '#D9544A', {alpha:.75}); } c.restore();
+          c.strokeStyle = '#A8332F'; c.lineWidth = 3.5; c.lineCap = 'round'; for (i = 0; i < 5; i++){ a = i / 5 * 6.283 + .2; c.beginPath(); c.ellipse(X + Math.cos(a) * pop * 8, Y + Math.sin(a) * pop * 8, 49, 46, 0, a - .42, a + .42); c.stroke(); } c.lineCap = 'butt'; }
+        else rbc(c, X, Y, 39, v, C.kind, tau);
+        if (r && C.kind !== 'iso' && !pop) for (i = 0; i < 6; i++){ a = i / 6 * 6.283 + .5; var inw = C.kind === 'hypo', e = 39 * Math.sqrt(v / 100) + 7, r1 = inw ? e + 20 : e, r2 = inw ? e : e + 20; G.arw(c, X + Math.cos(a) * r1, Y + Math.sin(a) * r1, X + Math.cos(a) * r2, Y + Math.sin(a) * r2, '#2B5FA3', 3, 10); }
+        if (r && C.kind === 'iso') [-1, 1].forEach(function(s){ G.arw(c, X + s * 66, Y - 9, X + s * 47, Y - 9, '#2B5FA3', 2.5, 8); G.arw(c, X + s * 47, Y + 9, X + s * 66, Y + 9, '#2B5FA3', 2.5, 8); });
+        /* 부피 막대: 100 은 처음 부피 */
+        var gx = 246, gt = 70, gh = 150, gv = function(z){ return gt + gh - z / 160 * gh; }, now = pop ? 0 : v;
+        G.rr(c, gx, gt, 30, gh, 6); c.fillStyle = '#FFFFFF'; c.fill(); c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; c.stroke();
+        if (!pop){ G.rr(c, gx + 3, gv(now), 24, gt + gh - gv(now) - 2, 4); c.fillStyle = G.lg(c, gx, 0, gx + 30, 0, [0, '#C9433D', .4, '#EE8A80', 1, '#B83A35']); c.fill(); }
+        [0, 50, 100, 150].forEach(function(z){ G.line(c, [[gx + 30, gv(z)], [gx + 36, gv(z)]], '#4A5868', 1.3); G.tx(c, z, gx + 40, gv(z) + 5, {size:13, color:'#4A5868'}); });
+        G.line(c, [[gx - 6, gv(100)], [gx + 30, gv(100)]], '#1E2833', 1.6);
+        G.tx(c, '세포 부피', 274, 244, {size:14, align:'center', color:'#4A5868'});
+        G.sheet(c, 8, 268, 324, 146);
+        G.tx(c, !r ? '적혈구를 막 넣었어요' : tau >= 1 ? C.state : '관찰 중…', 20, 294, {bold:true, size:17, color:!r ? '#4A5868' : C.kind === 'iso' ? '#2E9E78' : '#C8463D'});
+        G.ball(c, 25, 316, 4.2, '#6FB07A'); G.ball(c, 36, 316, 3.4, '#8C6FC0'); G.tx(c, '소금(이온)', 46, 321, {size:14, color:'#4A5868'}); G.arw(c, 134, 316, 158, 316, '#2B5FA3', 3, 9); G.tx(c, '물의 이동', 164, 321, {size:14, color:'#4A5868'});
+        if (r){ G.tx(c, pop >= 1 || (burst && tau >= 1) ? '처음 부피의 약 1.6배에서 막이 터졌어요' : '세포 부피 ' + f(v, 0) + ' (처음 = 100)', 20, 350, {bold:true, size:16}); }
+        G.tx(c, r && C.kind === 'iso' ? '들어오는 물과 나가는 물의 양이 같습니다' : '물은 용질 농도가 높은 쪽으로 이동합니다', 20, 378, {color:'#4A5868', max:300}); G.tx(c, '몸속 액체와 같은 농도는 0.9 %입니다', 20, 401, {size:14, color:'#4A5868'});
+        return;
       }
-      // 물 이동 화살표
-      if (r && k > 0.2 && C.kind !== 'iso'){
-        for (var i = 0; i < 4; i++){ var ang = i / 4 * Math.PI * 2 + 0.4, inw = C.kind === 'hypo';
-          var r1 = inw ? 74 : 46, r2 = inw ? 48 : 76;
-          arrow(c, cxp + Math.cos(ang) * r1, cyp + Math.sin(ang) * r1 * 0.9, cxp + Math.cos(ang) * r2, cyp + Math.sin(ang) * r2 * 0.9, '#2B5FA3', 2); }
+      /* ---- 물질별 수송 ---- */
+      var S = SUB[p.b], cin = CIN[p.c], my = 172, mt = 52, up = p.b === 1 || p.b === 3, mv = r ? r.v : 0, X0 = 178, prot = p.b > 0;
+      c.fillStyle = G.lg(c, 0, 0, 0, my, [0, '#F2F9FE', 1, '#DDEEF9']); c.fillRect(x0, 0, x1 - x0, my); c.fillStyle = G.lg(c, 0, my, 0, 300, [0, '#FCF3E4', 1, '#F7E8D2']); c.fillRect(x0, my, x1 - x0, 300 - my); c.fillStyle = '#EEF3F8'; c.fillRect(x0, 292, x1 - x0, HH);
+      G.bilayer(c, x0 - 10, x1 + 10, my, mt, prot ? function(x){ return Math.abs(x - X0) < 26; } : null);
+      G.tx(c, S.name + ' · ' + S.way, 12, 25, {bold:true, size:17}); G.tx(c, S.note, 12, 47, {size:14, color:'#4A5868', max:318});
+      G.tx(c, '세포 밖 ' + cin + ' mM', 12, 74, {bold:true, size:14, color:'#2B5FA3', halo:true}); G.tx(c, '세포 안', 12, 286, {bold:true, size:14, color:'#A8702F', halo:true});
+      var part = function(x, y, kd){ if (kd === 0){ G.ball(c, x - 3.4, y, 5, '#D9544A'); G.ball(c, x + 3.4, y, 5, '#D9544A'); }
+        else if (kd === 1) G.water(c, x, y, 4.2);
+        else if (kd === 2){ c.beginPath(); for (var z = 0; z < 6; z++) c.lineTo(x + 7 * Math.cos(z * 1.047), y + 7 * Math.sin(z * 1.047)); c.closePath(); c.fillStyle = G.rg(c, x - 2, y - 2, 1, 8, [0, '#C9F0DC', 1, '#2E9E78']); c.fill(); c.strokeStyle = '#1F7A5A'; c.lineWidth = 1; c.stroke(); }
+        else if (kd === 3) G.ball(c, x, y, 6, '#E8963C'); else if (kd === 4) G.ball(c, x, y, 7.4, '#7657B3'); else G.ball(c, x, y, 5.5, '#4FAF6A'); };
+      /* 바깥·안쪽 알갱이 수 = 농도. 가운데 길은 비워 둔다 */
+      var no = Math.max(1, Math.round(cin * .55)), done = [], field = function(n, t0, t1, kd, sd){ for (var z = 0, m = 0; z < n && m < 400; m++){ var x = 14 + G.rnd(m, sd) * 286, y = t0 + G.rnd(m, sd + 1) * (t1 - t0); if (prot && Math.abs(x - X0) < 44 || y < 84 && x < 130 || y > 262 && x < 80 || p.b === 3 && y > 220 && y < 266 && x > 200) continue; if (m < 300 && done.some(function(d){ return Math.hypot(d[0] - x, d[1] - y) < 14; })) continue; done.push([x, y]); part(x, y, kd); z++; } };
+      if (p.b === 0){ field(no, 84, 136, 0, 3); field(Math.max(1, Math.round(no * .2)), 210, 280, 0, 6); }
+      if (p.b === 1){ field(no, 84, 136, 5, 3); field(Math.max(1, Math.round(no * .15)), 210, 280, 5, 8); field(9, 84, 136, 1, 12); field(16, 210, 280, 1, 15); }
+      if (p.b === 2){ field(no, 84, 136, 2, 3); field(Math.max(1, Math.round(no * .15)), 210, 280, 2, 6); }
+      if (p.b === 3){ field(18, 84, 136, 3, 3); field(3, 210, 280, 3, 21); field(Math.max(1, Math.round(cin * .15)), 84, 136, 4, 25); field(14, 210, 280, 4, 30); }
+      /* 막단백질 */
+      if (prot){ var pc = p.b === 1 ? '#5E8BC4' : p.b === 2 ? '#7657B3' : '#B5627A', gap = p.b === 1 ? 7 : 10;
+        [-1, 1].forEach(function(s){ c.beginPath(); c.moveTo(X0 + s * gap, my - 34); c.bezierCurveTo(X0 + s * 34, my - 40, X0 + s * 30, my - 10, X0 + s * 28, my); c.bezierCurveTo(X0 + s * 30, my + 10, X0 + s * 34, my + 40, X0 + s * gap, my + 34); c.quadraticCurveTo(X0 + s * (gap - 3), my, X0 + s * gap, my - 34); c.closePath(); c.fillStyle = G.lg(c, X0 + s * 34, 0, X0, 0, [0, G.mix(pc, '#101820', .15), .5, G.mix(pc, '#FFFFFF', .45), 1, pc]); c.fill(); c.strokeStyle = G.mix(pc, '#101820', .35); c.lineWidth = 1.4; c.stroke(); });
+        G.tx(c, p.b === 1 ? '아쿠아포린' : p.b === 2 ? '운반체' : 'Na⁺–K⁺ 펌프', X0 + 42, my + 5, {size:14, bold:true, color:G.mix(pc, '#101820', .35), halo:true}); }
+      /* 이동하는 알갱이: 속도 값이 클수록 많이 */
+      if (r){ var nm = Math.max(1, Math.min(12, Math.round(mv / 4) + 1)), z;
+        if (p.b === 3){ for (z = 0; z < 3; z++){ q = (tau * 1.5 + z * .1) % 1; part(X0 - 4 + (z - 1) * 4, my + 60 - q * 122, 3); } for (z = 0; z < 2; z++){ q = (tau * 1.5 + .5 + z * .13) % 1; part(X0 + 4, my - 62 + q * 122, 4); }
+          G.rr(c, 214, 230, 70, 24, 12); c.fillStyle = '#FFF0D6'; c.fill(); c.strokeStyle = '#D98E04'; c.lineWidth = 1.5; c.stroke(); G.tx(c, 'ATP 사용', 249, 247, {size:14, bold:true, align:'center', color:'#A86A00'}); G.arw(c, 212, 238, 194, 218, '#D98E04', 2.5, 8); }
+        else for (z = 0; z < nm; z++){ q = (tau * 1.3 + z / nm) % 1; var mx = p.b === 0 ? 40 + (z * 97 % 270) : X0, yy = up ? my + 62 - q * 124 : my - 62 + q * 124; part(mx, yy, p.b); }
       }
-      txt(c, f(SOL[p.s], 1) + ' % 소금물 (' + (r ? r.tonic : '') + ')', bx, by - 14, {bold:true});
-      txt(c, r && tau >= 1 ? C.state : '관찰 중…', bx, by + bh + 28, {bold:true, color:C.kind === 'iso' ? '#2E9E78' : '#C8463D'});
-      var ix = Math.max(bx + bw + 40, W * 0.5), iy = 0;
-      if (W - ix < 190){ ix = bx; iy = 220; }   /* 좁은 화면: 오른쪽 자리가 모자라면 비커 아래로 */
-      if (r){ txt(c, '세포 부피 (처음 = 100)', ix, 70 + iy, {color:'#4A5868'});
-        meter(c, ix, 80 + iy, Math.min(190, W - ix - 12), f(100 + (C.vol - 100) * k, 0));
-        txt(c, '물은 용질 농도가', ix, 170 + iy, {color:'#4A5868'}); txt(c, '높은 쪽으로 이동합니다', ix, 194 + iy, {color:'#4A5868'}); }
-      return;
-    }
-    // 물질별 수송
-    var S = SUB[p.b];
-    var mx0 = 26, my = 100, mw = W - 52;   /* 위 설명 글과 '세포 밖' 글자가 붙지 않게 10px 내림 */
-    c.fillStyle = 'rgba(240,220,150,.5)'; c.fillRect(mx0, my, mw, 40);
-    for (var h = 0; h < Math.floor(mw / 14); h++){ var hx = mx0 + 7 + h * 14;
-      c.fillStyle = '#E0B94A'; c.beginPath(); c.arc(hx, my + 8, 5, 0, Math.PI * 2); c.arc(hx, my + 32, 5, 0, Math.PI * 2); c.fill();
-      c.strokeStyle = 'rgba(190,150,60,.8)'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(hx, my + 12); c.lineTo(hx, my + 28); c.stroke(); }
-    txt(c, '세포 밖', mx0, my - 14, {color:'#4A5868'}); txt(c, '세포 안', mx0, my + 62, {color:'#4A5868'});
-    // 단백질 통로
-    if (p.b >= 1){ c.fillStyle = '#7657B3'; c.fillRect(mx0 + mw * 0.45, my - 6, 26, 52); }
-    // 이동하는 입자
-    if (r){
-      for (var i2 = 0; i2 < 7; i2++){
-        var t3 = ((tau * 0.8 + i2 * 0.14) % 1), up = S.atp;
-        var xx2 = p.b === 0 ? mx0 + 40 + i2 * 30 : mx0 + mw * 0.45 + 13;
-        var yy2 = up ? my + 52 - t3 * 66 : my - 14 + t3 * 66;
-        c.fillStyle = up ? '#C8463D' : '#2E9E78'; c.beginPath(); c.arc(xx2, yy2, 5, 0, Math.PI * 2); c.fill();
-      }
-      if (S.atp){ txt(c, 'ATP 사용', mx0 + mw * 0.45 + 44, my + 26, {color:'#C8463D', bold:true}); }
-    }
-    txt(c, S.name + ' · ' + S.way, mx0, 34, {bold:true});
-    txt(c, S.note, mx0, 60, {color:'#4A5868'});
-    var by2 = 200;
-    if (!r) return;
-    txt(c, '이동 방향: ' + S.dir, 12, by2, {});
-    meter(c, 12, by2 + 16, Math.min(240, W - 24), f(r.v * k, 2) + ' (상대 속도)');
-    if (S.atp) txt(c, 'ATP 소비 ' + f(r.atp * k, 2), 12, by2 + 100, {color:'#C8463D', bold:true});
-    txt(c, S.sat ? '운반 단백질이 포화되면 속도가 더 늘지 않습니다' : p.b === 1 ? '안팎 용질 농도 차가 클수록 물이 빨리 이동합니다' : '농도에 비례해 계속 빨라집니다', 12, H - 14, {color:'#4A5868'});
+      if (p.b !== 3) G.arw(c, 318, up ? my + 60 : my - 60, 318, up ? my - 60 : my + 60, r ? '#1E2833' : 'rgba(30,40,51,.35)', 3, 12); else { G.arw(c, 146, my + 58, 146, my - 56, '#D07A20', 3, 11); G.arw(c, 210, my - 56, 210, my + 46, '#7657B3', 3, 11); }
+      /* 알갱이 이름 */
+      var lg = p.b === 0 ? [[0, '산소']] : p.b === 1 ? [[1, '물'], [5, '용질']] : p.b === 2 ? [[2, '포도당']] : [[3, 'Na⁺'], [4, 'K⁺']], lx = 200; lg.forEach(function(L){ part(lx, 69, L[0]); G.tx(c, L[1], lx + 13, 74, {size:14, halo:true}); lx += 62; });
+      G.tx(c, '이동 방향: ' + S.dir, 12, 318, {});
+      G.lcd(c, 12, 352, 150, f(r ? r.v * k : 0, 2), '수송 속도 (상대값)');
+      if (S.atp && r) G.tx(c, 'ATP 소비 ' + f(r.atp * k, 2), 178, 375, {color:'#C8463D', bold:true, size:16});
+      G.tx(c, S.sat ? '운반 단백질이 포화되면 속도가 더 늘지 않습니다' : p.b === 1 ? '안팎 용질 농도 차가 클수록 물이 빨리 이동합니다' : '농도에 비례해 계속 빨라집니다', 12, 412, {size:14, color:'#4A5868', max:318});
+    });
   },
   stats: function(p, r){
     if (r.md === 0) return [['소금물 농도', f(r.pct, 1) + ' % (' + r.tonic + ')'], ['적혈구 상태', r.C.state, r.C.kind === 'iso' ? PAL[1] : PAL[4]],

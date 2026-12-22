@@ -441,6 +441,73 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  /* 액정 계기: 높이 34, 위에 title 글(선택) */
+  function lcd(c, x, y, w, s, title){
+    if (title) tx(c, title, x + 2, y - 8, {size:13, color:'#4A5868'});
+    rr(c, x, y + 2, w, 34, 8); c.fillStyle = 'rgba(40,56,76,.16)'; c.fill();
+    rr(c, x, y, w, 34, 8); c.fillStyle = lg(c, 0, y, 0, y + 34, [0, '#F2F5F8', 1, '#B9C4D0']); c.fill(); c.strokeStyle = '#8C99A8'; c.lineWidth = 1; c.stroke();
+    rr(c, x + 5, y + 4, w - 10, 26, 4); c.fillStyle = lg(c, 0, y, 0, y + 34, [0, '#1C2630', 1, '#2F3C49']); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.07)'; c.beginPath(); c.moveTo(x + 5, y + 4); c.lineTo(x + w * .5, y + 4); c.lineTo(x + w * .35, y + 30); c.lineTo(x + 5, y + 30); c.fill();
+    tx(c, s, x + w - 12, y + 18, {bold:true, size:17, color:'#7CF0B0', align:'right', base:'middle', max:w - 22});
+  }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function plain(c, x0, x1, H, a, b){ c.fillStyle = lg(c, 0, 0, 0, H, [0, a || '#F6FAFD', 1, b || '#E8EFF6']); c.fillRect(x0, 0, x1 - x0, H); }
+  function rnd(i, j){ var q = Math.sin(i * 127.1 + (j || 0) * 311.7 + 17.3) * 43758.5453; return q - Math.floor(q); }
+  /* 좌표축 상자(글 13px) */
+  function plot(c, x, y, w, h, xr, yr, xl, yl){
+    var X = function(v){ return x + (v - xr[0]) / (xr[1] - xr[0]) * w; }, Y = function(v){ return y + h - (v - yr[0]) / (yr[1] - yr[0]) * h; }, v;
+    c.fillStyle = 'rgba(255,255,255,.92)'; c.fillRect(x, y, w, h);
+    for (v = xr[0]; v <= xr[1] + 1e-9; v += xr[2]){ line(c, [[X(v), y], [X(v), y + h]], '#E1E7EE', 1); tx(c, f(v, decOf(xr[2])), X(v), y + h + 16, {size:13, align:'center', color:'#4A5868'}); }
+    for (v = yr[0]; v <= yr[1] + 1e-9; v += yr[2]){ line(c, [[x, Y(v)], [x + w, Y(v)]], '#E1E7EE', 1); tx(c, f(v, decOf(yr[2])), x - 6, Y(v), {size:13, align:'right', base:'middle', color:'#4A5868'}); }
+    line(c, [[x, y], [x, y + h], [x + w, y + h]], '#8C99A8', 1.5);
+    tx(c, xl, x + w / 2, y + h + 34, {size:14, align:'center'}); c.save(); c.translate(x - 42, y + h / 2); c.rotate(-Math.PI / 2); tx(c, yl, 0, 0, {size:14, align:'center', base:'middle'}); c.restore();
+    return {X:X, Y:Y};
+  }
+  return {hx:hx, mix:mix, lg:lg, rg:rg, rr:rr, line:line, tx:tx, ball:ball, lcd:lcd, stage:stage, plain:plain, rnd:rnd, plot:plot};
+})();
+/* 효소 한 개: 오른쪽에 활성 부위(기질 모양과 꼭 맞는 홈). st 0 정상, 1 모양이 틀어짐(비경쟁적 저해제), 2 변성 */
+function enzyme(c, x, y, R, st){
+  var i, a;
+  if (st === 2){ c.lineCap = 'round'; c.lineJoin = 'round'; [[9, '#8E6F6F'], [6, '#CDB4B4'], [2, '#EFE2E2']].forEach(function(s){ c.strokeStyle = s[1]; c.lineWidth = s[0]; c.beginPath(); for (i = 0; i <= 46; i++){ a = i / 46; var X = x - R + a * R * 2.1 + Math.sin(a * 21) * R * .22, Y = y + Math.sin(a * 13 + 1) * R * .5 + Math.cos(a * 29) * R * .24; if (i) c.lineTo(X, Y); else c.moveTo(X, Y); } c.stroke(); }); c.lineCap = 'butt'; return; }
+  c.beginPath(); c.moveTo(x + R * .93, y - R * .4);
+  if (st) c.bezierCurveTo(x + R * .7, y - R * .16, x + R * .55, y - R * .1, x + R * .5, y + R * .05); else c.lineTo(x + R * .42, y - R * .32);
+  if (st) c.bezierCurveTo(x + R * .6, y + R * .16, x + R * .75, y + R * .14, x + R * .93, y + R * .32); else { c.lineTo(x + R * .42, y + R * .32); c.lineTo(x + R * .93, y + R * .4); }
+  for (i = 1; i < 18; i++){ a = .42 + i / 18 * 5.44; var q = R * (1 + .05 * Math.sin(a * 5 + 1)); c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); }
+  c.closePath(); c.lineJoin = 'round'; c.fillStyle = G.rg(c, x - R * .35, y - R * .4, R * .1, R * 1.2, [0, '#D3F0DE', .5, '#86C49F', 1, '#4B9670']); c.fill(); c.strokeStyle = '#2F7A58'; c.lineWidth = 1.8; c.stroke();
+  c.strokeStyle = 'rgba(47,122,88,.35)'; c.lineWidth = 1.6; [-.45, .05, .5].forEach(function(d){ c.beginPath(); c.moveTo(x - R * .7, y + d * R); c.bezierCurveTo(x - R * .4, y + (d - .25) * R, x - R * .2, y + (d + .25) * R, x + R * .15, y + d * R); c.stroke(); });
+}
+/* 기질: 홈에 꼭 맞는 사다리꼴 두 조각. gap 이 커지면 생성물로 갈라진다 */
+function sub(c, x, y, R, gap, col){ [-1, 1].forEach(function(s){ c.beginPath(); c.moveTo(x - R * .26, y + s * gap); c.lineTo(x - R * .26, y + s * (gap + R * .28)); c.lineTo(x + R * .26, y + s * (gap + R * .35)); c.lineTo(x + R * .26, y + s * gap); c.closePath(); c.fillStyle = G.lg(c, x - 8, y - 10, x + 8, y + 10, [0, G.mix(col, '#FFFFFF', .6), 1, col]); c.fill(); c.strokeStyle = G.mix(col, '#101820', .3); c.lineWidth = 1.1; c.stroke(); }); }
+function inhib(c, x, y, R){ c.beginPath(); c.moveTo(x - R * .28, y - R * .28); c.lineTo(x + R * .22, y - R * .34); c.lineTo(x + R * .4, y); c.lineTo(x + R * .22, y + R * .34); c.lineTo(x - R * .28, y + R * .28); c.closePath(); c.fillStyle = G.lg(c, x - 8, y - 10, x + 8, y + 10, [0, '#F0A49C', 1, '#C8463D']); c.fill(); c.strokeStyle = '#8E2E28'; c.lineWidth = 1.2; c.stroke(); }
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 // 미카엘리스-멘텐: v = Vmax[S]/(Km+[S]). 카탈레이스 모형값 Km = 25 mM
@@ -462,7 +529,7 @@ function rate(S, e, ci, pH, T){
   return {v:vm * f0 * S / (km + S), Km:km, Vmax:vm * f0};
 }
 return {
-  sceneHeight: 460,
+  sceneHeight: function(w){ return Math.round(486 * Math.min(w / 340, 1.2)); },
   idle: '기질 농도와 조건을 정한 뒤 <b>반응 속도 재기</b>를 누르세요.',
   shortHint: '자유 탐구 탭에서 기질 농도를 여러 개, pH와 온도도 바꿔 가며 기록하세요.',
   params: [
@@ -480,51 +547,45 @@ return {
   },
   draw: function(c, W, H, p, r, tau){
     var k = r ? Math.min(tau / 0.8, 1) : 0, C = COND[p.i];
-    // 효소-기질 그림
-    var ex = 90, ey = 90;
-    var denat = r && r.denat;
-    c.fillStyle = denat ? '#C9B7B7' : '#8FBF9F';
-    c.beginPath();
-    if (denat){ c.moveTo(ex - 40, ey + 20); for (var q = 0; q <= 24; q++){ var th = q / 24 * Math.PI * 2; c.lineTo(ex + Math.cos(th) * (34 + Math.sin(q * 3) * 12), ey + Math.sin(th) * (28 + Math.cos(q * 2) * 10)); } }
-    else { c.arc(ex, ey, 34, 0.55, Math.PI * 2 - 0.55); }
-    c.closePath(); c.fill();
-    if (!denat){
-      // 활성 부위
-      c.fillStyle = '#EEF3F7'; c.beginPath(); c.arc(ex + 30, ey, 13, 0, Math.PI * 2); c.fill();
-      var occ = p.i === 1 ? (Math.floor(tau * 3) % 2 === 0) : true;
-      if (r && k > 0.3){
-        c.fillStyle = p.i === 1 && !occ ? '#C8463D' : '#2B5FA3';
-        c.beginPath(); c.arc(ex + 30, ey, 9, 0, Math.PI * 2); c.fill();
-        txt(c, p.i === 1 && !occ ? '저해제' : '기질', ex + 46, ey + 4, {color:p.i === 1 && !occ ? '#C8463D' : '#2B5FA3', bold:true});
-      }
-      if (p.i === 2 && r){ c.fillStyle = '#D98E04'; c.beginPath(); c.arc(ex - 28, ey + 18, 9, 0, Math.PI * 2); c.fill(); txt(c, '저해제', ex - 70, ey + 42, {color:'#D98E04', bold:true}); }
-    } else txt(c, '변성됨', ex, ey + 4, {align:'center', base:'middle', bold:true, color:'#C8463D'});
-    txt(c, C.name + (C.note ? ' (' + C.note + ')' : ''), 12, 30, {bold:true});
-    txt(c, 'pH ' + PHS[p.p] + ' · ' + TEMPS[p.t] + ' ℃ · 효소 ' + f(ENZ[p.e], 1) + '배', 12, 56, {color:'#4A5868'});
-    // 속도 계기
-    var mx = 214, my = 70, py = 210;   /* 왼쪽 'pH · 온도 · 효소' 글자와 띄움 */
-    if (W - mx - 12 < 160){ mx = 12; my = 160; py = 246; }   /* 좁은 화면: 계기를 효소 그림 아래로, 그래프는 조금 내림 */
-    meter(c, mx, my, Math.min(190, W - mx - 12), (r ? f(r.v * k, 2) : '0.00'));
-    txt(c, '반응 속도 (상대값)', mx, my - 10, {color:'#4A5868'});
-    // v-[S] 곡선
-    /* 효소 2배면 Vmax 200 → 세로축을 210 까지 늘림 */
-    var YM = (r && r.Vmax > 105) ? 210 : 105;
-    var P = plotBox(c, 76, py, W - 106, H - 70 - py, [0, 200, 50], [0, YM, YM > 105 ? 50 : 25], '기질 농도 [S] (mM)', '반응 속도');
-    if (!r) return;
-    c.strokeStyle = '#2E9E78'; c.lineWidth = 3; c.beginPath();
-    for (var s2 = 0; s2 <= 200; s2 += 2){ var v2 = r.Vmax * s2 / (r.Km + s2); if (s2 === 0) c.moveTo(P.X(0), P.Y(0)); else c.lineTo(P.X(s2), P.Y(Math.min(YM, v2))); }
-    c.stroke();
-    c.strokeStyle = 'rgba(140,153,168,.6)'; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(P.X(0), P.Y(Math.min(YM, r.Vmax))); c.lineTo(P.X(200), P.Y(Math.min(YM, r.Vmax))); c.stroke(); c.setLineDash([]);
-    txt(c, 'Vmax ' + f(r.Vmax, 1), P.X(200) - 6, P.Y(Math.min(YM, r.Vmax)) - 8, {align:'right', color:'#4A5868'});
-    c.fillStyle = '#C8463D'; c.beginPath(); c.arc(P.X(r.S), P.Y(Math.min(YM, r.v)), 7, 0, Math.PI * 2); c.fill();
-    if (W < 520){ c.font = '13px ' + FONT; c.fillStyle = '#4A5868'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText('Km ' + f(r.Km, 0) + ' mM (Vmax의 절반이 되는 농도)', 12, P.Y(YM) - 28); }
-    else
-    txt(c, 'Km ' + f(r.Km, 0) + ' mM (Vmax의 절반이 되는 농도)', P.X(0), P.Y(YM) - 14, {color:'#4A5868'});   /* 그래프 위로 빼서 Vmax 글자와 겹치지 않게 */
+    G.stage(c, W, H, function(x0, x1, HH){
+      var denat = r && r.denat, S = SUBC[p.s], ne = [1, 2, 4][p.e], R = 25, i, q;
+      G.plain(c, x0, x1, HH);
+      G.tx(c, C.name + (C.note ? ' (' + C.note + ')' : ''), 12, 25, {bold:true, size:16, max:318});
+      G.tx(c, 'pH ' + PHS[p.p] + ' · ' + TEMPS[p.t] + ' ℃ · 효소 ' + f(ENZ[p.e], 1) + '배 · 기질 ' + S + ' mM', 12, 47, {size:14, color:'#4A5868', max:318});
+      /* 반응 용액 */
+      G.rr(c, 8, 58, 324, 134, 12); c.fillStyle = G.lg(c, 0, 58, 0, 192, [0, '#EAF5FC', 1, '#CFE6F5']); c.fill(); c.strokeStyle = '#A9C6DB'; c.lineWidth = 1.5; c.stroke();
+      var E = [[[118, 125]], [[78, 122], [214, 126]], [[52, 92], [130, 156], [206, 92], [272, 156]]][p.e], sat = S / ((p.i === 1 ? KM * 3 : KM) + S), act = r ? r.v / (VMAX * ENZ[p.e]) : 0, ph0 = tau * 3;
+      /* 떠다니는 기질: 농도만큼 */
+      var n = [2, 4, 7, 11, 16, 24][p.s], pts = [];
+      for (i = 0, q = 0; q < n && i < 900; i++){ var x = 22 + G.rnd(i, 1) * 296, y = 72 + G.rnd(i, 2) * 106; if (E.some(function(e){ return Math.hypot(e[0] + 6 - x, e[1] - y) < R + 17; }) || pts.some(function(z){ return Math.hypot(z[0] - x, z[1] - y) < 19; })) continue; pts.push([x, y]); q++; }
+      var conv = r && !denat ? Math.round(n * Math.min(.75, act) * k) : 0;
+      pts.forEach(function(z, j){ sub(c, z[0] + Math.sin(tau * 9 + j) * 2, z[1] + Math.cos(tau * 8 + j * 2) * 2, R * .8, j < conv ? 3 : 0, j < conv ? '#D98E04' : '#2B5FA3'); });
+      if (p.i === 1) for (i = 0, q = 0; q < 4 && i < 900; i++){ x = 26 + G.rnd(i, 11) * 288; y = 74 + G.rnd(i, 12) * 102; if (E.some(function(e){ return Math.hypot(e[0] + 6 - x, e[1] - y) < R + 17; }) || pts.some(function(z){ return Math.hypot(z[0] - x, z[1] - y) < 19; })) continue; pts.push([x, y]); inhib(c, x, y, R * .85); q++; }
+      E.forEach(function(e, j){ enzyme(c, e[0], e[1], R, denat ? 2 : p.i === 2 ? 1 : 0);
+        if (p.i === 2 && !denat){ G.ball(c, e[0] - R * .72, e[1] + R * .66, 9, '#D98E04'); }
+        if (denat) return; var tt = (ph0 + j * .37) % 1, bx = e[0] + R * .7;
+        if (p.i === 1 && (j + Math.floor(ph0 + j * .37)) % 2 === 0){ inhib(c, bx, e[1], R * .92); return; }
+        if (r && p.i !== 2) sub(c, bx + (tau >= 1 ? 0 : tt > .7 ? (tt - .7) * 60 : 0), e[1], R, tau < 1 && tt > .55 ? 3 : 0, tau < 1 && tt > .55 ? '#D98E04' : '#2B5FA3');
+        if (r && p.i === 2) sub(c, bx + 16, e[1], R * .85, 0, '#2B5FA3'); });
+      /* 이름표 */
+      var lx = 14; G.rr(c, lx, 200, 13, 13, 6); c.fillStyle = denat ? '#CDB4B4' : '#86C49F'; c.fill(); G.tx(c, denat ? '변성된 효소' : '효소', lx + 18, 212, {size:14, bold:!!denat, color:denat ? '#C8463D' : '#1E2833'}); lx += denat ? 104 : 58;
+      sub(c, lx + 6, 207, 20, 0, '#2B5FA3'); G.tx(c, '기질', lx + 18, 212, {size:14}); lx += 56; sub(c, lx + 6, 207, 17, 2.5, '#D98E04'); G.tx(c, '생성물', lx + 18, 212, {size:14}); lx += 72;
+      if (p.i === 1){ inhib(c, lx + 6, 207, 19); G.tx(c, '저해제', lx + 20, 212, {size:14}); } if (p.i === 2){ G.ball(c, lx + 6, 207, 7, '#D98E04'); G.tx(c, '저해제', lx + 20, 212, {size:14}); }
+      /* 속도 계기와 곡선 */
+      G.lcd(c, 12, 244, 140, r ? f(r.v * k, 2) : '0.00', '반응 속도 (상대값)');
+      var YM = (r ? r.Vmax : VMAX * ENZ[p.e]) > 105 ? 210 : 105;
+      var P = G.plot(c, 56, 306, 268, 132, [0, 200, 50], [0, YM > 105 ? 200 : 100, YM > 105 ? 50 : 25], '기질 농도 [S] (mM)', '반응 속도');
+      if (!r){ G.line(c, [[P.X(S), P.Y(0)], [P.X(S), 306]], 'rgba(200,70,61,.35)', 2); G.tx(c, '반응 속도를 재면 곡선이 그려져요', 166, 268, {size:14, color:'#4A5868', max:166}); return; }
+      c.strokeStyle = '#2E9E78'; c.lineWidth = 3; c.lineJoin = 'round'; c.beginPath(); for (var s2 = 0; s2 <= 200; s2 += 2){ var v2 = r.Vmax * s2 / (r.Km + s2); if (s2 === 0) c.moveTo(P.X(0), P.Y(0)); else c.lineTo(P.X(s2), P.Y(v2)); } c.stroke();
+      c.setLineDash([5, 4]); G.line(c, [[P.X(0), P.Y(r.Vmax)], [P.X(200), P.Y(r.Vmax)]], '#7D8B9A', 1.5); G.line(c, [[P.X(0), P.Y(r.Vmax / 2)], [P.X(r.Km), P.Y(r.Vmax / 2)], [P.X(r.Km), P.Y(0)]], '#7657B3', 1.5); c.setLineDash([]);
+      G.ball(c, P.X(r.S), P.Y(r.v), 7, '#C8463D');
+      G.tx(c, 'Vmax ' + f(r.Vmax, 1), 166, 256, {bold:true, color:'#4A5868'}); G.tx(c, 'Km ' + f(r.Km, 0) + ' mM', 166, 276, {bold:true, color:'#7657B3'}); G.tx(c, 'Km은 속도가 Vmax의 절반이 되는 농도', 324, 296, {size:13, color:'#4A5868', align:'right'});
+    });
   },
   stats: function(p, r){
     return [['기질 농도 [S]', r.S + ' mM'], ['조건', COND[r.i].name + ' · pH ' + r.pH + ' · ' + r.T + ' ℃'],
       ['반응 속도', f(r.v, 2), PAL[1]], ['이 조건의 Vmax', f(r.Vmax, 1)], ['이 조건의 Km', f(r.Km, 0) + ' mM'],
-      ['효소 상태', r.denat ? '변성 (되돌릴 수 없음)' : '정상', r.denat ? PAL[4] : PAL[7]]];
+      ['효소 상태', r.denat ? '변성 (구조가 망가져 활성을 잃음)' : '정상', r.denat ? PAL[4] : PAL[7]]];
   },
   columns: ['[S] (mM)', '효소', '저해제', 'pH', 'T (℃)', '속도', 'Km', 'Vmax'],
   record: function(p, r){ return {S:r.S, e:r.e, i:r.i, pH:r.pH, T:r.T, v:r.v, Km:r.Km, Vmax:r.Vmax, denat:r.denat}; },

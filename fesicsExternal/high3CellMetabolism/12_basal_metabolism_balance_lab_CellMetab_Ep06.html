@@ -427,11 +427,77 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 실험대: yb 아래는 책상, 위는 옅은 타일 벽 */
+  function bench(c, W, H, yb){
+    c.fillStyle = lg(c, 0, 0, 0, yb, [0, '#F5F9FD', 1, '#E3ECF5']); c.fillRect(0, 0, W, yb);
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1.5; c.beginPath();
+    for (var y = yb - 46; y > 0; y -= 46){ c.moveTo(0, y); c.lineTo(W, y); } for (var x = 34; x < W; x += 68){ c.moveTo(x, 0); c.lineTo(x, yb); } c.stroke();
+    c.fillStyle = lg(c, 0, yb, 0, H, [0, '#E9EEF3', 1, '#D9E1EA']); c.fillRect(0, yb, W, H - yb);
+    c.fillStyle = '#FFFFFF'; c.fillRect(0, yb, W, 2); c.fillStyle = 'rgba(74,88,104,.18)'; c.fillRect(0, yb + 2, W, 1.5);
+  }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.86)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function lab(c, x0, x1, H, yb){ c.save(); c.translate(x0, 0); bench(c, x1 - x0, H, yb); c.restore(); }
+  /* 불꽃 */
+  function flame(c, x, y, s, a, b){ c.beginPath(); c.moveTo(x, y); c.bezierCurveTo(x - s * .75, y, x - s * .6, y - s * .85, x - s * .08, y - s * 1.7); c.bezierCurveTo(x + s * .05, y - s * 1.1, x + s * .75, y - s * .8, x, y); c.closePath(); c.fillStyle = lg(c, 0, y - s * 1.7, 0, y, [0, a, 1, b]); c.fill(); ell(c, x, y - s * .38, s * .2, s * .34); c.fillStyle = 'rgba(255,255,255,.75)'; c.fill(); }
+  return {hx:hx, mix:mix, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, bench:bench, sheet:sheet, shadow:shadow, ball:ball, stage:stage, lab:lab, flame:flame};
+})();
+/* 옆모습 사람(오른쪽을 봄): 발바닥이 y, 키 hh, 굵기 w(1 = 보통), 자세 act 0 앉음 1 걷기 2 빠른 걸음 3 달리기 */
+function person(c, x, y, hh, w, act, male, t){
+  var u = hh / 100, sw = Math.sin(t || .9), A = [0, .32, .5, .72][act], sk = '#F2C6A0', skd = '#D99F74', top = male ? '#2B5FA3' : '#C8607E', pants = male ? '#4A5868' : '#3F5F8F', hipY = y - (act ? 47 : 28) * u, lean = [0, .02, .05, .16][act], L1 = 23 * u, L2 = 22 * u, i;
+  var limb = function(pts, wd, col){ c.lineCap = 'round'; c.lineJoin = 'round'; [[wd, G.mix(col, '#101820', .28)], [wd - 1.6, col]].forEach(function(s){ c.strokeStyle = s[1]; c.lineWidth = s[0]; c.beginPath(); pts.forEach(function(q, z){ if (z) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }); c.lineCap = 'butt'; };
+  var leg = function(a, b, col){ var kx = x + Math.sin(a) * L1, ky = hipY + Math.cos(a) * L1, fx = kx + Math.sin(b) * L2, fy = ky + Math.cos(b) * L2; limb([[x, hipY], [kx, ky], [fx, fy]], (8 + 5 * w) * u, col); G.ell(c, fx + 3.5 * u, fy + 2 * u, 6.5 * u, 3 * u); c.fillStyle = '#26313D'; c.fill(); };
+  var shX = x + Math.sin(lean) * 30 * u, shY = hipY - 30 * u, arm = function(a, b, col){ var ex = shX + Math.sin(a) * 15 * u, ey = shY + 2 * u + Math.cos(a) * 15 * u, hx = ex + Math.sin(b) * 13 * u, hy = ey + Math.cos(b) * 13 * u; limb([[ex, ey], [hx, hy]], 5.4 * u, sk); limb([[shX, shY + 2 * u], [ex, ey]], (5.5 + 2 * w) * u, col); G.ell(c, hx, hy, 3 * u, 3 * u); c.fillStyle = sk; c.fill(); };
+  if (!act){ /* 의자와 책상 */
+    c.fillStyle = '#B1844F'; G.rr(c, x - 17 * u, hipY + 6 * u, 30 * u, 4 * u, 2); c.fill(); c.fillRect(x - 17 * u, hipY - 26 * u, 3.4 * u, 34 * u); c.fillRect(x - 16 * u, hipY + 8 * u, 3 * u, y - hipY - 8 * u); c.fillRect(x + 8 * u, hipY + 8 * u, 3 * u, y - hipY - 8 * u); }
+  arm(act ? A * sw * 1.1 : .5, act ? A * sw * 1.1 + (act === 3 ? 1.5 : .35) : 1.6, G.mix(top, '#101820', .2));
+  if (act){ leg(-A * sw - .02, -A * sw - (sw > 0 ? [0, .2, .35, 1][act] : .05), G.mix(pants, '#101820', .22)); leg(A * sw + .04, A * sw - (sw < 0 ? [0, .2, .35, 1][act] : .05), pants); } else { leg(1.45, .05, G.mix(pants, '#101820', .2)); leg(1.5, 0, pants); }
+  /* 몸통: 몸무게만큼 배가 나온다 */
+  var bw = (6 + 5 * w) * u, belly = (5 + 9 * w * w) * u; c.beginPath(); c.moveTo(shX - bw * .8, shY - 1 * u); c.quadraticCurveTo(shX, shY - 5 * u, shX + bw * .75, shY); c.bezierCurveTo(shX + bw * 1.1, shY + 10 * u, x + belly, hipY - 10 * u, x + belly * .72, hipY + 3 * u); c.lineTo(x - bw * .85, hipY + 3 * u); c.bezierCurveTo(x - bw * 1.1, hipY - 10 * u, shX - bw * 1.1, shY + 10 * u, shX - bw * .8, shY - 1 * u); c.closePath(); c.fillStyle = G.lg(c, x - bw, 0, x + belly, 0, [0, G.mix(top, '#101820', .15), .6, G.mix(top, '#FFFFFF', .25), 1, top]); c.fill(); c.strokeStyle = G.mix(top, '#101820', .35); c.lineWidth = 1; c.stroke();
+  arm(act ? -A * sw * 1.1 : .7, act ? -A * sw * 1.1 + (act === 3 ? 1.5 : .35) : 1.5, top);
+  if (!act){ c.fillStyle = '#C79B64'; G.rr(c, x + 17 * u, hipY - 9 * u, 30 * u, 4 * u, 2); c.fill(); c.fillRect(x + 41 * u, hipY - 6 * u, 3.4 * u, y - hipY + 6 * u); c.fillStyle = '#4A5868'; G.rr(c, x + 32 * u, hipY - 27 * u, 3 * u, 18 * u, 1); c.fill(); }
+  /* 머리 */
+  var X = shX + 2.5 * u + Math.sin(lean) * 14 * u, Y = shY - 13.5 * u, R = 9 * u; limb([[shX, shY], [X - 1 * u, Y + 5 * u]], 6 * u, skd); if (!male){ G.ell(c, X - 7 * u, Y + 5 * u, 5 * u, 9 * u); c.fillStyle = '#4A3226'; c.fill(); }
+  G.ell(c, X, Y, R, R * 1.08); c.fillStyle = G.rg(c, X + 2 * u, Y - 2 * u, 1, R * 1.2, [0, '#FBDDC0', 1, sk]); c.fill(); c.strokeStyle = skd; c.lineWidth = .9; c.stroke(); c.beginPath(); c.moveTo(X + R * .92, Y - 1 * u); c.lineTo(X + R * 1.18, Y + 2.4 * u); c.lineTo(X + R * .9, Y + 3 * u); c.fillStyle = sk; c.fill();
+  c.beginPath(); c.arc(X - .6 * u, Y - 1 * u, R * 1.06, 2.5, 5.75); c.bezierCurveTo(X + R * .5, Y - R * .55, X - R * .1, Y - R * .5, X - R * .25, Y - 1 * u); c.lineTo(X - R * .5, Y + R * .5); c.closePath(); c.fillStyle = male ? '#33271F' : '#4A3226'; c.fill();
+  c.fillStyle = '#26313D'; G.ell(c, X + R * .5, Y - .6 * u, 1.1 * u, 1.5 * u); c.fill(); c.strokeStyle = '#B0605A'; c.lineWidth = 1.1; c.beginPath(); c.arc(X + R * .5, Y + 3 * u, 2.3 * u, .3, 2.1); c.stroke(); c.fillStyle = 'rgba(232,130,110,.4)'; G.ell(c, X + R * .2, Y + 3 * u, 1.9 * u, 1.3 * u); c.fill(); G.ell(c, X - R * .18, Y + .6 * u, 1.6 * u, 2.2 * u); c.fillStyle = sk; c.fill(); c.strokeStyle = skd; c.lineWidth = .8; c.stroke();
+}
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var ACT = [{name:'거의 앉아서', k:1.2}, {name:'가벼운 활동', k:1.375}, {name:'보통 활동', k:1.55}, {name:'활발한 운동', k:1.725}];
       return {
-        sceneHeight: 400,
+        sceneHeight: function(w){ return Math.round(470 * Math.min(w / 340, 1.2)); },
         idle: '조건을 정하고 <b>하루 계산하기</b>를 누르세요.',
         shortHint: '섭취량만 바꾸거나 활동 수준만 바꿔 4번 이상 기록하세요. 균형이 0이 되는 섭취량을 찾아보세요.',
         params: [
@@ -458,20 +524,31 @@ var LAB = (function(){
           return out;
         },
         draw: function(c, W, H, p, r, tau){
-          var k = r ? Math.min(tau / 0.8, 1) : 0, cx = W / 2, py = H * 0.3;
-          var ang = r ? Math.max(-0.28, Math.min(0.28, -r.bal / 1500 * 0.28)) * k : 0, L = Math.min(W * 0.38, 220, W / 2 - 66);   /* 좁은 화면에서 접시·글자가 밖으로 나가지 않게 */
-          c.fillStyle = '#8C99A8'; c.beginPath(); c.moveTo(cx, py); c.lineTo(cx - 24, H - 90); c.lineTo(cx + 24, H - 90); c.closePath(); c.fill();
-          var lx = cx - L * Math.cos(ang), ly = py - L * Math.sin(ang), rx = cx + L * Math.cos(ang), ry = py + L * Math.sin(ang);
-          seg(c, lx, ly, rx, ry, '#26313D', 5);
-          function pan(x, y, val, col, lbl){
-            seg(c, x, y, x, y + 40, '#8C99A8', 1.5); c.fillStyle = '#E6EBF1'; c.fillRect(x - 60, y + 40, 120, 8);
-            var hh = Math.min(90, val / 40); c.fillStyle = col; c.fillRect(x - 40, y + 40 - hh, 80, hh);
-            txt(c, lbl, x, y + 72, {align:'center', bold:true});
-          }
-          pan(lx, ly, p.in, PAL[6], '섭취 ' + p.in);
-          pan(rx, ry, r ? r.tot : 0, PAL[0], r ? '소비 ' + f(r.tot, 0) : '소비 ?');
-          if (r && tau >= 1){ var s = r.bal; txt(c, '균형 ' + (s > 0 ? '+' : '') + f(s, 0) + ' kcal/일', cx, H - 44, {align:'center', bold:true, color:Math.abs(s) < 100 ? PAL[1] : s > 0 ? PAL[4] : PAL[5]});
-            txt(c, '30일 모형: ' + (r.month > 0 ? '+' : '') + f(r.month, 1) + ' kg', cx, H - 16, {align:'center', color:'#4A5868'}); }
+          G.stage(c, W, H, function(x0, x1, HH){
+            var k = r ? Math.min(tau / 0.8, 1) : 0, cx = 170, py = 76, L = 104, i, yb = 268;
+            var ang = r ? Math.max(-0.28, Math.min(0.28, -r.bal / 1500 * 0.28)) * k : 0;
+            G.lab(c, x0, x1, HH, yb); G.tx(c, '하루 에너지 저울 (kcal)', 12, 26, {bold:true, size:16});
+            /* 받침대 */
+            G.shadow(c, cx, yb + 3, 56, 6); c.beginPath(); c.moveTo(cx - 50, yb); c.quadraticCurveTo(cx - 48, yb - 14, cx - 14, yb - 16); c.lineTo(cx + 14, yb - 16); c.quadraticCurveTo(cx + 48, yb - 14, cx + 50, yb); c.closePath(); c.fillStyle = G.lg(c, cx - 50, 0, cx + 50, 0, [0, '#8A6A2C', .35, '#F3D98E', 1, '#9A7630']); c.fill(); c.strokeStyle = '#7A5C22'; c.lineWidth = 1.2; c.stroke();
+            c.beginPath(); c.moveTo(cx - 7, yb - 15); c.lineTo(cx - 4, py); c.lineTo(cx + 4, py); c.lineTo(cx + 7, yb - 15); c.closePath(); c.fillStyle = G.lg(c, cx - 7, 0, cx + 7, 0, [0, '#9A7630', .4, '#F7E3A6', 1, '#9A7630']); c.fill(); c.stroke();
+            /* 눈금판과 바늘 */
+            c.beginPath(); c.arc(cx, py + 6, 44, .95, 2.19); c.strokeStyle = '#C9A755'; c.lineWidth = 3; c.stroke(); G.line(c, [[cx, py + 46], [cx, py + 54]], '#1E2833', 1.6); G.line(c, [[cx, py], [cx - Math.sin(ang) * 46, py + 6 + Math.cos(ang) * 40]], '#C8463D', 2.2);
+            /* 저울대 */
+            var lx = cx - L * Math.cos(ang), ly = py - L * Math.sin(ang), rx = cx + L * Math.cos(ang), ry = py + L * Math.sin(ang); lx = cx - L * Math.cos(ang); ly = py - L * Math.sin(ang);
+            c.save(); c.translate(cx, py); c.rotate(ang); c.beginPath(); c.moveTo(-L - 4, -2.5); c.quadraticCurveTo(0, -13, L + 4, -2.5); c.lineTo(L + 4, 2.5); c.quadraticCurveTo(0, 5, -L - 4, 2.5); c.closePath(); c.fillStyle = G.lg(c, 0, -10, 0, 5, [0, '#F7E3A6', 1, '#A8833A']); c.fill(); c.strokeStyle = '#7A5C22'; c.lineWidth = 1.2; c.stroke(); c.restore(); G.ball(c, cx, py, 7, '#C9A755');
+            var pan = function(x, y, fill, lb, col){ var b = y + 104; c.strokeStyle = '#8C7A4A'; c.lineWidth = 1.3; [-46, -8, 46].forEach(function(d){ c.beginPath(); c.moveTo(x, y); c.lineTo(x + d, b); c.stroke(); }); G.ball(c, x, y, 4, '#C9A755');
+              G.ell(c, x, b, 50, 6); c.fillStyle = '#D9BE7A'; c.fill(); c.strokeStyle = '#7A5C22'; c.stroke(); fill(x, b); c.beginPath(); c.moveTo(x - 50, b); c.bezierCurveTo(x - 42, b + 17, x + 42, b + 17, x + 50, b); c.bezierCurveTo(x + 40, b + 7, x - 40, b + 7, x - 50, b); c.closePath(); c.fillStyle = G.lg(c, x - 50, 0, x + 50, 0, [0, '#A8833A', .4, '#F7E3A6', 1, '#A07A32']); c.fill(); c.stroke(); G.tx(c, lb, x, b + 33, {align:'center', bold:true, size:16, color:col, halo:true}); };
+            /* 섭취: 밥 한 공기를 300 kcal 로 */
+            pan(lx, ly, function(x, b){ var n = p.in / 300, m = Math.ceil(n - 1e-6); for (i = 0; i < m; i++){ var X = x - 34 + (i % 4) * 22.6, Y = b + 1 - Math.floor(i / 4) * 21, part = Math.min(1, n - i); c.globalAlpha = 1; G.ell(c, X, Y - 10, 10, 2 + 6 * part); c.fillStyle = '#FFFFFF'; c.fill(); c.strokeStyle = '#C9CFD6'; c.lineWidth = .8; c.stroke(); c.beginPath(); c.moveTo(X - 11, Y - 10); c.bezierCurveTo(X - 10, Y - 1, X - 5, Y, X - 5, Y); c.lineTo(X + 5, Y); c.bezierCurveTo(X + 5, Y, X + 10, Y - 1, X + 11, Y - 10); c.closePath(); c.fillStyle = G.lg(c, X - 11, 0, X + 11, 0, [0, '#5E8BC4', .4, '#DCE9F7', 1, '#5E8BC4']); c.fill(); c.strokeStyle = '#3B65A0'; c.lineWidth = 1; c.stroke(); } }, '섭취 ' + p.in, '#A86A00');
+            /* 소비: 불꽃 하나가 300 kcal. 푸른 불꽃은 기초 대사, 주황 불꽃은 활동 */
+            pan(rx, ry, function(x, b){ if (!r){ G.tx(c, '?', x, b - 12, {size:34, bold:true, align:'center', color:'#8C99A8'}); return; } var nb = r.bmr / 300, nt = r.tot / 300 * k, m = Math.ceil(nt - 1e-6); for (i = 0; i < m; i++){ var X = x - 34 + (i % 4) * 22.6, Y = b + 1 - Math.floor(i / 4) * 21, z = Math.max(.35, Math.min(1, nt - i)), blue = i + .5 < nb; G.flame(c, X, Y, 11.5 * z, blue ? '#9CC9F2' : '#FFD75E', blue ? '#2B5FA3' : '#E8622E'); } }, r ? '소비 ' + f(r.tot * k, 0) : '소비 ?', '#2B5FA3');
+            /* 이 사람: 키·몸무게·활동에 따라 달라진다 */
+            G.sheet(c, 8, 284, 100, 178); G.shadow(c, 54, 452, 30, 4); person(c, p.a === 3 ? 61 : p.a ? 56 : 44, 448, p.h * .68, (p.w - 40) / 60 * .9 + .25, p.a, p.s === 0, .9 + tau * 14 * (r && tau < 1 ? 1 : 0));
+            G.sheet(c, 114, 284, 218, 178); G.tx(c, (p.s ? '여' : '남') + ' · ' + p.h + ' cm · ' + p.w + ' kg', 126, 306, {bold:true}); G.tx(c, ACT[p.a].name, 126, 327, {color:'#4A5868'});
+            G.flame(c, 134, 354, 9, '#9CC9F2', '#2B5FA3'); G.tx(c, '기초 대사 ' + (r ? f(r.bmr * k, 0) : '?'), 148, 353, {size:14}); G.flame(c, 134, 377, 9, '#FFD75E', '#E8622E'); G.tx(c, '활동 ' + (r ? f(r.act * k, 0) : '?'), 148, 376, {size:14}); G.tx(c, '불꽃·밥 하나 약 300 kcal', 126, 398, {size:13, color:'#4A5868'});
+            if (r && tau >= 1){ var s = r.bal; G.tx(c, '균형 ' + (s > 0 ? '+' : '') + f(s, 0) + ' kcal/일', 126, 426, {bold:true, size:17, color:Math.abs(s) < 100 ? '#247A5C' : s > 0 ? '#C8463D' : '#2B7A9C', max:200}); G.tx(c, '30일 모형: ' + (r.month > 0 ? '+' : '') + f(r.month, 1) + ' kg', 126, 450, {color:'#4A5868'}); }
+            else G.tx(c, '저울이 어느 쪽으로 기울까요?', 126, 432, {size:14, color:'#4A5868', max:198});
+          });
         },
         stats: function(p, r){
           return [['기초 대사량', f(r.bmr, 0) + ' kcal/일 (몸무게 1 kg당 시간당 약 ' + f(r.perKg, 2) + ' kcal)', PAL[0]], ['활동으로 더 쓰는 양', f(r.act, 0) + ' kcal/일'],

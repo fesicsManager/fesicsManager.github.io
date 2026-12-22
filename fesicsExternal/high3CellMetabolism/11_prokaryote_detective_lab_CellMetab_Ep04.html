@@ -430,6 +430,142 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 띄어쓰기에서 줄바꿈. 다음 줄이 시작할 y 를 돌려준다 */
+  function wrap(c, s, x, y, mw, o, lh){
+    o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 15) + 'px ' + FONT; var l = '', out = [];
+    String(s).split(' ').forEach(function(w){ var t = l ? l + ' ' + w : w; if (l && c.measureText(t).width > mw){ out.push(l); l = w; } else l = t; }); out.push(l);
+    out.forEach(function(q, i){ tx(c, q, x, y + i * (lh || 21), o); }); return y + out.length * (lh || 21);
+  }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function plain(c, x0, x1, H, a, b){ c.fillStyle = lg(c, 0, 0, 0, H, [0, a || '#F6FAFD', 1, b || '#E8EFF6']); c.fillRect(x0, 0, x1 - x0, H); }
+  function rnd(i, j){ var q = Math.sin(i * 127.1 + (j || 0) * 311.7 + 17.3) * 43758.5453; return q - Math.floor(q); }
+  /* 핵: 이중막·핵공·염색질·인 */
+  function nucleus(c, x, y, r, o){
+    o = o || {}; ell(c, x, y, r, r); c.fillStyle = rg(c, x - r * .3, y - r * .35, r * .1, r, [0, o.a || '#EFE6FA', .7, o.b || '#C9B5E8', 1, o.d || '#A78BD3']); c.fill();
+    if (r > 9){ c.save(); c.clip(); c.strokeStyle = 'rgba(90,60,150,.35)'; c.lineWidth = Math.max(.8, r * .05); for (var i = 0; i < 7; i++){ var a = rnd(i, 1) * 6.3, d = r * (.25 + .5 * rnd(i, 2)), px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; c.beginPath(); c.moveTo(px - r * .25, py); c.bezierCurveTo(px - r * .1, py - r * .3, px + r * .1, py + r * .3, px + r * .28, py - r * .05); c.stroke(); } c.restore(); }
+    ell(c, x + r * .22, y + r * .18, r * .28, r * .26); c.fillStyle = '#6A4AA8'; c.fill();
+    ell(c, x, y, r, r); c.strokeStyle = o.line || '#7657B3'; c.lineWidth = o.lw || Math.max(1, r * .07); c.stroke();
+    if (r > 14){ ell(c, x, y, r + 3, r + 3); c.lineWidth = Math.max(1, r * .05); c.setLineDash([r * .42, r * .12]); c.stroke(); c.setLineDash([]); }
+  }
+  /* 미토콘드리아(단면) */
+  function mito(c, x, y, a, b, rot, o){
+    o = o || {}; c.save(); c.translate(x, y); c.rotate(rot || 0);
+    ell(c, 0, 0, a, b); c.fillStyle = lg(c, 0, -b, 0, b, [0, o.a || '#F6C9A2', 1, o.b || '#D98B58']); c.fill(); c.strokeStyle = o.line || '#A9602F'; c.lineWidth = Math.max(1, b * .09); c.stroke();
+    ell(c, 0, 0, a * .86, b * .78); c.fillStyle = o.m || '#FBE7D3'; c.fill(); c.lineWidth = Math.max(.8, b * .07); c.stroke();
+    var n = Math.max(3, Math.round(a / b * 2.4)); c.lineWidth = Math.max(1, b * .15); c.lineCap = 'round'; c.beginPath();
+    for (var i = 0; i < n; i++){ var px = -a * .64 + a * 1.28 * i / (n - 1), e = b * .74 * Math.sqrt(1 - Math.pow(px / (a * .87), 2)), s = i % 2 ? 1 : -1; c.moveTo(px, s * e); c.lineTo(px + a * .02, -s * e * .35); } c.stroke(); c.restore();
+  }
+  /* 엽록체: 그라나 더미 */
+  function chloro(c, x, y, a, b, rot, o){
+    o = o || {}; c.save(); c.translate(x, y); c.rotate(rot || 0);
+    ell(c, 0, 0, a, b); c.fillStyle = lg(c, 0, -b, 0, b, [0, o.a || '#A6DB8D', 1, o.b || '#4E9E52']); c.fill(); c.strokeStyle = o.line || '#2F7A40'; c.lineWidth = Math.max(.9, b * .1); c.stroke();
+    if (b > 5){ c.strokeStyle = '#2B7A3C'; c.lineWidth = Math.max(1, b * .14); for (var i = -1; i <= 1; i++) for (var j = -1; j <= 1; j++) line(c, [[i * a * .5 - a * .17, j * b * .28], [i * a * .5 + a * .17, j * b * .28]], '#246B35', Math.max(1, b * .15)); line(c, [[-a * .6, 0], [a * .6, 0]], 'rgba(36,107,53,.5)', 1); }
+    c.restore();
+  }
+  /* 인지질 이중층: 가운데 y, 두께 t. skip(x) 가 참이면 그 자리는 비운다 */
+  function bilayer(c, x0, x1, y, t, skip){
+    var h = t / 2, r = 4.6;
+    c.fillStyle = lg(c, 0, y - h, 0, y + h, [0, '#F1D9A0', .5, '#FBF1D8', 1, '#F1D9A0']); c.fillRect(x0, y - h + 3, x1 - x0, t - 6);
+    var n0 = Math.ceil(x0 / 10), n1 = Math.floor(x1 / 10); c.strokeStyle = '#D2AE5C'; c.lineWidth = 1.2; c.beginPath();
+    for (var i = n0; i <= n1; i++){ var x = i * 10 + 5; if (skip && skip(x)) continue; [-1, 1].forEach(function(s){ [-2, 2].forEach(function(d){ c.moveTo(x + d, y + s * (h - r)); c.quadraticCurveTo(x + d * 1.7, y + s * h * .5, x + d * .8, y + s * 2); }); }); }
+    c.stroke();
+    for (i = n0; i <= n1; i++){ x = i * 10 + 5; if (skip && skip(x)) continue; ball(c, x, y - h + r, r, '#E0B94A'); ball(c, x, y + h - r, r, '#E0B94A'); }
+  }
+  return {hx:hx, mix:mix, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, wrap:wrap, shadow:shadow, ball:ball, stage:stage, plain:plain, rnd:rnd, nucleus:nucleus, mito:mito, chloro:chloro, bilayer:bilayer};
+})();
+/* 핵양체(엉킨 고리 DNA)와 플라스미드 */
+function loopDNA(c, x, y, a, b, col, w){ c.strokeStyle = col; c.lineWidth = w; c.lineJoin = 'round'; c.beginPath(); for (var i = 0; i <= 90; i++){ var t = i / 90 * 6.2832; c.lineTo(x + a * Math.cos(t) * (1 + .22 * Math.sin(t * 9)) + a * .1 * Math.sin(t * 5), y + b * Math.sin(t) * (1 + .4 * Math.cos(t * 7))); } c.closePath(); c.stroke(); }
+/* 리보솜: 70S 는 작고 80S 는 크다 */
+function ribo(c, x, y, s, col){ G.ell(c, x, y, s, s * .8); c.fillStyle = col; c.fill(); G.ell(c, x, y - s * .85, s * .72, s * .45); c.fillStyle = G.mix(col, '#FFFFFF', .3); c.fill(); }
+/* 세포 여섯 가지. h: 강조할 검사 번호(-1 없음). 가운데 (170, 158) */
+function cellPic(c, id, h, dying, tau){
+  var X = 170, Y = 160, HI = '#E0A800', i, a, x, y, rb = h === 2 || h === 5 ? HI : '#6B7A8A', wl = h === 3, MT = [];
+  function dots(n, s, fx){ for (i = 0; i < n; i++){ var q = fx(i); if (q && !MT.some(function(e){ return Math.hypot(e[0] - q[0], e[1] - q[1]) < e[2] + 3; })) ribo(c, q[0], q[1], s, rb); } }
+  if (id === 0){                                                    // 대장균: 막대 모양, 편모와 선모
+    c.lineCap = 'round'; c.strokeStyle = '#8A9A5B'; c.lineWidth = 2; [[-8, -8], [2, 4], [10, 14]].forEach(function(e, z){ c.beginPath(); for (i = 0; i <= 40; i++) c.lineTo(78 - i * 1.7, Y + e[0] + (e[1] - e[0]) * i / 40 + Math.sin(i * .42 + z + tau * 8) * 5 * Math.min(1, i / 8)); c.stroke(); });
+    c.lineWidth = 1.2; c.strokeStyle = '#A9B688'; c.beginPath(); for (i = 0; i < 30; i++){ x = 112 + i / 29 * 146; if (i % 2) { c.moveTo(x, Y - 47); c.lineTo(x - 3, Y - 58); } else { c.moveTo(x, Y + 47); c.lineTo(x + 3, Y + 58); } } c.stroke();
+    G.rr(c, 74, Y - 48, 226, 96, 48); c.fillStyle = wl ? '#F7D66A' : '#B9C68E'; c.fill(); c.strokeStyle = wl ? '#C48E12' : '#7D8E4C'; c.lineWidth = 2; c.stroke();
+    G.rr(c, 82, Y - 40, 210, 80, 40); c.fillStyle = '#F6E3C4'; c.fill(); c.strokeStyle = '#C08A4A'; c.lineWidth = 2; c.stroke(); G.rr(c, 85, Y - 37, 204, 74, 37); c.fillStyle = G.rg(c, 170, Y - 10, 10, 110, [0, '#FBFDF4', 1, '#DDE8C4']); c.fill();
+    dots(34, 3, function(i){ if (i > 27) return [[97, 1], [102, -13], [124, -5], [270, 8], [273, -8], [262, 20]][i - 28].map(function(v, q){ return q ? Y + v : v; }); return [118 + (i >> 1) * 9.6 + G.rnd(i, 1) * 5, Y + (i % 2 ? 1 : -1) * (28 + 6 * G.rnd(i, 2))]; });
+    loopDNA(c, 180, Y, 44, 15, h === 0 || h === 4 ? HI : '#7657B3', 2.6); c.strokeStyle = h === 4 ? HI : '#7657B3'; c.lineWidth = 2.2; G.ell(c, 258, Y - 10, 8, 8); c.stroke(); G.ell(c, 112, Y + 12, 6, 6); c.stroke();
+  } else if (id === 1){                                             // 남세균: 사슬로 이어진 세포, 겹겹의 광합성 막
+    [-91, 0, 91].forEach(function(o, z){ x = X + o; var al = z === 1 ? 1 : .55; c.globalAlpha = al; G.ell(c, x, Y, 46, 56); c.fillStyle = wl ? '#F7D66A' : '#9FC7A2'; c.fill(); c.strokeStyle = wl ? '#C48E12' : '#5E8F68'; c.lineWidth = 2; c.stroke(); G.ell(c, x, Y, 39, 49); c.fillStyle = G.rg(c, x - 8, Y - 10, 5, 48, [0, '#EAF8E4', 1, '#A9D8B4']); c.fill(); c.strokeStyle = '#3F8F6A'; c.lineWidth = 1.6; c.stroke();
+      [[34, 43], [30, 37], [26, 31]].forEach(function(e){ G.ell(c, x, Y, e[0], e[1]); c.strokeStyle = '#2E9E78'; c.lineWidth = 2; c.stroke(); });
+      loopDNA(c, x, Y, 13, 11, h === 0 || h === 4 ? HI : '#7657B3', 2.2); for (i = 0; i < 9; i++){ a = i / 9 * 6.28; ribo(c, x + Math.cos(a) * 21, Y + Math.sin(a) * 23, 2.4, rb); } c.globalAlpha = 1; });
+    c.strokeStyle = h === 4 ? HI : '#7657B3'; c.lineWidth = 1.8; G.ell(c, X + 9, Y + 15, 3, 3); c.stroke();
+  } else if (id === 2){                                             // 효모: 출아
+    G.ell(c, 246, 112, 34, 30); c.fillStyle = wl ? '#F7D66A' : '#D8C190'; c.fill(); c.strokeStyle = wl ? '#C48E12' : '#A08748'; c.lineWidth = 2; c.stroke(); G.ell(c, 246, 112, 27, 23); c.fillStyle = '#FBF3DF'; c.fill();
+    G.ell(c, X - 6, Y + 4, 84, 80); c.fillStyle = wl ? '#F7D66A' : '#D8C190'; c.fill(); c.strokeStyle = wl ? '#C48E12' : '#A08748'; c.stroke(); G.ell(c, X - 6, Y + 4, 75, 71); c.fillStyle = G.rg(c, X - 25, Y - 16, 8, 80, [0, '#FFFBEF', 1, '#F0E0B8']); c.fill(); c.strokeStyle = '#B58A3E'; c.lineWidth = 1.6; c.stroke();
+    G.ell(c, X - 34, Y + 14, 31, 33); c.fillStyle = G.rg(c, X - 42, Y + 4, 3, 34, [0, '#F4FAFE', 1, '#C3DDEE']); c.fill(); c.strokeStyle = h === 1 ? HI : '#7FA6C4'; c.lineWidth = h === 1 ? 4 : 1.6; c.stroke();
+    nuc(X + 26, Y - 14, 24); mt([[X + 26, Y + 42, 19, 9, .3], [X - 26, Y - 42, 17, 8, -.4], [X - 6, Y + 61, 14, 6.5, .1]]);
+    dots(26, 3.8, function(i){ a = i * 2.4; var d = .45 + (i % 5) * .1, q = [X - 6 + Math.cos(a) * 75 * d, Y + 4 + Math.sin(a) * 71 * d]; return Math.hypot(q[0] - X + 34, q[1] - Y - 14) < 37 || Math.hypot(q[0] - X - 26, q[1] - Y + 14) < 31 ? null : q; });
+  } else if (id === 3){                                             // 짚신벌레: 섬모, 수축포, 식포, 구구
+    var out = function(e){ c.beginPath(); c.moveTo(36 - e, Y - 2); c.bezierCurveTo(44 - e, Y - 62 - e, 160, Y - 74 - e, 236, Y - 52 - e); c.bezierCurveTo(290 + e, Y - 38 - e, 314 + e, Y - 4, 304 + e, Y + 18); c.bezierCurveTo(286 + e, Y + 56 + e, 150, Y + 66 + e, 90, Y + 48 + e); c.bezierCurveTo(56, Y + 38 + e, 34 - e, Y + 22, 36 - e, Y - 2); c.closePath(); };
+    c.save(); c.strokeStyle = '#7F98AE'; c.lineWidth = 6; c.setLineDash([1.3, 3.6]); c.lineDashOffset = -tau * 40; out(3); c.stroke(); c.setLineDash([]); c.restore();
+    out(0); c.fillStyle = G.lg(c, 0, Y - 66, 0, Y + 60, [0, '#F3F8EE', .6, '#DDEBD6', 1, '#BFD5BC']); c.fill(); c.strokeStyle = '#7D9A80'; c.lineWidth = 2.4; c.stroke();
+    c.beginPath(); c.moveTo(108, Y + 50); c.bezierCurveTo(118, Y + 20, 150, Y + 14, 168, Y + 26); c.bezierCurveTo(150, Y + 30, 138, Y + 40, 132, Y + 55); c.closePath(); c.fillStyle = 'rgba(110,140,110,.4)'; c.fill();
+    [[78, Y - 6], [268, Y - 10]].forEach(function(e){ c.strokeStyle = h === 1 ? HI : '#6FA6C9'; c.lineWidth = 2.4; for (i = 0; i < 7; i++){ a = i * .9; G.line(c, [[e[0] + Math.cos(a) * 8, e[1] + Math.sin(a) * 8], [e[0] + Math.cos(a) * 17, e[1] + Math.sin(a) * 17]], h === 1 ? HI : '#6FA6C9', 2.4); } G.ell(c, e[0], e[1], 8, 8); c.fillStyle = '#EAF5FC'; c.fill(); c.stroke(); });
+    [[210, Y + 32, 9], [236, Y + 20, 7], [120, Y - 36, 8]].forEach(function(e){ G.ell(c, e[0], e[1], e[2], e[2]); c.fillStyle = '#D9C08A'; c.fill(); c.strokeStyle = h === 1 ? HI : '#A08748'; c.lineWidth = h === 1 ? 3 : 1.3; c.stroke(); });
+    nuc(178, Y - 16, 24); mt([[230, Y - 32, 15, 7, .2], [110, Y - 10, 15, 7, -.5], [176, Y + 40, 14, 6.5, .1]]);
+    dots(26, 3.4, function(i){ x = 60 + G.rnd(i, 1) * 226; y = Y + (G.rnd(i, 2) - .5) * 72; return Math.hypot(x - 178, y - Y + 16) < 32 || Math.hypot(x - 78, y - Y + 6) < 20 || Math.hypot(x - 268, y - Y + 10) < 20 ? null : [x, y]; });
+  } else if (id === 4){                                             // 시금치 잎 세포
+    G.rr(c, 54, Y - 88, 232, 176, 22); c.fillStyle = wl ? '#F7D66A' : '#B5CF8C'; c.fill(); c.strokeStyle = wl ? '#C48E12' : '#74934C'; c.lineWidth = 2.4; c.stroke(); G.rr(c, 64, Y - 78, 212, 156, 15); c.fillStyle = '#EAF5DC'; c.fill(); c.strokeStyle = '#8DAF66'; c.lineWidth = 1.6; c.stroke();
+    G.rr(c, 104, Y - 38, 112, 84, 24); c.fillStyle = G.rg(c, 160, Y - 14, 10, 90, [0, '#F2FAFE', 1, '#C6E1EF']); c.fill(); c.strokeStyle = h === 1 ? HI : '#7FA6C4'; c.lineWidth = h === 1 ? 4 : 1.6; c.stroke(); G.tx(c, '액포', 160, Y + 9, {size:14, align:'center', color:'#4F7A98'});
+    [[86, Y - 56, .2], [84, Y - 4, 1.5], [92, Y + 58, -.2], [150, Y + 63, 0], [212, Y + 63, .1], [260, Y + 30, 1.5], [150, Y - 62, 0]].forEach(function(e){ G.chloro(c, e[0], e[1], 19, 11, e[2], h === 1 ? {line:HI, a:'#D9EE8C'} : {}); });
+    nuc(242, Y - 48, 23); mt([[200, Y - 62, 14, 7, .1], [255, Y + 60, 11, 6, .8], [72, Y + 34, 11, 5.5, 1.5]]);
+    dots(20, 3.4, function(i){ a = i / 20; var q = a * 4; return q < 1 ? [108 + q * 100, Y - 45] : q < 2 ? [98, Y - 34 + (q - 1) * 80] : q < 3 ? [112 + (q - 2) * 110, Y + 50] : [224 + (i & 1) * 12, Y - 10 + (q - 3) * 60]; });
+  } else {                                                          // 사람 간세포
+    c.beginPath(); [[84, Y - 60], [160, Y - 90], [248, Y - 66], [276, Y + 10], [226, Y + 84], [126, Y + 86], [66, Y + 22]].forEach(function(e){ c.lineTo(e[0], e[1]); }); c.closePath(); c.lineJoin = 'round'; c.strokeStyle = '#B5707A'; c.lineWidth = 16; c.stroke(); c.strokeStyle = '#F6E2DC'; c.lineWidth = 11; c.stroke(); c.fillStyle = G.rg(c, X, Y, 20, 120, [0, '#FDF3EF', 1, '#F3D9D2']); c.fill();
+    /* 소포체와 골지체 */
+    c.lineCap = 'round'; for (i = 0; i < 4; i++){ c.strokeStyle = h === 1 ? HI : '#8AA6D0'; c.lineWidth = 4; c.beginPath(); c.ellipse(158, Y - 4, 44 + i * 8, 40 + i * 7, 0, .5 + i * .05, 2.2 - i * .06); c.stroke(); } for (i = 0; i < 4; i++){ c.strokeStyle = h === 1 ? HI : '#D98E5E'; c.lineWidth = 4.4; c.beginPath(); c.ellipse(246, Y + 28, 26 - i * 4, 36 - i * 7, 0, 2.2, 4.2); c.stroke(); } c.lineCap = 'butt';
+    nuc(158, Y - 8, 31); mt([[100, Y - 40, 18, 9, -.5], [220, Y - 52, 18, 9, .5], [92, Y + 8, 17, 8, 1.2], [247, Y - 27, 15, 7.5, 1.25], [138, Y + 71, 17, 8, .1], [206, Y + 74, 17, 8, -.4], [152, Y - 68, 17, 8, -.1]]);
+    dots(26, 3.5, function(i){ a = i * 2.4; var d = .5 + (i % 5) * .1; x = X + Math.cos(a) * 98 * d; y = Y + Math.sin(a) * 82 * d; return Math.hypot(x - 158, y - Y + 8) < 38 || y > Y + 22 && y < Y + 64 && x < 200 && x > 104 || x > 222 && y > Y ? null : [x, y]; });
+  }
+  function nuc(x, y, s){ var o = h === 0 ? {line:HI, lw:4} : {}; if (h === 4){ o.a = '#FFF6D6'; o.b = '#FFE08A'; o.d = '#E8B93A'; } G.nucleus(c, x, y, s, o); }
+  function mt(L){ MT = L; L.forEach(function(e){ G.mito(c, e[0], e[1], e[2], e[3], e[4], h === 1 ? {line:'#C48E12', a:'#FFE58A', b:'#F2B632'} : {}); }); }
+  if (dying > 0){ c.globalAlpha = dying * .42; c.globalCompositeOperation = 'source-atop'; c.fillStyle = '#C8463D'; c.fillRect(0, 0, 340, 300); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; }
+}
+/* 검사 결과를 크게 보여 주는 돋보기. pro: 원핵이면 참 */
+function lensPic(c, x, y, R, t, cl){
+  var pro = cl.pro, i, a; G.ell(c, x + 2, y + 3, R + 5, R + 5); c.fillStyle = 'rgba(40,56,76,.16)'; c.fill(); G.ell(c, x, y, R + 4, R + 4); c.fillStyle = '#4A5868'; c.fill(); G.ell(c, x, y, R, R); c.fillStyle = '#FBFDFF'; c.fill(); c.save(); c.clip();
+  if (t === 0){ if (pro) loopDNA(c, x, y, 24, 15, '#7657B3', 3); else G.nucleus(c, x, y, 25, {}); }
+  else if (t === 1){ if (pro){ for (i = 0; i < 12; i++) ribo(c, x + (G.rnd(i, 1) - .5) * 58, y + (G.rnd(i, 2) - .5) * 58, 3.2, '#8C99A8'); if (cl.photo) for (i = -2; i <= 2; i++){ c.strokeStyle = '#2E9E78'; c.lineWidth = 3; c.beginPath(); c.moveTo(x - R, y + i * 11 + 4); c.quadraticCurveTo(x, y + i * 11 - 8, x + R, y + i * 11 + 4); c.stroke(); } } else { G.mito(c, x - 4, y - 12, 25, 12, -.2, {}); if (cl.photo) G.chloro(c, x + 3, y + 17, 23, 12, .1, {}); else { G.ell(c, x + 3, y + 18, 13, 12); c.fillStyle = '#D6EAF6'; c.fill(); c.strokeStyle = '#7FA6C4'; c.lineWidth = 2; c.stroke(); } } }
+  else if (t === 2 || t === 5){ var s = pro ? 15 : 21; ribo(c, x, y + 7, s, t === 5 && pro ? '#C98A84' : '#8C6FC0'); if (t === 5){ if (pro){ G.ball(c, x + 4, y + 1, 7, '#C8463D'); } else G.ball(c, x + 25, y - 24, 7, '#C8463D'); } G.tx(c, pro ? '70S' : '80S', x, y + 13, {size:14, bold:true, align:'center', color:'#FFFFFF'}); }
+  else if (t === 3){ c.fillStyle = '#EAF3FA'; c.fillRect(x - R, y - R, R * 2, R * 2); var none = cl.wall === '없음'; if (!none) for (i = -2; i <= 2; i++){ c.strokeStyle = pro ? '#8A9A5B' : '#A8C06A'; c.lineWidth = 4; c.beginPath(); c.moveTo(x - R, y - 14 + i * 7); c.lineTo(x + R, y - 14 + i * 7); c.stroke(); if (pro) for (a = -4; a < 5; a++) G.line(c, [[x + a * 10 + (i & 1) * 5, y - 14 + i * 7], [x + a * 10 + (i & 1) * 5, y - 7 + i * 7]], '#B9A24A', 1.8); } G.bilayer(c, x - R, x + R, y + 18, 20); }
+  else { if (pro){ loopDNA(c, x - 4, y, 20, 20, '#7657B3', 2.8); G.ell(c, x + 24, y + 18, 6, 6); c.strokeStyle = '#7657B3'; c.lineWidth = 2.4; c.stroke(); } else for (i = 0; i < 3; i++){ c.strokeStyle = '#7657B3'; c.lineWidth = 2; c.beginPath(); for (a = 0; a <= 40; a++) c.lineTo(x - R + a * R / 20, y - 20 + i * 20 + Math.sin(a * .8 + i) * 4); c.stroke(); for (a = 0; a < 5; a++) G.ball(c, x - 30 + a * 15 + (i & 1) * 6, y - 20 + i * 20, 5, '#E8963C'); } }
+  c.restore();
+}
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var CL = [
@@ -451,7 +587,7 @@ var LAB = (function(){
         return cl.pro ? ['생장 멈춤 — 단백질 합성 억제', true] : ['거의 영향 없음 — 80S 리보솜', false];
       }
       return {
-        sceneHeight: 420,
+        sceneHeight: function(w){ return Math.round(424 * Math.min(w / 340, 1.2)); },
         idle: '세포와 검사를 고르고 <b>검사하기</b>를 누르세요.',
         shortHint: '원핵세포(대장균·남세균)와 진핵세포를 번갈아 여러 검사로 비교하세요.',
         params: [
@@ -479,44 +615,22 @@ var LAB = (function(){
           return out;
         },
         draw: function(c, W, H, p, r, tau){
-          var rev = p.h > 0, cl = rev ? CL[HMAP[p.h - 1]] : CL[p.c], t = p.t, cx = W / 2, cy = H * 0.46, hl = r && tau > 0.3;
-          if (rev){
-            var urw = Math.min(W * 0.35, 175);
-            c.fillStyle = '#E6EBF1'; c.beginPath(); c.ellipse(cx, cy, urw, 50, 0, 0, Math.PI * 2); c.fill();
-            c.strokeStyle = '#8C99A8'; c.lineWidth = 2; c.stroke();
-            txt(c, '?', cx, cy + 9, {align:'center', bold:true, color:'#8C99A8'});
-          }
-          var rw = cl.pro ? Math.min(W * 0.3, 150) : Math.min(W * 0.4, 200), rh = cl.pro ? 60 : 140;
-          if (!rev){
-          var wall = cl.wall !== '없음';
-          if (wall){ c.strokeStyle = hl && t === 3 ? '#E0A800' : '#8A9A5B'; c.lineWidth = hl && t === 3 ? 8 : 5; c.beginPath(); c.ellipse(cx, cy, rw + 7, rh / 2 + 7, 0, 0, Math.PI * 2); c.stroke(); }
-          c.fillStyle = cl.photo && cl.pro ? '#DFF0D8' : '#EEF3F8'; c.beginPath(); c.ellipse(cx, cy, rw, rh / 2, 0, 0, Math.PI * 2); c.fill();
-          c.strokeStyle = '#4A5868'; c.lineWidth = 2; c.stroke();
-          var i;
-          if (cl.pro){
-            c.strokeStyle = hl && (t === 0 || t === 4) ? '#E0A800' : '#7657B3'; c.lineWidth = 3; c.beginPath();
-            if (t === 4 && hl){ c.ellipse(cx - 10, cy, 26, 14, 0, 0, Math.PI * 2); } else { for (i = 0; i <= 40; i++){ var a = i / 40 * Math.PI * 2; c.lineTo(cx - 10 + 26 * Math.cos(a) + 5 * Math.sin(a * 5), cy + 14 * Math.sin(a)); } }
-            c.stroke();
-            c.beginPath(); c.arc(cx + rw * 0.6, cy - 8, 6, 0, Math.PI * 2); c.stroke();
-            if (cl.photo) for (i = 0; i < 3; i++) seg(c, cx - rw * 0.8, cy + 18 + i * 5 - 12, cx + rw * 0.8, cy + 18 + i * 5 - 12, '#2E9E78', 1.5);
-          } else {
-            c.fillStyle = hl && (t === 0 || t === 4) ? '#FFE9A8' : '#E3DAF2'; c.beginPath(); c.arc(cx - rw * 0.2, cy, 34, 0, Math.PI * 2); c.fill();
-            c.strokeStyle = hl && t === 0 ? '#E0A800' : '#7657B3'; c.lineWidth = hl && t === 0 ? 4 : 2; c.stroke();
-            for (i = 0; i < 3; i++){ c.fillStyle = hl && t === 1 ? '#FFD34D' : '#E8A07A'; c.beginPath(); c.ellipse(cx + rw * 0.45, cy - 40 + i * 38, 22, 9, 0.4, 0, Math.PI * 2); c.fill(); }
-            if (cl.photo) for (i = 0; i < 3; i++){ c.fillStyle = hl && t === 1 ? '#FFD34D' : '#4FAF6A'; c.beginPath(); c.ellipse(cx - rw * 0.65, cy - 40 + i * 40, 20, 11, 0, 0, Math.PI * 2); c.fill(); }
-          }
-          for (i = 0; i < 18; i++){ var ang = i * 2.4, rr = 0.35 + (i % 5) * 0.1; c.fillStyle = hl && (t === 2 || t === 5) ? '#E0A800' : '#5C6B7A';
-            c.beginPath(); c.arc(cx + Math.cos(ang) * rw * rr, cy + Math.sin(ang) * rh * 0.5 * rr, cl.pro ? 2.5 : 3.5, 0, Math.PI * 2); c.fill(); }
-          if (r && t === 5 && tau > 0.5 && cl.pro){ c.fillStyle = 'rgba(200,70,61,' + Math.min((tau - 0.5) * 1.2, 0.35) + ')'; c.beginPath(); c.ellipse(cx, cy, rw, rh / 2, 0, 0, Math.PI * 2); c.fill(); }
-          }
-          txt(c, rev ? '표본 ' + HN[p.h - 1] + ' — 정체 가림' : cl.name + ' (' + cl.size + ')', cx, 32, {align:'center', bold:true});
-          if (r && tau >= 1){
-            var ro = {align:'center', bold:true, color:r.vote === true ? PAL[4] : r.vote === false ? PAL[0] : '#4A5868'}, rs = TS[t] + ': ' + r.text;
-            c.font = '700 18px ' + FONT;
-            if (c.measureText(rs).width <= W - 24) txt(c, rs, cx, H - 20, ro);
-            else { var rws = rs.split(' '), rl = [], rc = ''; rws.forEach(function(w){ var t2 = rc ? rc + ' ' + w : w; if (rc && c.measureText(t2).width > W - 24){ rl.push(rc); rc = w; } else rc = t2; }); if (rc) rl.push(rc);
-              rl.forEach(function(l, j){ txt(c, l, cx, H - 20 - (rl.length - 1 - j) * 24, ro); }); }
-          }
+          var rev = p.h > 0, cl = rev ? CL[HMAP[p.h - 1]] : CL[p.c], t = p.t, hl = r && tau > 0.3;
+          G.stage(c, W, H, function(x0, x1, HH){
+            G.plain(c, x0, x1, HH, '#F7FAFD', '#E6EDF5');
+            G.tx(c, rev ? '표본 ' + HN[p.h - 1] + ' — 정체 가림' : cl.name + ' (' + cl.size + ')', 170, 30, {align:'center', bold:true, size:17});
+            G.rr(c, 10, 44, 320, 228, 14); c.fillStyle = G.rg(c, 170, 158, 20, 200, [0, '#FFFFFF', 1, '#E3ECF4']); c.fill(); c.strokeStyle = '#C6D3DF'; c.lineWidth = 1.4; c.stroke();
+            if (rev){ /* 가려 놓은 받침유리: 어느 표본이든 똑같이 보인다 */
+              G.shadow(c, 170, 214, 128, 8); G.rr(c, 42, 112, 256, 96, 6); c.fillStyle = G.lg(c, 42, 112, 298, 208, [0, '#F4FAFE', .5, '#D5E6F2', 1, '#EFF7FC']); c.fill(); c.strokeStyle = '#8CA6BB'; c.lineWidth = 1.6; c.stroke(); G.rr(c, 48, 118, 44, 84, 4); c.fillStyle = '#FFFFFF'; c.fill(); c.stroke(); G.tx(c, HN[p.h - 1], 70, 168, {size:24, bold:true, align:'center', color:'#4A5868'});
+              G.rr(c, 126, 122, 130, 76, 8); c.fillStyle = G.lg(c, 0, 122, 0, 198, [0, '#A9B6C3', 1, '#74828F']); c.fill(); G.tx(c, '?', 191, 174, {size:40, bold:true, align:'center', color:'#FFFFFF'}); }
+            else { c.save(); G.rr(c, 11, 45, 318, 226, 13); c.clip(); var dying = r && t === 5 && cl.pro ? Math.max(0, Math.min(1, (tau - .4) * 1.8)) : 0;
+              if (dying > 0){ var ov = cellPic.cv || (cellPic.cv = document.createElement('canvas')); ov.width = 1020; ov.height = 900; var oc = ov.getContext('2d'); oc.scale(3, 3); cellPic(oc, p.c, t, dying, tau); c.drawImage(ov, 0, 0, 340, 300); } else cellPic(c, p.c, hl ? t : -1, 0, r ? tau : 0);
+              if (t === 5) for (var z = 0; z < 16; z++){ var ax = 22 + G.rnd(z, 6) * 296, ay = z % 2 ? 56 + G.rnd(z, 7) * 12 : 250 + G.rnd(z, 7) * 12; G.ball(c, ax, ay, 4, '#C8463D'); } c.restore(); }
+            if (!(r && tau >= 1)){ G.tx(c, r ? '검사하는 중…' : TS[t] + ' 검사를 해 볼까요?', 170, 340, {align:'center', color:'#4A5868', size:16}); return; }
+            lensPic(c, 56, 344, 42, t, cl);
+            G.tx(c, TS[t], 112, 312, {size:14, color:'#4A5868'});
+            G.wrap(c, r.text, 112, 336, 220, {bold:true, size:16, color:r.vote === true ? '#C8463D' : r.vote === false ? '#2B5FA3' : '#4A5868'}, 23);
+          });
         },
         stats: function(p, r){
           if (r.rev) return [['표본', '표본 ' + r.hn + ' (정체 가림)'], ['검사', TS[p.t]], ['결과', r.text, PAL[3]],

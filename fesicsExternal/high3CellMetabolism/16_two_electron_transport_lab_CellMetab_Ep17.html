@@ -431,6 +431,57 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ var p = hx(h); return 'rgba(' + p.join(',') + ',' + a.toFixed(3) + ')'; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.86)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function arw(c, x1, y1, x2, y2, col, w, h){ var a = Math.atan2(y2 - y1, x2 - x1); h = h || 9; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w || 2.5; c.lineCap = 'round'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - h * .7 * Math.cos(a), y2 - h * .7 * Math.sin(a)); c.stroke(); c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - h * Math.cos(a - .45), y2 - h * Math.sin(a - .45)); c.lineTo(x2 - h * Math.cos(a + .45), y2 - h * Math.sin(a + .45)); c.closePath(); c.fill(); }
+  /* 인지질 이중층: 가운데 y, 두께 t. skip(x) 가 참이면 그 자리는 비운다 */
+  function bilayer(c, x0, x1, y, t, skip){
+    var h = t / 2, r = 4.6;
+    c.fillStyle = lg(c, 0, y - h, 0, y + h, [0, '#F1D9A0', .5, '#FBF1D8', 1, '#F1D9A0']); c.fillRect(x0, y - h + 3, x1 - x0, t - 6);
+    var n0 = Math.ceil(x0 / 10), n1 = Math.floor(x1 / 10); c.strokeStyle = '#D2AE5C'; c.lineWidth = 1.2; c.beginPath();
+    for (var i = n0; i <= n1; i++){ var x = i * 10 + 5; if (skip && skip(x)) continue; [-1, 1].forEach(function(s){ [-2, 2].forEach(function(d){ c.moveTo(x + d, y + s * (h - r)); c.quadraticCurveTo(x + d * 1.7, y + s * h * .5, x + d * .8, y + s * 2); }); }); }
+    c.stroke();
+    for (i = n0; i <= n1; i++){ x = i * 10 + 5; if (skip && skip(x)) continue; ball(c, x, y - h + r, r, '#E0B94A'); ball(c, x, y + h - r, r, '#E0B94A'); }
+  }
+  /* 불꽃 */
+  function flame(c, x, y, s, a, b){ c.beginPath(); c.moveTo(x, y); c.bezierCurveTo(x - s * .75, y, x - s * .6, y - s * .85, x - s * .08, y - s * 1.7); c.bezierCurveTo(x + s * .05, y - s * 1.1, x + s * .75, y - s * .8, x, y); c.closePath(); c.fillStyle = lg(c, 0, y - s * 1.7, 0, y, [0, a, 1, b]); c.fill(); ell(c, x, y - s * .38, s * .2, s * .34); c.fillStyle = 'rgba(255,255,255,.75)'; c.fill(); }
+  return {hx:hx, mix:mix, rgba:rgba, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, sheet:sheet, ball:ball, stage:stage, arw:arw, bilayer:bilayer, flame:flame};
+})();
+/* 막에 박힌 전자 전달 단백질 */
+function complex(c, x, y, w, h, col, s, sz){ var g = c, p2 = function(){ g.beginPath(); g.moveTo(x - w * .32, y - h / 2); g.bezierCurveTo(x + w * .1, y - h * .62, x + w * .55, y - h * .5, x + w * .46, y - h * .15); g.bezierCurveTo(x + w * .4, y, x + w * .42, y + h * .1, x + w * .5, y + h * .3); g.bezierCurveTo(x + w * .5, y + h * .58, x - w * .1, y + h * .6, x - w * .4, y + h * .44); g.bezierCurveTo(x - w * .6, y + h * .2, x - w * .38, y, x - w * .48, y - h * .2); g.bezierCurveTo(x - w * .55, y - h * .4, x - w * .45, y - h * .48, x - w * .32, y - h / 2); g.closePath(); };
+  p2(); c.fillStyle = G.rg(c, x - w * .2, y - h * .25, 2, h * .75, [0, G.mix(col, '#FFFFFF', .65), .6, col, 1, G.mix(col, '#101820', .25)]); c.fill(); c.strokeStyle = G.mix(col, '#101820', .4); c.lineWidth = 1.5; c.stroke(); G.tx(c, s, x, y + 5, {size:sz || 15, bold:true, align:'center', color:'#FFFFFF'}); }
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var SYS = [
@@ -443,7 +494,7 @@ var LAB = (function(){
         {name:'ATP 합성 효소 억제', e:20, g:140, atp:0}];
       function cdName(s, i){ return i === 1 ? (s === 0 ? '산소 없음' : '빛 없음(어둠)') : CD[i].name; }
       return {
-        sceneHeight: 420,
+        sceneHeight: function(w){ return Math.round(424 * Math.min(w / 340, 1.2)); },
         idle: '막과 조건을 고르고 <b>전자 흘려 보내기</b>를 누르세요.',
         shortHint: '두 막에서 네 조건을 모두 비교하세요. 짝풀림제와 ATP 합성 효소 억제의 차이가 핵심이에요.',
         params: [
@@ -456,25 +507,48 @@ var LAB = (function(){
           return {s:s, d:d, cname:cdName(p.s, p.c), e:d.e, g:d.g, atp:d.atp, o2:d.e, heat:p.c === 2};
         },
         draw: function(c, W, H, p, r, tau){
-          var s = SYS[p.s], my = H * 0.42, mh = 34, top = p.s === 0 ? s.hSide : s.atpSide, bot = p.s === 0 ? s.atpSide : s.hSide;
-          c.fillStyle = '#F3F6FA'; c.fillRect(0, 0, W, my - mh / 2);
-          c.fillStyle = '#FBF7EE'; c.fillRect(0, my + mh / 2, W, H - my - mh / 2);
-          c.fillStyle = '#E3C9A8'; c.fillRect(0, my - mh / 2, W, mh);
-          txt(c, top, 12, 24, {bold:true, color:'#4A5868'}); txt(c, bot, 12, H - 60, {bold:true, color:'#4A5868'});
-          var xs = [0.18, 0.36, 0.54].map(function(q){ return W * q; }), xa = W * 0.8, hUp = p.s === 0;
-          xs.forEach(function(x){ c.fillStyle = PAL[3]; c.fillRect(x - 16, my - mh / 2 - 8, 32, mh + 16); });
-          c.fillStyle = p.c === 3 ? '#9AA7B6' : PAL[6]; c.fillRect(xa - 18, my - mh / 2 - 14, 36, mh + 28);
-          txt(c, 'ATP 합성 효소', xa, my + mh / 2 + 36, {align:'center', color:'#4A5868'});
-          if (p.c === 2){ c.fillStyle = '#fff'; c.fillRect(W * 0.66 - 6, my - mh / 2, 12, mh); }
-          if (!r) return;
-          var e = r.e / 100, k = tau, hy = hUp ? my - mh / 2 - 30 : my + mh / 2 + 30;
-          for (var i = 0; i < Math.round(6 * e); i++){ var u = (k * (1 + e) + i / 6) % 1, x = xs[0] - 30 + u * (xs[2] - xs[0] + 60);
-            c.fillStyle = PAL[0]; c.beginPath(); c.arc(x, my, 5, 0, Math.PI * 2); c.fill(); }
-          var nh = Math.round(r.g / 100 * 14 * Math.min(k * 1.5, 1));
-          for (var j = 0; j < nh; j++){ c.fillStyle = PAL[4]; c.beginPath(); c.arc(30 + (j * 53) % Math.max(60, xa - 84), hy + ((j * 17) % 24) - 12, 5, 0, Math.PI * 2); c.fill(); }
-          if (r.atp > 0){ var yy = hUp ? my + mh / 2 + 58 + k * 30 : my - mh / 2 - 16 - k * 30;   /* 아래쪽은 'ATP 합성 효소' 글자 밑에서 시작 */ c.font = '700 18px ' + FONT; txt(c, 'ATP', Math.min(xa + 26, W - 8 - c.measureText('ATP').width), yy, {bold:true, color:PAL[6]}); }
-          if (r.heat) txt(c, '열', W * 0.66, hUp ? my + mh / 2 + 28 : my - mh / 2 - 20, {align:'center', bold:true, color:PAL[4]});
-          if (tau >= 1) txt(c, 'ATP ' + r.atp + ' · 전자 흐름 ' + r.e, W - 12, H - 16, {align:'right', bold:true, color:r.atp >= 100 ? PAL[1] : PAL[4]});
+          G.stage(c, W, H, function(x0, x1, HH){
+            var s = SYS[p.s], mito = p.s === 0, my = 170, mt = 46, top = mito ? s.hSide : s.atpSide, bot = mito ? s.atpSide : s.hSide, off = p.c === 1, i, j, q, k = r ? Math.min(tau / .8, 1) : 0, d = mito ? 1 : -1, xs = [50, 120, 186], xa = 288, hole = 236, dark = !mito && off;
+            /* 막의 위아래 구획 */
+            c.fillStyle = mito ? G.lg(c, 0, 40, 0, my, [0, '#FFF6DE', 1, '#FBE9BF']) : dark ? G.lg(c, 0, 40, 0, my, [0, '#A9B8C4', 1, '#C2CFD3']) : G.lg(c, 0, 40, 0, my, [0, '#EEF8E8', 1, '#D9EFD0']); c.fillRect(x0, 0, x1 - x0, my); c.fillStyle = mito ? G.lg(c, 0, my, 0, 304, [0, '#FBEFE6', 1, '#F5DFD0']) : G.lg(c, 0, my, 0, 304, [0, '#E2F2F6', 1, '#CDE6EE']); c.fillRect(x0, my, x1 - x0, 304 - my); c.fillStyle = '#EEF3F8'; c.fillRect(x0, 298, x1 - x0, HH); c.fillStyle = 'rgba(255,255,255,.82)'; c.fillRect(x0, 0, x1 - x0, 38);
+            G.tx(c, (mito ? '미토콘드리아 내막' : '엽록체 틸라코이드 막') + ' · ' + cdName(p.s, p.c), 12, 25, {bold:true, size:16, max:318});
+            G.tx(c, top, 12, 57, {bold:true, size:14, color:'#4A5868'}); G.tx(c, bot, 12, 290, {bold:true, size:14, color:'#4A5868'});
+            G.bilayer(c, x0 - 10, x1 + 10, my, mt, function(x){ return xs.some(function(e){ return Math.abs(x - e) < 21; }) || Math.abs(x - xa) < 16 || p.c === 2 && Math.abs(x - hole) < 10; });
+            /* 빛 */
+            if (!mito){ if (!off){ glow(c, 118, 72, 26, '#FFD23F', .9); G.ell(c, 118, 72, 11, 11); c.fillStyle = G.rg(c, 115, 69, 1, 11, [0, '#FFF8D0', 1, '#FFC21F']); c.fill(); [[62, 132], [174, 132]].forEach(function(e){ var a = Math.atan2(e[1] - 72, e[0] - 118), L = Math.hypot(e[0] - 118, e[1] - 72); c.strokeStyle = '#F0A800'; c.lineWidth = 2.4; c.beginPath(); for (q = 16; q <= L - 8; q += 2){ var o = Math.sin(q * .55 - tau * 30) * 3.4; c.lineTo(118 + Math.cos(a) * q - Math.sin(a) * o, 72 + Math.sin(a) * q + Math.cos(a) * o); } c.stroke(); G.arw(c, 118 + Math.cos(a) * (L - 9), 72 + Math.sin(a) * (L - 9), e[0], e[1], '#F0A800', 2.4, 9); }); }
+              else G.tx(c, '빛 없음', 118, 84, {size:15, bold:true, align:'center', color:'#26313D'}); }
+            /* 전자 전달 단백질과 전달체 */
+            var cc = mito ? ['#7657B3', '#8C6FC0', '#5F48A0'] : ['#3F9350', '#7657B3', '#2F8F6A'], nm = mito ? ['Ⅰ', 'Ⅲ', 'Ⅳ'] : ['광계Ⅱ', 'b₆f', '광계Ⅰ'];
+            xs.forEach(function(x, z){ complex(c, x, my, 44, 74, cc[z], nm[z], mito ? 16 : 13); });
+            G.ball(c, 86, my, 7, '#F2C94C'); G.ball(c, 153, mito ? my - 27 : my + 27, 6.5, '#E07A5F');
+            /* 반응: 전자를 주고받는 분자 */
+            if (mito){ G.tx(c, 'NADH', 50, my + 58, {size:13, bold:true, align:'center', color:'#2B5FA3'}); G.tx(c, '→ NAD⁺', 50, my + 74, {size:13, align:'center', color:'#4A5868'}); G.tx(c, off ? 'O₂ 없음' : 'O₂ → H₂O', 186, my + 58, {size:13, bold:true, align:'center', color:off ? '#C8463D' : '#2B7A9C'}); }
+            else { G.tx(c, 'H₂O → O₂', 52, my + 57, {size:13, bold:true, align:'center', color:off ? '#8C99A8' : '#2B7A9C'}); G.tx(c, 'NADP⁺ → NADPH', 206, 100, {size:13, bold:true, align:'center', color:off ? '#5C6B7A' : '#2B5FA3', max:100}); }
+            /* 짝풀림제: 막에 H⁺ 구멍 */
+            if (p.c === 2){ [-1, 1].forEach(function(z){ G.rr(c, hole + z * 9 - 4, my - 27, 8, 54, 4); c.fillStyle = G.lg(c, hole + z * 9 - 4, 0, hole + z * 9 + 4, 0, [0, '#F0A49C', 1, '#B8403A']); c.fill(); c.strokeStyle = '#8E2E28'; c.lineWidth = 1; c.stroke(); }); }
+            /* ATP 합성 효소: 회전자는 막 속, 머리는 ATP 가 생기는 쪽 */
+            var blk = p.c === 3, sc = blk ? '#9AA7B6' : '#E89A1E', spin = r && !blk ? tau * 14 * r.atp / 100 : 0, hy = my + d * 56;
+            G.rr(c, xa + 9, my - 20, 11, 40, 5); c.fillStyle = blk ? '#7F8C9A' : '#B5701A'; c.fill(); c.fillStyle = G.lg(c, xa - 3, 0, xa + 3, 0, [0, G.mix(sc, '#FFFFFF', .3), 1, G.mix(sc, '#101820', .3)]); c.fillRect(xa - 3.5, Math.min(my, hy), 7, 56);
+            for (i = 0; i < 5; i++){ q = Math.sin(spin + i * 1.257); G.rr(c, xa - 4 + q * 11, my - 22, 8, 44, 4); c.fillStyle = G.lg(c, xa - 4 + q * 11, 0, xa + 4 + q * 11, 0, [0, G.mix(sc, '#FFFFFF', .55), 1, sc]); c.fill(); c.strokeStyle = G.mix(sc, '#101820', .35); c.lineWidth = 1; c.stroke(); }
+            [[-14, 0], [14, 0], [0, 0]].forEach(function(e, z){ G.ell(c, xa + e[0], hy, 12, 17); var cl = z === 2 ? sc : G.mix(sc, '#C8463D', blk ? 0 : .22); c.fillStyle = G.rg(c, xa + e[0] - 4, hy - 6, 1, 18, [0, G.mix(cl, '#FFFFFF', .6), 1, cl]); c.fill(); c.strokeStyle = G.mix(cl, '#101820', .35); c.lineWidth = 1.2; c.stroke(); });
+            G.tx(c, 'ATP', 288, mito ? 100 : 226, {size:13, align:'center', bold:true, color:'#5A3A10'}); G.tx(c, '합성 효소', 288, mito ? 117 : 243, {size:13, align:'center', bold:true, color:'#5A3A10'});
+            if (blk){ G.ball(c, xa, my + d * -26, 9, '#C8463D'); G.line(c, [[xa - 4, my - d * 26 - 4], [xa + 4, my - d * 26 + 4]], '#FFFFFF', 2.2); G.line(c, [[xa + 4, my - d * 26 - 4], [xa - 4, my - d * 26 + 4]], '#FFFFFF', 2.2); }
+            /* H⁺ : 측정 전에는 막 양쪽이 비슷하다 */
+            var hp = function(x, y){ G.ball(c, x, y, 6.6, '#D9544A'); G.tx(c, '+', x, y + .5, {size:11, bold:true, align:'center', base:'middle', color:'#FFFFFF'}); };
+            var nh = r ? Math.round(r.g / 100 * 14 * Math.min(tau * 1.5, 1)) : 0, hy0 = mito ? 74 : 244, hs = mito ? 21 : 18.5, put = 0; for (j = 0; put < nh && j < 80; j++){ var X = 20 + (j % 11) * 21 + (Math.floor(j / 11) & 1) * 10, Y = hy0 + Math.floor(j / 11) * hs + Math.sin(j * 2 + tau * 9) * 2; if (X > 246) continue; if (!mito && Y > 258 && X < 128) continue; hp(X, Y); put++; }
+            [[30, mito ? 278 - 6 : 76 + 8], [246, mito ? 262 : 60]].forEach(function(e, z){ if (z < (r && r.g > 50 ? 1 : 2) && mito) hp(e[0] + (z ? 0 : 74), e[1] - (z ? 2 : 10)); });
+            var et = r ? r.e / 100 : 0;
+            if (r && et > 0){ /* 퍼 올리기: 전자 흐름에 비례 */ var pu = mito ? xs : [120]; pu.forEach(function(x, z){ G.arw(c, x + (mito ? 14 : 14), my + d * 36, x + 14, my - d * 46, G.rgba('#C8463D', .35 + .4 * Math.min(1, et)), 1.5 + 2 * et, 9); q = (tau * 2.4 * et + z * .3) % 1; if (tau < 1) hp(x + 14, my + d * (40 - q * 84)); });
+              /* 전자 */
+              var ne = Math.max(1, Math.round(6 * et)); for (i = 0; i < ne; i++){ q = (tau * (1 + et) + i / ne) % 1; var ex = 34 + q * 166, ey = my + (ex > 72 && ex < 100 ? 0 : ex > 138 && ex < 168 ? (mito ? -22 : 22) * Math.sin((ex - 138) / 30 * Math.PI) : 0) - 13 * Math.abs(Math.cos((ex - 86) / 70 * Math.PI * 2)) * 0 + 16; G.ball(c, ex, ey, 5.4, '#2B5FA3'); G.tx(c, '−', ex, ey + .3, {size:11, bold:true, align:'center', base:'middle', color:'#FFFFFF'}); } }
+            if (r && r.heat){ for (i = 0; i < 3; i++){ q = (tau * 3 + i / 3) % 1; hp(hole, my - d * (40 - q * 84)); } var hty = my + 62; G.flame(c, hole - 7, hty + 8, 10, '#FFD75E', '#E8622E'); G.tx(c, '열', hole + 11, hty + 6, {size:16, bold:true, align:'center', color:'#C8463D', halo:true}); }
+            if (r && r.atp > 0){ G.arw(c, xa - 24, my - d * 40, xa - 24, my + d * 32, G.rgba('#C8463D', .25 + .5 * r.atp / 100), 1.5 + r.atp / 60, 9); q = tau >= 1 ? .5 : (tau * 3) % 1; c.globalAlpha = tau >= 1 ? 1 : 1 - q * .6; G.ball(c, xa - 11, mito ? hy + 32 + q * 20 : hy - 26 - q * 8, r.atp > 50 ? 9 : 5, '#F2B632'); G.tx(c, 'ATP', xa + 1, (mito ? hy + 32 + q * 20 : hy - 26 - q * 8) + 5, {size:14, bold:true, color:'#A86A00', halo:true}); c.globalAlpha = 1; }
+            /* 기호와 결과 막대 */
+            var ly = mito ? 290 : 57, lx = mito ? 122 : 168; if (!mito){ lx = 176; ly = 57; } G.ball(c, lx, ly - 5, 5.4, '#2B5FA3'); G.tx(c, '전자', lx + 9, ly, {size:13, color:'#26313D'}); hp(lx + 50, ly - 5); G.tx(c, 'H⁺', lx + 60, ly, {size:13, color:'#26313D'});
+            G.sheet(c, 8, 304, 324, 112);
+            [['전자 흐름', r ? r.e : 0, '#2B5FA3'], ['H⁺ 농도 차', r ? r.g : 0, '#C8463D'], ['ATP 생성', r ? r.atp : 0, '#D98E04']].forEach(function(w, z){ var y = 313 + z * 24; G.tx(c, w[0], 18, y + 13, {size:14, bold:true}); G.rr(c, 96, y, 186, 16, 4); c.fillStyle = '#EEF2F6'; c.fill(); var L = 186 * w[1] / 150 * k; if (L > .5){ G.rr(c, 96, y, Math.max(4, L), 16, 4); c.fillStyle = G.lg(c, 0, y, 0, y + 16, [0, G.mix(w[2], '#FFFFFF', .35), 1, w[2]]); c.fill(); } G.line(c, [[220, y - 2], [220, y + 18]], 'rgba(30,40,51,.45)', 1.2); G.tx(c, r ? f(w[1] * k, 0) : '?', 324, y + 13, {size:14, bold:true, align:'right'}); });
+            G.tx(c, r ? (p.c === 0 ? '세로줄(100)이 정상일 때의 값입니다' : p.c === 1 ? '전자가 흐르지 않아 H⁺도 ATP도 없습니다' : p.c === 2 ? 'H⁺가 새어 ATP 대신 열이 납니다' : 'H⁺가 돌아갈 길이 막혀 쌓이고 전자도 느려집니다') : '세로줄(100)은 정상일 때의 값입니다', 18, 405, {size:14, color:'#4A5868', max:304});
+          });
         },
         stats: function(p, r){
           return [['막 · 조건', r.s.mem + ' · ' + r.cname], ['에너지원 → 전자 공여체', r.s.energy + ' → ' + r.s.src], ['최종 전자 수용체', r.s.acc],

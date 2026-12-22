@@ -430,6 +430,103 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* 장면 그리기 도구 */
+var G = (function(){
+  var spr = {};
+  function hx(h){ return [1, 3, 5].map(function(i){ return parseInt(h.substr(i, 2), 16); }); }
+  function mix(a, b, k){ var p = hx(a), q = hx(b); return '#' + p.map(function(v, i){ return ('0' + Math.round(v + (q[i] - v) * Math.max(0, Math.min(1, k))).toString(16)).slice(-2); }).join(''); }
+  function rgba(h, a){ var p = hx(h); return 'rgba(' + p.join(',') + ',' + a.toFixed(3) + ')'; }
+  function lg(c, x0, y0, x1, y1, st){ var g = c.createLinearGradient(x0, y0, x1, y1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rg(c, x, y, r0, r1, st){ var g = c.createRadialGradient(x, y, r0, x, y, r1); for (var i = 0; i < st.length; i += 2) g.addColorStop(st[i], st[i + 1]); return g; }
+  function rr(c, x, y, w, h, r){ r = Math.max(0, Math.min(r, w / 2, h / 2)); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function ell(c, x, y, a, b){ c.beginPath(); c.ellipse(x, y, Math.max(0, a), Math.max(0, b), 0, 0, Math.PI * 2); }
+  function line(c, pts, col, w){ c.strokeStyle = col; c.lineWidth = w || 1.5; c.beginPath(); pts.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+  /* 글: size 기본 15, max 를 넘으면 12 까지 줄이고, halo 는 흰 테두리 */
+  function tx(c, s, x, y, o){
+    o = o || {}; var z = o.size || 15; s = String(s);
+    c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT;
+    if (o.max){ var w = c.measureText(s).width; if (w > o.max){ z = Math.max(12, Math.floor(z * o.max / w * 2) / 2); c.font = (o.bold ? '700 ' : '') + z + 'px ' + FONT; } }
+    c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic';
+    if (o.halo){ c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 4; c.strokeText(s, x, y); }
+    c.fillStyle = o.color || '#1E2833'; c.fillText(s, x, y); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  }
+  /* 실험대: yb 아래는 책상, 위는 옅은 타일 벽 */
+  function bench(c, W, H, yb){
+    c.fillStyle = lg(c, 0, 0, 0, yb, [0, '#F5F9FD', 1, '#E3ECF5']); c.fillRect(0, 0, W, yb);
+    c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1.5; c.beginPath();
+    for (var y = yb - 46; y > 0; y -= 46){ c.moveTo(0, y); c.lineTo(W, y); } for (var x = 34; x < W; x += 68){ c.moveTo(x, 0); c.lineTo(x, yb); } c.stroke();
+    c.fillStyle = lg(c, 0, yb, 0, H, [0, '#E9EEF3', 1, '#D9E1EA']); c.fillRect(0, yb, W, H - yb);
+    c.fillStyle = '#FFFFFF'; c.fillRect(0, yb, W, 2); c.fillStyle = 'rgba(74,88,104,.18)'; c.fillRect(0, yb + 2, W, 1.5);
+  }
+  function sheet(c, x, y, w, h, r){ rr(c, x, y, w, h, r == null ? 10 : r); c.fillStyle = 'rgba(255,255,255,.86)'; c.fill(); c.strokeStyle = '#D4DCE5'; c.lineWidth = 1.2; c.stroke(); }
+  function shadow(c, x, y, a, b){ c.fillStyle = 'rgba(40,56,76,.10)'; ell(c, x, y, a * 1.12, b * 1.3); c.fill(); c.fillStyle = 'rgba(40,56,76,.14)'; ell(c, x, y, a, b); c.fill(); }
+  function ball(c, x, y, r, col, o){
+    o = o || {}; var key = col + '|' + Math.round(r * 2), s = spr[key], R = Math.round(r * 2) / 2;
+    if (!s){ s = spr[key] = document.createElement('canvas'); var z = 4, d = Math.ceil((R * 2 + 2) * z); s.width = s.height = d; var q = s.getContext('2d'); q.scale(z, z); var m = R + 1;
+      var g = q.createRadialGradient(m - R * .35, m - R * .4, R * .05, m, m, R); g.addColorStop(0, mix(col, '#FFFFFF', .85)); g.addColorStop(.35, mix(col, '#FFFFFF', .28)); g.addColorStop(.8, col); g.addColorStop(1, mix(col, '#101820', .32));
+      q.fillStyle = g; q.beginPath(); q.arc(m, m, R, 0, Math.PI * 2); q.fill(); }
+    if (o.alpha != null) c.globalAlpha = Math.max(0, o.alpha);
+    c.drawImage(s, x - R - 1, y - R - 1, R * 2 + 2, R * 2 + 2);
+    if (o.label) tx(c, o.label, x, y + 1, {align:'center', base:'middle', bold:true, size:o.size || 15, color:o.ink || '#1E2833'});
+    c.globalAlpha = 1;
+  }
+  function bubble(c, x, y, r){ c.fillStyle = 'rgba(255,255,255,.5)'; c.strokeStyle = 'rgba(70,100,130,.65)'; c.lineWidth = 1; ell(c, x, y, r, r); c.fill(); c.stroke(); c.fillStyle = '#FFFFFF'; ell(c, x - r * .3, y - r * .35, r * .28, r * .28); c.fill(); }
+  /* 유리 그릇 공통: path 안쪽을 액체로 채우고(ly 부터) 유리 빛을 얹는다 */
+  function vessel(c, path, b, ly, o){
+    c.save(); path(); c.clip();
+    c.fillStyle = 'rgba(255,255,255,.42)'; c.fillRect(b.x, b.y, b.w, b.h);
+    if (ly != null && ly < b.y + b.h){
+      var a = o.alpha == null ? .5 : o.alpha, col = o.col || '#9CC9EA';
+      c.fillStyle = lg(c, b.x, 0, b.x + b.w, 0, [0, rgba(mix(col, '#20354A', .22), a), .22, rgba(col, a * .8), .6, rgba(mix(col, '#FFFFFF', .25), a * .75), 1, rgba(mix(col, '#20354A', .25), a)]);
+      c.fillRect(b.x, ly, b.w, b.y + b.h - ly);
+      c.fillStyle = lg(c, 0, ly, 0, b.y + b.h, [0, 'rgba(255,255,255,.16)', 1, rgba(mix(col, '#20354A', .3), a * .35)]); c.fillRect(b.x, ly, b.w, b.y + b.h - ly);
+      if (o.inside) o.inside(c, ly);
+      var sw = o.sw || b.w, sx = o.sx == null ? b.x + b.w / 2 : o.sx;
+      c.fillStyle = rgba(mix(col, '#FFFFFF', .55), .55 + a * .3); ell(c, sx, ly, sw / 2, Math.min(5, sw * .06 + 1)); c.fill();
+      c.strokeStyle = rgba(mix(col, '#20354A', .4), .55); c.lineWidth = 1; c.beginPath(); c.ellipse(sx, ly, sw / 2, Math.min(5, sw * .06 + 1), 0, 0, Math.PI); c.stroke();
+    } else if (o.inside) o.inside(c, ly);
+    c.restore();
+    path(); c.strokeStyle = '#6E8195'; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke();
+  }
+  function rim(c, x, y, a){ c.strokeStyle = '#6E8195'; c.lineWidth = 2; c.fillStyle = 'rgba(255,255,255,.55)'; ell(c, x, y, a, Math.min(5, a * .12 + 1)); c.fill(); c.stroke(); }
+  function shine(c, x, y0, y1, w){ c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = w || 4; c.lineCap = 'round'; c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); c.lineCap = 'butt'; }
+  /* 비커: level 은 높이에 대한 액체 비율 */
+  function beaker(c, x, y, w, h, o){
+    o = o || {}; var r = Math.min(12, w * .14), path = function(){ c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + h - r); c.quadraticCurveTo(x, y + h, x + r, y + h); c.lineTo(x + w - r, y + h); c.quadraticCurveTo(x + w, y + h, x + w, y + h - r); c.lineTo(x + w, y); };
+    if (!o.noShadow) shadow(c, x + w / 2, y + h + 2, w * .54, 5);
+    vessel(c, path, {x:x, y:y, w:w, h:h}, o.level > 0 ? y + h * (1 - o.level) : null, o);
+    if (!o.noMarks) for (var i = 1; i <= 7; i++){ var yy = y + h - 10 - (h - 34) * i / 7; line(c, [[x + w - 5, yy], [x + w - (i % 2 ? 12 : 18), yy]], 'rgba(74,88,104,.6)', 1.2); }
+    rim(c, x + w / 2, y, w / 2 + 1); c.fillStyle = '#6E8195'; c.beginPath(); c.moveTo(x - 1, y - 2); c.quadraticCurveTo(x - 7, y - 4, x - 9, y - 1); c.quadraticCurveTo(x - 5, y + 2, x, y + 7); c.closePath(); c.fill();
+    shine(c, x + 8, y + 14, y + h - 18, Math.min(4, w * .05));
+  }
+  /* 온도계: 둥근 끝이 (x, y1), 위 끝 y0, 채움 비율 fr */
+  function thermo(c, x, y0, y1, fr, w){
+    w = w || 10; var r = w * .8, top = y1 - r * 1.5 - (y1 - r * 1.5 - y0 - 4) * Math.max(0, Math.min(1, fr));
+    rr(c, x - w / 2, y0, w, y1 - y0, w / 2); c.fillStyle = 'rgba(255,255,255,.92)'; c.fill(); c.strokeStyle = '#6E8195'; c.lineWidth = 1.5; c.stroke();
+    ell(c, x, y1 - r * .5, r, r); c.fillStyle = '#FFFFFF'; c.fill(); c.stroke();
+    c.fillStyle = '#C8463D'; c.fillRect(x - w * .2, top, w * .4, y1 - r - top); ell(c, x, y1 - r * .5, r * .66, r * .66); c.fillStyle = rg(c, x - 1, y1 - r * .5 - 1, .5, r * .7, [0, '#F09A92', 1, '#C8463D']); c.fill();
+  }
+  function steam(c, x, y, t){ c.strokeStyle = 'rgba(140,155,170,.5)'; c.lineWidth = 2.5; c.lineCap = 'round'; for (var i = -1; i <= 1; i++){ var d = Math.sin(t + i) * 3; c.beginPath(); c.moveTo(x + i * 16, y); c.bezierCurveTo(x + i * 16 - 6 + d, y - 8, x + i * 16 + 6 + d, y - 14, x + i * 16 + d, y - 22); c.stroke(); } c.lineCap = 'butt'; }
+  function crystals(c, x, y, w, n, col, z, seed){ for (var i = 0; i < n; i++){ var u = ((i * 37 + (seed || 0)) % 101) / 101, v = ((i * 61) % 89) / 89, s = z * (.7 + .5 * v); c.save(); c.translate(x + (u - .5) * w, y - s / 2 - v * z * .8); c.rotate(u * 3); c.fillStyle = mix(col, i % 2 ? '#FFFFFF' : '#51606F', .22); c.strokeStyle = 'rgba(74,88,104,.45)'; c.lineWidth = .8; c.beginPath(); c.rect(-s / 2, -s / 2, s, s); c.fill(); c.stroke(); c.restore(); } }
+  /* 폭 340 을 기준으로 그린 장면을 화면 폭에 맞춘다. 좁으면 통째로 줄고, 넓으면 1.2배까지 커지고 양옆 배경이 늘어난다 */
+  function stage(c, W, H, fn){ var s = Math.min(W / 340, 1.2), ox = (W / s - 340) / 2; c.save(); c.scale(s, s); c.translate(ox, 0); c.lineJoin = 'round'; fn(-ox, 340 + ox, H / s); c.restore(); }
+  function lab(c, x0, x1, H, yb){ c.save(); c.translate(x0, 0); bench(c, x1 - x0, H, yb); c.restore(); }
+  function rnd(i, j){ var q = Math.sin(i * 127.1 + (j || 0) * 311.7 + 17.3) * 43758.5453; return q - Math.floor(q); }
+  /* 잎 한 장: 밑 (x, y) 에서 방향 a, 길이 L, 폭 w */
+  function leaf(c, x, y, a, L, w, c0, c1){ c.save(); c.translate(x, y); c.rotate(a); c.beginPath(); c.moveTo(0, 0); c.bezierCurveTo(L * .25, -w * .8, L * .75, -w * .6, L, 0); c.bezierCurveTo(L * .75, w * .6, L * .25, w * .8, 0, 0); c.closePath(); c.fillStyle = lg(c, 0, -w * .6, 0, w * .6, [0, c0 || '#8FCB7A', 1, c1 || '#3F8F4E']); c.fill(); c.strokeStyle = 'rgba(30,90,50,.55)'; c.lineWidth = .9; c.stroke();
+    c.beginPath(); c.moveTo(0, 0); c.lineTo(L * .92, 0); if (L > 12) for (var i = 1; i <= 3; i++){ var q = L * i * .22; c.moveTo(q, 0); c.lineTo(q + L * .12, -w * .32); c.moveTo(q, 0); c.lineTo(q + L * .12, w * .32); } c.stroke(); c.restore(); }
+  return {hx:hx, mix:mix, rgba:rgba, lg:lg, rg:rg, rr:rr, ell:ell, line:line, tx:tx, bench:bench, sheet:sheet, shadow:shadow, ball:ball, bubble:bubble, vessel:vessel, rim:rim, shine:shine, beaker:beaker, thermo:thermo, steam:steam, crystals:crystals, stage:stage, lab:lab, rnd:rnd, leaf:leaf};
+})();
+/* 시료 그림: 바닥 가운데가 (x, y), 폭 약 80 */
+function sample(c, x, y, id){
+  var i; G.shadow(c, x, y + 2, 40, 5);
+  if (id === 0){ [[-16, -17, 25, 17, -.15], [18, -14, 20, 14, .2]].forEach(function(e){ c.save(); c.translate(x + e[0], y + e[1]); c.rotate(e[4]); G.ell(c, 0, 0, e[2], e[3]); c.fillStyle = G.rg(c, -8, -7, 2, e[2], [0, '#EFD6A0', .6, '#D2AE6C', 1, '#A37E45']); c.fill(); c.strokeStyle = '#8A6A38'; c.lineWidth = 1; c.stroke(); c.fillStyle = 'rgba(110,78,36,.6)'; for (i = 0; i < 7; i++){ G.ell(c, (G.rnd(i, e[2]) - .5) * e[2] * 1.3, (G.rnd(i, 3) - .5) * e[3] * 1.3, 1.8, .9); c.fill(); } c.restore(); }); }
+  else if (id === 1) [[-22, -12, -.3], [14, -12, .25], [-4, -30, 0]].forEach(function(e){ c.save(); c.translate(x + e[0], y + e[1]); c.rotate(e[2]); c.beginPath(); c.moveTo(-23, 0); c.bezierCurveTo(-24, -15, -7, -13, 0, -8); c.bezierCurveTo(8, -13, 24, -14, 23, 0); c.bezierCurveTo(24, 14, 8, 13, 0, 8); c.bezierCurveTo(-7, 13, -24, 15, -23, 0); c.closePath(); c.fillStyle = G.lg(c, 0, -13, 0, 13, [0, '#EFCB92', 1, '#B98548']); c.fill(); c.strokeStyle = '#8E6230'; c.lineWidth = 1; c.stroke(); c.strokeStyle = 'rgba(142,98,48,.5)'; c.beginPath(); for (i = -3; i <= 3; i++){ c.moveTo(i * 6 - 2, -8); c.lineTo(i * 6 + 2, 8); } c.stroke(); c.restore(); });
+  else if (id === 2){ G.line(c, [[x + 2, y - 60], [x, y - 40]], '#7A5A34', 3); G.leaf(c, x + 1, y - 52, -.4, 26, 18); [[-22, -38], [0, -40], [22, -38], [-12, -24], [11, -24], [0, -10], [-21, -22], [21, -22]].forEach(function(e){ G.ball(c, x + e[0], y + e[1], 11, '#7C4AA0'); }); }
+  else if (id === 3){ G.beaker(c, x - 30, y - 48, 60, 48, {level:.7, col:'#CFE6F5', alpha:.4, noShadow:true, noMarks:true}); G.crystals(c, x, y - 3, 34, 9, '#EAF0F5', 5, 3); }
+  else if (id === 4){ G.ell(c, x - 4, y - 24, 21, 26); c.fillStyle = G.rg(c, x - 12, y - 34, 3, 28, [0, '#FFFDF8', .6, '#F6E4CE', 1, '#D3B08A']); c.fill(); c.strokeStyle = '#B99570'; c.lineWidth = 1; c.stroke(); G.ell(c, x + 26, y - 7, 18, 7); c.fillStyle = 'rgba(235,240,238,.95)'; c.fill(); c.strokeStyle = '#B8C4CC'; c.stroke(); }
+  else { var oil = id === 5; G.rr(c, x - 17, y - 58, 34, 58, 7); c.fillStyle = oil ? G.lg(c, x - 17, 0, x + 17, 0, [0, '#D9A520', .35, '#F9DE80', 1, '#C48E12']) : G.lg(c, x - 17, 0, x + 17, 0, [0, '#B9D6EA', .35, '#F2FAFF', 1, '#A9C9E0']); c.fill(); c.strokeStyle = '#6E8195'; c.lineWidth = 1.4; c.stroke(); G.rr(c, x - 7, y - 72, 14, 15, 2); c.fill(); c.stroke(); G.rr(c, x - 9, y - 79, 18, 9, 3); c.fillStyle = oil ? '#C8463D' : '#2B5FA3'; c.fill(); G.rr(c, x - 15, y - 40, 30, 22, 2); c.fillStyle = '#FFFFFF'; c.fill(); G.tx(c, oil ? '식용유' : '증류수', x, y - 25, {size:12, align:'center', max:28}); }
+}
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var SM = [
@@ -443,7 +540,7 @@ var LAB = (function(){
       var LV = ['음성', '약한 양성', '뚜렷한 양성'];
       function mix(a, b, t){ return 'rgb(' + a.map(function(x, i){ return Math.round(x + (b[i] - x) * t); }).join(',') + ')'; }
       return {
-        sceneHeight: 400,
+        sceneHeight: function(w){ return Math.round(408 * Math.min(w / 340, 1.2)); },
         idle: '시료·시약·가열 여부를 고르고 <b>시약 넣기</b>를 누르세요.',
         shortHint: '감자와 땅콩에 네 가지 시약을 모두 써 보고, 설탕물·포도즙에 베네딕트 반응을 비교하세요.',
         params: [
@@ -459,17 +556,40 @@ var LAB = (function(){
           return {s:s, g:g, lv:lv, shown:shown, noHeat:noHeat && lv > 0, hotI:hotI && lv > 0, color:shown ? g.pn : g.nn};
         },
         draw: function(c, W, H, p, r, tau){
-          var g = RG[p.r], cx = W / 2, tw = 60, th = H * 0.52, ty = 60;
-          if (p.h === 1){ c.fillStyle = '#DCEAF5'; c.fillRect(cx - 110, ty + th * 0.45, 220, th * 0.62); txt(c, '물중탕', cx + 70, ty + th + 24, {color:'#3A8FB7'}); }
-          var k = r ? Math.min(tau / 0.8, 1) : 0, t = r ? (r.shown === 2 ? 1 : r.shown === 1 ? 0.45 : 0) * k : 0;
-          /* 수단 Ⅲ 양성은 위에 뜬 기름층만 선홍색이 되고 아래 물층은 옅게 (전에는 통째로 같은 빨강이라 기름층이 안 보였음) */
-          var col = r ? mix(g.neg, g.pos, p.r === 2 ? t * 0.25 : t) : '#EEF2F7';
-          c.fillStyle = col; c.beginPath(); c.moveTo(cx - tw / 2, ty + th * 0.35); c.lineTo(cx - tw / 2, ty + th - tw / 2); c.arc(cx, ty + th - tw / 2, tw / 2, Math.PI, 0, true); c.lineTo(cx + tw / 2, ty + th * 0.35); c.closePath(); c.fill();
-          if (r && p.r === 2 && r.shown){ c.fillStyle = mix([250, 230, 170], [220, 40, 50], k); c.fillRect(cx - tw / 2 + 2, ty + th * 0.35, tw - 4, 16); }
-          c.strokeStyle = '#6A7888'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(cx - tw / 2, ty); c.lineTo(cx - tw / 2, ty + th - tw / 2); c.arc(cx, ty + th - tw / 2, tw / 2, Math.PI, 0, true); c.lineTo(cx + tw / 2, ty); c.stroke();
-          if (r && k < 1){ for (var i = 0; i < 3; i++){ var yy = ty - 30 + ((tau * 300 + i * 30) % 90); c.fillStyle = mix(g.neg, g.neg, 0); c.beginPath(); c.arc(cx, yy, 5, 0, Math.PI * 2); c.fill(); } }
-          txt(c, SM[p.s].name + ' + ' + g.name, cx, 34, {align:'center', bold:true});
-          if (r && tau >= 1) txt(c, (r.shown ? LV[r.shown] + ' — ' : '음성 — ') + r.color, cx, H - 20, {align:'center', bold:true, color:r.shown ? PAL[4] : '#4A5868'});
+          var g = RG[p.r], k = r ? Math.min(tau / 0.8, 1) : 0, react = r ? Math.max(0, (k - .35) / .65) : 0, t = r ? (r.shown === 2 ? 1 : r.shown === 1 ? 0.45 : 0) * react : 0;
+          var hx = function(s){ var m = String(s).match(/\d+/g); return '#' + m.slice(0, 3).map(function(v){ return ('0' + (+v).toString(16)).slice(-2); }).join(''); };
+          G.stage(c, W, H, function(x0, x1, HH){
+            var yb = 322, cx = 172, tw = 38, hot = p.h === 1, ty = 106, tb = hot ? 262 : 300, i, q, base = ['#F2E8CE', '#EADBBE', '#CDA6C9', '#D9EAF5', '#F0EDDC', '#F3DE94', '#D9EAF5'][p.s];
+            G.lab(c, x0, x1, HH, yb);
+            G.tx(c, SM[p.s].name + ' + ' + g.name, 170, 28, {align:'center', bold:true, size:17, max:320});
+            G.tx(c, g.name.split(' ')[0] === '수단' ? '지방 검출' : g.tgt + ' 검출', 170, 50, {align:'center', size:14, color:'#4A5868'});
+            /* 물중탕: 가열판 위 비커. 물은 맑은 채로 김과 거품만 난다 */
+            if (hot){ G.shadow(c, cx, yb + 3, 74, 6); G.rr(c, cx - 66, 292, 132, 30, 6); c.fillStyle = G.lg(c, 0, 292, 0, 322, [0, '#F2F5F8', 1, '#A9B6C3']); c.fill(); c.strokeStyle = '#74828F'; c.lineWidth = 1.4; c.stroke(); G.rr(c, cx - 58, 287, 116, 7, 3); c.fillStyle = '#C8463D'; c.fill(); G.ell(c, cx - 48, 308, 6, 6); c.fillStyle = '#4A5868'; c.fill(); G.tx(c, '가열판', cx, 312, {size:13, align:'center'}); }
+            var tube = function(){ c.beginPath(); c.moveTo(cx - tw / 2, ty); c.lineTo(cx - tw / 2, tb - tw / 2); c.arc(cx, tb - tw / 2, tw / 2, Math.PI, 0, true); c.lineTo(cx + tw / 2, ty); };
+            var neg = hx('rgb(' + g.neg.join(',') + ')'), pos = hx('rgb(' + g.pos.join(',') + ')'), added = r ? Math.min(1, k / .4) : 0;
+            /* 수단 Ⅲ 양성은 위에 뜬 기름층만 선홍색이 되고 아래 물층은 옅게 */
+            var end = p.r === 2 ? G.mix(neg, pos, t * .25) : G.mix(neg, pos, t), col = r ? G.mix(base, end, added) : base, lv = ty + (tb - ty) * .42 - 6 * added;
+            var drawTube = function(){
+              G.vessel(c, tube, {x:cx - tw / 2, y:ty, w:tw, h:tb - ty}, lv, {col:col, alpha:r ? .6 + .35 * added : .7, inside:function(){
+                if (p.s === 5 || (p.s === 1 && p.r === 2)){ var th = p.s === 5 ? 30 : 16; c.fillStyle = p.r === 2 && r ? G.mix('#F6DF86', '#DC2832', react) : '#F6DF86'; c.fillRect(cx - tw / 2, lv, tw, th); c.strokeStyle = 'rgba(120,80,20,.45)'; c.lineWidth = 1; c.beginPath(); c.ellipse(cx, lv + th, tw / 2, 3, 0, 0, Math.PI); c.stroke(); }
+                if (p.r === 1 && t > .1){ c.fillStyle = 'rgba(150,50,16,' + (.6 * t).toFixed(2) + ')'; for (i = 0; i < 40; i++){ c.beginPath(); c.arc(cx + (G.rnd(i, 1) - .5) * tw, tb - G.rnd(i, 2) * 60, 1.5, 0, 7); c.fill(); } }
+                if (r && k < .75) for (i = 0; i < 4; i++){ G.ell(c, cx + Math.sin(tau * 9 + i * 2) * 11, lv + 10 + i * 14, 9, 5); c.fillStyle = G.rgba(neg, .45); c.fill(); }
+              }}); G.rim(c, cx, ty, tw / 2 + 3); G.shine(c, cx - tw / 2 + 7, ty + 12, tb - 24, 3); };
+            if (hot){ drawTube(); G.beaker(c, cx - 54, 178, 108, 109, {level:.82, col:'#A9D6EF', alpha:.32, noMarks:true, noShadow:true, inside:function(){ for (i = 0; i < 12; i++){ q = (tau * 2 + G.rnd(i, 8)) % 1; var s = i % 2 ? 1 : -1; G.bubble(c, cx + s * (26 + G.rnd(i, 9) * 22), 282 - q * 76, 2 + q * 1.6); } }}); G.steam(c, cx - 40, 172, tau * 9); G.steam(c, cx + 42, 172, tau * 9 + 2);
+              G.thermo(c, cx + 42, 128, 268, .82, 8); G.tx(c, '물중탕', 236, 212, {size:14, color:'#2B7A9C'}); G.tx(c, '약 80 ℃', 236, 231, {size:13, bold:true, color:'#C8463D'}); }
+            else { /* 시험관대 */
+              G.shadow(c, cx, yb + 3, 66, 6); var wood = function(y, h){ G.rr(c, cx - 56, y, 112, h, 3); c.fillStyle = G.lg(c, 0, y, 0, y + h, [0, '#E3C393', 1, '#B1844F']); c.fill(); c.strokeStyle = '#8A6236'; c.lineWidth = 1.1; c.stroke(); };
+              wood(300, 21); [-1, 1].forEach(function(s){ c.fillStyle = '#C79B64'; c.fillRect(cx + s * 50 - 5, 186, 10, 114); c.strokeRect(cx + s * 50 - 5, 186, 10, 114); }); wood(186, 14); c.fillStyle = 'rgba(70,44,16,.45)'; G.ell(c, cx, 193, tw / 2 + 3, 4); c.fill(); drawTube(); }
+            /* 스포이트로 시약을 떨어뜨린다 */
+            var dy = r && k < .45 ? 0 : -6; c.save(); c.translate(cx, 98 + dy); G.rr(c, -7, -28, 14, 14, 6); c.fillStyle = G.lg(c, -7, 0, 7, 0, [0, '#8E3A34', .4, '#E88077', 1, '#8E3A34']); c.fill(); c.beginPath(); c.moveTo(-4, -14); c.lineTo(-4, 0); c.lineTo(-1.5, 7); c.lineTo(1.5, 7); c.lineTo(4, 0); c.lineTo(4, -14); c.closePath(); c.fillStyle = 'rgba(235,245,252,.95)'; c.fill(); c.strokeStyle = '#6E8195'; c.lineWidth = 1; c.stroke(); c.fillStyle = neg; c.fillRect(-3, -9, 6, 8); c.restore();
+            if (r && k < .5) for (i = 0; i < 3; i++){ q = (k * 6 + i / 3) % 1; c.fillStyle = neg; G.ell(c, cx, 110 + q * (lv - 110), 3.4, 4.6); c.fill(); }
+            /* 시료(왼쪽)와 시약병(오른쪽) */
+            sample(c, 54, 316, p.s); G.tx(c, SM[p.s].name.replace('(대조군)', '').replace('(갈아서)', ''), 54, 226, {size:14, bold:true, align:'center'});
+            var bx = 290; G.shadow(c, bx, yb + 1, 28, 4); G.rr(c, bx - 23, 266, 46, 54, 7); c.fillStyle = G.lg(c, bx - 23, 0, bx + 23, 0, [0, G.mix(neg, '#101820', .2), .35, G.mix(neg, '#FFFFFF', .35), 1, G.mix(neg, '#101820', .1)]); c.fill(); c.strokeStyle = '#6E8195'; c.lineWidth = 1.4; c.stroke(); G.rr(c, bx - 9, 256, 18, 11, 2); c.fillStyle = 'rgba(230,240,248,.95)'; c.fill(); c.stroke(); G.rr(c, bx - 12, 246, 24, 12, 4); c.fillStyle = '#3F4C5A'; c.fill(); G.rr(c, bx - 21, 280, 42, 27, 2); c.fillStyle = '#FFFFFF'; c.fill(); G.tx(c, ['아이오딘', '베네딕트', '수단 Ⅲ', '뷰렛'][p.r], bx, 298, {size:13, align:'center', bold:true, max:40});
+            G.sheet(c, 8, 338, 324, 62);
+            if (r && tau >= 1){ G.tx(c, (r.shown ? LV[r.shown] : '음성') + ' — ' + r.color, 170, 362, {align:'center', bold:true, size:16, color:r.shown ? '#C8463D' : '#4A5868', max:308}); G.tx(c, r.noHeat ? '베네딕트 반응은 가열해야 나타나요' : r.hotI ? '청람색은 뜨거우면 사라져요. 식혀서 확인하세요' : r.shown ? g.tgt + '이 들어 있어요' : g.tgt + '이 검출되지 않았어요', 170, 386, {align:'center', size:14, color:'#4A5868', max:308}); }
+            else G.tx(c, r ? '색 변화를 보는 중…' : hot ? '시약을 넣고 물중탕으로 가열합니다' : '시약을 넣고 색 변화를 봅니다', 170, 374, {align:'center', color:'#4A5868'});
+          });
         },
         stats: function(p, r){
           var out = [['시료', r.s.name], ['시약 · 검출 대상', r.g.name + ' · ' + r.g.tgt], ['결과 색', r.color], ['판정', LV[r.shown], r.shown ? PAL[4] : PAL[7]]];
