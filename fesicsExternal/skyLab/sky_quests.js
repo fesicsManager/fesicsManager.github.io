@@ -78,7 +78,7 @@ var SKY_QUESTS = [
    answer:function(){ return monthDay(fullMoonDay(skyDec1()))[1]; }, tol:1,
    text:'2026년 <b>12월</b>의 보름달은 며칠일까요? 날짜 손잡이를 움직이며 하늘 그림의 달 모양을 살펴보세요.',
    hint:'달은 약 29.5일마다 같은 모양이 돼요. 2026년 첫 보름달은 1월 3일이에요. 그 뒤로 29.5일씩 더해 보세요.',
-   explain:function(){ var md = monthDay(fullMoonDay(skyDec1())); return '2026년 12월 보름달은 <b>' + md[0] + '월 ' + md[1] + '일</b>이에요. 1월 3일에서 29.5일씩 11번 더하면 약 325일 뒤라 12월 하순이 돼요. 보름달은 음력 15일 무렵이라 양력 날짜는 해마다 달라요.'; },
+   explain:function(){ var md = monthDay(fullMoonDay(skyDec1())); return '2026년 12월 보름달은 <b>' + md[0] + '월 ' + md[1] + '일</b>이에요. 1월 3일에서 29.5일씩 12번 더하면 354일 뒤라 12월 하순이 돼요. 보름달은 음력 15일 무렵이라 양력 날짜는 해마다 달라요.'; },
    setup:function(){ skyGo(skyDec1(), 1260, 37.5, {showMoon:true, showStars:true}); },
    reveal:function(ok, v){ var d = ok ? fullMoonDay(skyDec1()) : dayOf(12, Math.max(1, Math.min(31, Math.round(v)))); skyGo(d, 1260, 37.5, {showMoon:true}); }}
 ];
