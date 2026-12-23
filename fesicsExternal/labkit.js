@@ -169,8 +169,16 @@
     }
     return out;
   }
+  // '6.67 × 10⁻⁴' 를 컴퓨터가 읽는 '6.67e-4' 로 바꾼다.
+  var SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+  function plainExp(text) {
+    return String(text).replace(/(\d\s*[×x]\s*|^|[^\d.])10([⁻⁺]?)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, function (all, head, sign, up) {
+      var n = up.replace(/./g, function (c) { return SUP.indexOf(c); });
+      return (/^\d/.test(head) ? head.charAt(0) : head + '1') + 'e' + (sign === '⁻' ? '-' : '') + n;
+    });
+  }
   function num(text) {
-    var m = String(text).replace(/[−–]/g, '-').match(/-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d*\.?\d+(?:[eE][-+]?\d+)?/);
+    var m = plainExp(text).replace(/[−–]/g, '-').match(/-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d*\.?\d+(?:[eE][-+]?\d+)?/);
     if (!m) return NaN;
     return parseFloat(m[0].replace(/,/g, ''));
   }
@@ -461,7 +469,7 @@
     var q = function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     var lines = [];
     if (head.length) lines.push(head.map(q).join(','));
-    rows.forEach(function (r) { lines.push(r.map(q).join(',')); });
+    rows.forEach(function (r) { lines.push(r.map(function (v) { return q(plainExp(v == null ? '' : v)); }).join(',')); });
     var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     var title = (document.querySelector('h1') || {}).textContent || LAB.split('/').pop();
