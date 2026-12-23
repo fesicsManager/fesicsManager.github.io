@@ -553,9 +553,11 @@
   // 결과 이름 자리에 들어온 '문장' (261125)
   var SENTENCE = /(세요|보자|봅시다|이면|으면|려면|해요|어요|아요|예요|네요|이다|습니다|겠다|인가|은가|는가)$/;
 
+  // '1차 전류'·'2단 도르래'처럼 숫자가 이름의 일부인 것은 떼지 않는다 (261224)
+  var ORDINAL = /^[0-9]{1,2}(차|단|종|형|번째)(?=[\s가-힣])/;
   function tidyName(t) {
     t = (t || '').replace(/\s+/g, ' ').trim();
-    t = t.replace(/^[0-9.\-+]+\s*/, '');
+    if (!ORDINAL.test(t)) t = t.replace(/^[0-9.\-+]+\s*/, '');
     // 차례를 나타내는 동그라미 숫자는 이름이 아니다 — '② 기울기' → '기울기' (261125)
     t = t.replace(/[①-⑳]/g, ' ').replace(/\s+/g, ' ').trim();
     // 괄호로 묶인 덧붙임은 어디에 있든 뺀다 — '위 선(바깥 꼬리) 길이' → '위 선 길이'
@@ -576,7 +578,7 @@
   }
   function isName(t) {
     return !!t && t.length >= 2 && t.length <= 16 && /[가-힣]/.test(t) &&
-           !/^[0-9]/.test(t) && !SKIP_CTRL.test(t) && !BAD_CHAR.test(t) &&
+           (!/^[0-9]/.test(t) || ORDINAL.test(t)) && !SKIP_CTRL.test(t) && !BAD_CHAR.test(t) &&
            !/[a-zA-Z]\s+의(\s|$)/.test(t) &&   // 'a 의 x' 처럼 기호가 섞여 끊긴 이름
            !/^(에서|에게|으로|부터|까지)/.test(t) &&  // 조사로 시작 = 앞이 잘린 이름
            !/^[a-zA-Z]\s+(에서|에게|에|의|을|를|이|가)(\s|$)/.test(t) &&  // 'x 에 넣을 값' 처럼 잘린 이름
@@ -671,7 +673,7 @@
     var row = ctrl.querySelector('.row');
     if (!row) return '';
     var raw = (row.textContent || '').trim();
-    if (/^[0-9]/.test(raw)) return '';
+    if (/^[0-9]/.test(raw) && !ORDINAL.test(raw)) return '';
     var t = nodeName(row);
     return ASK_LABEL.test(t) ? '' : t;
   }
