@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>단계별 남는 에너지</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1290"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -150,6 +150,36 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 전동기: (x, y) = 바닥 가운데, s = 크기, heat 0~1 */
+function KMOTOR(c, x, y, s, heat){ c.save(); c.translate(x, y); c.scale(s, s); KE(c, 0, 1, 36, 4, 'rgba(30,40,51,.2)'); KB(c, -28, -7, 56, 7, 1.5, '#4C5966', '#2C3640', 1); KB(c, 30, -27, 16, 7, 1, KG(c, 0, -27, 0, -20, ['#F1F4F7', '#8F9AA5']), '#5C6B7A', 0.8); KB(c, -36, -40, 9, 34, 4, KG(c, 0, -40, 0, -6, ['#8FB2CF', '#456C8C']), '#2C4A62', 1); KB(c, -28, -42, 56, 37, 5, KG(c, 0, -42, 0, -5, ['#9CC0DC', '#5E8CB0', '#416987']), '#2C4A62', 1.1);
+  c.strokeStyle = 'rgba(25,50,70,.42)'; c.lineWidth = 1.4; for (var i = 0; i < 7; i++){ c.beginPath(); c.moveTo(-26, -37 + i * 4.6); c.lineTo(26, -37 + i * 4.6); c.stroke(); } KB(c, 25, -38, 7, 30, 3, '#557F9E', '#2C4A62', 1); KB(c, -10, -52, 20, 12, 2, KG(c, 0, -52, 0, -40, ['#A9C9E0', '#5E8CB0']), '#2C4A62', 1); if (heat > 0){ c.globalAlpha = Math.min(0.72, heat * 0.72); KB(c, -28, -42, 56, 37, 5, KG(c, 0, -42, 0, -5, ['#FF9A55', '#E2452F'])); c.globalAlpha = 1; } c.restore(); }
+function KCLOUD(c, x, y, s, col){ [[0, 0, 13, 8], [-13, 4, 11, 6], [13, 4, 12, 6], [5, -5, 9, 7]].forEach(function(q){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[3] * s, col || 'rgba(255,255,255,.9)'); }); }
+/* 켜진 등의 둘레 빛 */
+function KGLOW(c, x, y, r, col, a){ if (a <= 0) return; var g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col); g.addColorStop(1, 'rgba(255,255,255,0)'); c.save(); c.globalAlpha = Math.min(1, a); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); c.restore(); }
+/* 격자 철탑: 높이 h, 아래 너비 w. arms = [[높이, 반 너비, 양쪽 1·왼쪽 -1·오른쪽 2]] */
+function KTOWER(c, x, y, h, w, arms){ var t = w * 0.2, i, n = 6, col = '#66737F'; function hw(f){ return w / 2 + (t / 2 - w / 2) * Math.min(1, f / 0.72); }
+  c.save(); c.translate(x, y); c.strokeStyle = col; c.lineWidth = 0.9; c.beginPath(); for (i = 0; i < n; i++){ var a = i / n, b = (i + 1) / n, A = hw(a), B = hw(b); c.moveTo(-A, -a * h); c.lineTo(B, -b * h); c.moveTo(A, -a * h); c.lineTo(-B, -b * h); c.moveTo(-B, -b * h); c.lineTo(B, -b * h); } c.stroke();
+  c.lineWidth = 2; c.beginPath(); [-1, 1].forEach(function(s){ c.moveTo(s * hw(0), 0); c.lineTo(s * hw(0.72), -0.72 * h); c.lineTo(s * t * 0.4, -h); }); c.stroke();
+  arms.forEach(function(q){ [-1, 1].forEach(function(s){ if (q[2] === 1 || (q[2] < 0) === (s < 0)){ c.lineWidth = 1.7; c.beginPath(); c.moveTo(0, -q[0]); c.lineTo(s * q[1], -q[0]); c.lineTo(0, -q[0] - 5); c.stroke(); } }); }); c.restore(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+/* 끝 글자 받침에 맞는 조사 */
+function KPT2(s, a, b){ var k = s.charCodeAt(s.length - 1) - 44032; return s + (k >= 0 && k % 28 ? a : b); }
+
 var LAB=(function(){
 var out,c,cvv;
 var way=document.getElementById('way'),e=document.getElementById('e');
@@ -160,10 +190,10 @@ function fillStages(){
   for(var i=0;i<names.length;i++) h+='<option value="'+i+'">'+names[i]+' (지금 '+(base[i]*100).toFixed(0)+'%)</option>';
   stage.innerHTML=h; stage.value='0';
 }
-e.oninput=function(){document.getElementById('vE').textContent=e.value;draw(1);};
-upEl.oninput=function(){document.getElementById('vUp').textContent=upEl.value;draw(1);};
-stage.onchange=function(){draw(1);};
-way.onchange=function(){fillStages();draw(1);};
+e.oninput=function(){document.getElementById('vE').textContent=e.value;draw(0);};
+upEl.oninput=function(){document.getElementById('vUp').textContent=upEl.value;draw(0);};
+stage.onchange=function(){draw(0);};
+way.onchange=function(){fillStages();draw(0);};
 function parse(){
   var p=way.value.split('|');
   var base=p[0].split(',').map(Number);
@@ -176,50 +206,99 @@ function parse(){
 }
 function prod(arr){ var t=1; for(var i=0;i<arr.length;i++)t*=arr[i]; return t; }
 function total(){ return prod(parse().effs); }
-function draw(prog){
-  var p=parse(),E=Number(e.value);
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var n=p.effs.length;
-  var top=60,h=Math.min(46,(cvv.height-170)/n-16);   /* 막대 사이 간격 16까지 넣어 계산(5단계에서 '전체 효율'과 겹치지 않게) */
-  var L=30,R=cvv.width-30,full=R-L;
-  var cur=E;
-  for(var i=0;i<n;i++){
-    var y=top+i*(h+16);
-    var inW=full*(cur/E);
-    var next=cur*p.effs[i];
-    var outW=full*(next/E);
-    var shown=(prog*n>i)?1:0;
-    var pr=Math.max(0,Math.min(1,prog*n-i));
-    c.fillStyle='#eef3fb';c.fillRect(L,y,full,h);
-    c.fillStyle='#e05c6e';c.fillRect(L,y,inW,h);
-    c.fillStyle='#2f6df0';c.fillRect(L,y,inW-(inW-outW)*pr,h);
-    c.fillStyle='#1d2433';c.font='bold 12px sans-serif';c.textAlign='left';
-    var nmTxt=p.names[i]+' ('+(p.effs[i]*100).toFixed(0)+'%'+((p.up>0&&i===p.idx)?' ↑':'')+')', nmW=c.measureText(nmTxt).width;
-    c.fillText(nmTxt,L+6,y+h/2+4);
-    var vTxt=next.toFixed(1), vW=c.measureText(vTxt).width;
-    /* 남은 값: 파란 막대 안에 들어가면 안쪽 오른쪽 끝(흰 글자), 이름표와 겹치면 이름표 바로 뒤(진한 글자) */
-    if(L+outW-8-vW > L+6+nmW+8){ c.textAlign='right';c.fillStyle='#fff';c.fillText(vTxt,L+outW-8,y+h/2+4); }
-    else { c.textAlign='left';c.fillStyle='#1d2433';c.fillText('→ '+vTxt,Math.max(L+outW+8,L+6+nmW+10),y+h/2+4); }
+/* 장치 그림: 가운데 (x, y), 40×40 안 */
+function dev(c,k,x,y){
+  c.save();c.translate(x,y);var i,a;
+  if(k==='보일러'){
+    KB(c,-15,-17,30,24,7,KG(c,-15,0,15,0,['#8FA2B1','#E3EAF0','#7D909F']),'#43535F',1.1);c.fillStyle='#6FB4E8';c.beginPath();c.moveTo(-13,-5);c.quadraticCurveTo(-6,-8,0,-5);c.quadraticCurveTo(7,-2,13,-5);c.lineTo(13,1);c.quadraticCurveTo(13,5,8,5);c.lineTo(-8,5);c.quadraticCurveTo(-13,5,-13,1);c.closePath();c.fill();
+    [-6,1,7].forEach(function(q,j){KE(c,q,-1+j%2*2,1.5,1.5,'#FFFFFF');});
+    [-9,0,9].forEach(function(q){c.beginPath();c.moveTo(q-4,17);c.bezierCurveTo(q-6,12,q-1,11,q,7);c.bezierCurveTo(q+1,11,q+6,12,q+4,17);c.closePath();KP(c,KG(c,0,7,0,17,['#FFD84D','#EE6B3B']),'#B5472A',0.7);});
+  }else if(k==='증기터빈'){
+    KPOLY(c,[[-17,-5],[13,-16],[13,16],[-17,5]],KG(c,0,-16,0,16,['#C9D6E0','#8FA2B1']),'#43535F',1.1);
+    for(i=0;i<5;i++){a=5+i*2.3;KB(c,-13+i*6,-a,3,a*2,1,'#F4F7FA','#5C6B7A',0.8);}KB(c,-19,-1.6,38,3.2,1,'#5C6B7A');
+    c.strokeStyle='#6FB4E8';c.lineWidth=1.6;[-14,-18].forEach(function(q){c.beginPath();c.moveTo(-18,q+3);c.quadraticCurveTo(-13,q,-9,q+3);c.stroke();});
+  }else if(k==='발전기'){
+    KB(c,-14,11,28,5,1,'#55616C','#2F3942',0.8);KE(c,0,-1,14.5,14.5,KG(c,-14,-14,14,14,['#C6D3DE','#8FA2B1']),'#43535F',1.1);KE(c,0,-1,9.5,9.5,'#F7FAFC','#43535F',0.8);
+    c.save();c.translate(0,-1);c.rotate(0.6);KB(c,-3,-8,6,8,1,'#D9675C','#33404C',0.7);KB(c,-3,0,6,8,1,'#5B8CC9','#33404C',0.7);c.restore();for(i=0;i<8;i++){a=i*Math.PI/4;KE(c,12*Math.cos(a),-1+12*Math.sin(a),1.5,1.5,'#C98A3A');}
+  }else if(k==='송배전'){
+    KTOWER(c,-6,18,36,17,[[30,10,1],[23,12,1]]);KTOWER(c,14,16,22,10,[[18,6,1]]);c.strokeStyle='#C98A3A';c.lineWidth=1.2;c.beginPath();c.moveTo(6,-5);c.quadraticCurveTo(10,2,20,-2);c.moveTo(4,-12);c.quadraticCurveTo(9,-4,19,-3);c.stroke();
+  }else if(k==='태양전지'){
+    KE(c,13,-14,5,5,'#FFD03B','#D9951C',0.9);KPOLY(c,[[-18,8],[-10,-12],[13,-6],[8,14]],KG(c,-18,-12,13,14,['#3D6FB8','#1D3F78']),'#D3DCE4',1.6);c.strokeStyle='rgba(255,255,255,.55)';c.lineWidth=0.8;c.beginPath();c.moveTo(-14,-2);c.lineTo(10.5,4);c.moveTo(-10.3,10);c.lineTo(-3,-10);c.moveTo(-1.5,12);c.lineTo(5,-8);c.stroke();c.strokeStyle='#5C6B7A';c.lineWidth=2;c.beginPath();c.moveTo(-4,11);c.lineTo(-4,18);c.moveTo(-11,18);c.lineTo(4,18);c.stroke();
+  }else if(k==='인버터'){
+    KB(c,-15,-17,30,33,4,KG(c,0,-17,0,16,['#F7FAFC','#C5D0DB']),'#5C6B7A',1.1);KB(c,-11,-13,22,11,2,'#22303A');c.strokeStyle='#8DF2B8';c.lineWidth=1.3;c.beginPath();c.moveTo(-8,-7.5);for(i=0;i<=16;i++)c.lineTo(-8+i,-7.5-3.4*Math.sin(i*Math.PI/8));c.stroke();KE(c,-7,4,2,2,'#6AB98A','#2F7D55',0.7);c.fillStyle='#8C97A3';for(i=0;i<3;i++)c.fillRect(-1,2+i*3.4,11,1.6);
+  }else if(k==='풍력로터'){
+    KPOLY(c,[[-1.4,-5],[1.4,-5],[2.8,18],[-2.8,18]],KG(c,-3,0,3,0,['#FFFFFF','#B7C2CC']),'#7C8792',0.8);for(i=0;i<3;i++){c.save();c.translate(0,-5);c.rotate(0.35+i*Math.PI*2/3);c.beginPath();c.moveTo(-1,0);c.quadraticCurveTo(-3.6,-7,-0.4,-15);c.quadraticCurveTo(1.6,-7,1,0);c.closePath();KP(c,'#FFFFFF','#7C8792',0.9);c.restore();}KE(c,0,-5,2.3,2.3,'#D3DCE4','#5C6B7A',0.8);
+    c.strokeStyle='#8FC1E3';c.lineWidth=1.3;[-12,-2,8].forEach(function(q){c.beginPath();c.moveTo(-20,q);c.quadraticCurveTo(-16,q-3,-12,q);c.stroke();});
+  }else if(k==='수차'){
+    c.fillStyle=KG(c,0,-18,0,16,['#9ED0F2','#4C9BD6']);KRR(c,8,-18,8,32,3);c.fill();c.fillRect(-18,13,36,4.5);for(i=0;i<8;i++){a=i*Math.PI/4+0.2;c.save();c.translate(-2,0);c.rotate(a);KB(c,9,-2.4,6,5,1,'#B98250','#6E4522',0.8);c.fillStyle='#8A5E33';c.fillRect(0,-0.8,10,1.6);c.restore();}KE(c,-2,0,10,10,null,'#8A5E33',2.2);KE(c,-2,0,2.6,2.6,'#D3DCE4','#5C6B7A',0.9);
+  }else if(k==='전기모터'){
+    KMOTOR(c,-3,16,0.44,0);KB(c,14,-1,4,10,1,'#8F9AA5','#43535F',0.7);c.strokeStyle='#F0903A';c.lineWidth=2;c.beginPath();c.arc(8,-9,7,Math.PI*1.05,Math.PI*1.8);c.stroke();KPOLY(c,[[16,-12],[11.5,-15.5],[11.5,-9]],'#F0903A');
+  }else{
+    KB(c,-13,-2,26,18,2,KG(c,-13,0,13,0,['#8FA2B1','#C9D6E0','#7D909F']),'#43535F',1);KB(c,-9,-17,18,18,2,'#F7FAFC','#43535F',1);KB(c,-7.5,-6,15,8,1.5,KG(c,-7,0,7,0,['#AEBAC5','#F4F7FA','#8C97A3']),'#43535F',0.9);c.strokeStyle='#5C6B7A';c.lineWidth=2.6;c.beginPath();c.moveTo(0,0);c.lineTo(5,10);c.stroke();KE(c,0,9,6,6,null,'#5C6B7A',2);KE(c,5,10,2,2,'#D3DCE4','#43535F',0.7);
+    c.beginPath();c.moveTo(-4,-8);c.quadraticCurveTo(-5,-13,0,-15);c.quadraticCurveTo(5,-13,4,-8);c.closePath();KP(c,'#FFB23B','#D9662B',0.7);
+  }
+  c.restore();
+}
+/* 처음 에너지: 연료·해·바람·물·휘발유. 바닥 가운데 (x, y) */
+function srcPic(c,s,x,y){
+  c.save();c.translate(x,y);
+  if(s==='화력발전'){[[-15,-4,8],[0,-4,9],[14,-4,8],[-7,-12,7],[7,-12,8],[0,-19,6]].forEach(function(q,i){KPOLY(c,[[q[0]-q[2],q[1]+4],[q[0]-q[2]*0.8,q[1]-3],[q[0]-1,q[1]-6],[q[0]+q[2]*0.8,q[1]-2],[q[0]+q[2],q[1]+4]],KG(c,0,q[1]-6,0,q[1]+4,['#6A7480','#2B333C']),'#1B2229',0.8);c.fillStyle='rgba(255,255,255,.28)';c.fillRect(q[0]-3,q[1]-3,3,1.4);});}
+  else if(s==='태양광'){KGLOW(c,0,-16,24,'rgba(255,205,60,.9)',0.8);for(var i=0;i<8;i++){var a=i*Math.PI/4;c.strokeStyle='#F0A92B';c.lineWidth=2.2;c.beginPath();c.moveTo(12*Math.cos(a),-16+12*Math.sin(a));c.lineTo(16*Math.cos(a),-16+16*Math.sin(a));c.stroke();}KE(c,0,-16,9.5,9.5,KG(c,0,-26,0,-6,['#FFE27A','#FFC02E']),'#D9951C',1);}
+  else if(s==='풍력'){KCLOUD(c,2,-25,0.9,'#FFFFFF');c.strokeStyle='#5FA5D4';c.lineWidth=2.6;c.lineCap='round';[[-14,-15],[-10,-8],[-16,-1]].forEach(function(q){c.beginPath();c.moveTo(q[0]-6,q[1]);c.lineTo(q[0]+20,q[1]);c.quadraticCurveTo(q[0]+28,q[1],q[0]+26,q[1]-5);c.stroke();});c.lineCap='butt';}
+  else if(s==='수력'){KPOLY(c,[[-24,0],[-24,-22],[2,-22],[2,0]],KG(c,0,-22,0,0,['#8FCBF2','#3F8FCF']),null);c.strokeStyle='#FFFFFF';c.lineWidth=1.4;c.beginPath();c.moveTo(-22,-18);c.quadraticCurveTo(-17,-21,-12,-18);c.quadraticCurveTo(-7,-15,-1,-18);c.stroke();KPOLY(c,[[2,-27],[9,-27],[20,0],[2,0]],KG(c,2,0,20,0,['#E4E7E9','#AEB4B9']),'#737C85',1);c.fillStyle='#5FB0E8';c.fillRect(13,-7,11,4);}
+  else{KB(c,-11,-27,18,27,2.5,KG(c,-11,0,7,0,['#E58A72','#C8553C']),'#7D2F1E',1);KB(c,-8,-23,12,8,1,'#EAF4FB','#7D2F1E',0.8);c.strokeStyle='#33404C';c.lineWidth=2;c.beginPath();c.moveTo(7,-18);c.quadraticCurveTo(16,-18,15,-8);c.quadraticCurveTo(14,-2,18,-4);c.lineTo(18,-14);c.stroke();KB(c,14,-20,9,5,1,'#5C6B7A','#33404C',0.7);KB(c,-14,-2,24,3,1,'#5C6B7A');}
+  c.restore();
+}
+/* 나온 곳: 콘센트 또는 바퀴 */
+function endPic(c,s,x,y){
+  c.save();c.translate(x,y);
+  if(s.indexOf('콘센트')>=0){KB(c,-15,-30,30,30,5,KG(c,0,-30,0,0,['#FFFFFF','#DDE4EB']),'#8C97A3',1.2);KE(c,0,-15,10.5,10.5,'#EEF2F5','#8C97A3',1.1);KE(c,-4,-15,2,2,'#33404C');KE(c,4,-15,2,2,'#33404C');c.fillStyle='#AEBAC5';c.fillRect(-1.4,-25,2.8,3.4);c.fillRect(-1.4,-8.4,2.8,3.4);}
+  else{KE(c,0,-15,15,15,KG(c,-15,-30,15,0,['#5C6570','#2B333C']),'#1B2229',1);KE(c,0,-15,9.5,9.5,KG(c,-9,-25,9,-5,['#F4F7FA','#AEBAC5']),'#5C6B7A',1);for(var i=0;i<5;i++){var a=i*Math.PI*0.4-Math.PI/2;c.strokeStyle='#7C8792';c.lineWidth=2.2;c.beginPath();c.moveTo(0,-15);c.lineTo(8.4*Math.cos(a),-15+8.4*Math.sin(a));c.stroke();}KE(c,0,-15,2.6,2.6,'#5C6B7A');}
+  c.restore();
+}
+/* 에너지 알갱이: 하나 = 10 단위, 남는 몫은 부채꼴. 한 줄 25개 */
+function dots(c,v,x,y,col){
+  var n=v/10,i;for(i=0;i<Math.ceil(n-1e-9);i++){var X=x+(i%25)*9,Y=y+Math.floor(i/25)*10,f=Math.min(1,n-i);KE(c,X,Y,3.7,3.7,'#E6ECF4','#AEBAC5',0.6);c.beginPath();c.moveTo(X,Y);c.arc(X,Y,3.7,-Math.PI/2,-Math.PI/2+Math.PI*2*f);c.closePath();c.fillStyle=col;c.fill();}
+}
+function scene(c,W,H,prog){
+  var p=parse(),E=Number(e.value),t=total(),nm=way.options[way.selectedIndex].text.split(' → '),n=p.effs.length,i;
+  c.fillStyle=KG(c,0,0,0,H,['#E8F1FA','#F9FBFE']);c.fillRect(0,0,W,H);
+  /* 넣은 에너지 */
+  KINFO(c,8,7,324,54);srcPic(c,nm[0],38,55);KT(c,nm[0],72,24,14,'#1D2433','left',true);KT(c,'넣은 에너지 '+E,322,24,14,'#1D55CC','right',true);dots(c,E,76,37,'#2F6DF0');
+  var top=68,rh=Math.min(92,276/n),dz=Math.min(1.45,Math.max(1,rh/64)),bh=n>3?17:24,L=n>3?60:78,full=n>3?268:248,cur=E,y0=top+(276-rh*n)/2;
+  for(i=0;i<n;i++){
+    var y=y0+i*rh,next=cur*p.effs[i],inW=full*cur/E,outW=full*next/E,pr=Math.max(0,Math.min(1,prog*n-i)),sel=i===p.idx,by=y+rh/2+1;
+    KB(c,8,y+1.5,324,rh-3.5,9,'#FFFFFF',sel?'#F0903A':'#C7D8EE',sel?2.2:1.2);
+    c.save();c.translate(n>3?33:42,y+rh/2);c.scale(dz,dz);dev(c,p.names[i],0,0);c.restore();
+    KT(c,p.names[i],L,by-7,13.5,'#1D2433','left',true);var w=KW(c,p.names[i],13.5,true)+7,b0=Math.round(p.base[i]*100),b1=Math.round(p.effs[i]*100);
+    KT(c,b1>b0?b0+'% → '+b1+'%':b0+'%',L+w,by-7,13.5,b1>b0?'#B85F14':'#53617A','left',true);
+    KT(c,pr>=1?'남은 몫 '+next.toFixed(1):'남은 몫 ?',322,by-7,13,pr>=1?'#1D55CC':'#7B8AA3','right',true);
+    KB(c,L,by,full,bh,4,'#EEF3FB','#D3DCE9',0.8);
+    if(prog>0?pr>0:i===0){
+      if(pr>0){c.fillStyle=KG(c,0,by,0,by+bh,['#F08C99','#D9495D']);c.fillRect(L,by+0.5,inW,bh-1);}
+      c.fillStyle=KG(c,0,by,0,by+bh,['#6E9CF7','#2F6DF0','#2459CC']);c.fillRect(L,by+0.5,inW-(inW-outW)*pr,bh-1);
+    }
+    if(i<n-1)KPOLY(c,[[(n>3?33:42)-6,y+rh-3.5],[(n>3?33:42)+6,y+rh-3.5],[n>3?33:42,y+rh+3]],'#F0903A','#FFFFFF',0.8);
     cur=next;
   }
-  var t=total();
-  c.textAlign='center';c.fillStyle='#1d2433';c.font='bold 19px sans-serif';
-  c.fillText('전체 효율 '+(t*100).toFixed(1)+'%',cvv.width/2,cvv.height-58);
-  c.font='14px sans-serif';c.fillStyle='#53617a';
-  c.fillText('넣은 '+E+' → 나온 '+(E*t).toFixed(1)+' · 쓰이지 못한 '+(E*(1-t)).toFixed(1),cvv.width/2,cvv.height-34);
-  c.font='12px sans-serif';
-  var lgA='파랑 = 남은 에너지', lgB='빨강 = 유용하게 쓰이지 못한 몫(열·소리·남은 바람 등)';
-  if(c.measureText(lgA).width+c.measureText(lgB).width+16>full){
-    c.fillStyle='#2f6df0';c.textAlign='left';c.fillText(lgA,L,26);
-    c.fillStyle='#e05c6e';c.fillText(lgB,L,44);
-  } else {
-  c.fillStyle='#2f6df0';c.textAlign='left';c.fillText(lgA,L,38);
-  c.fillStyle='#e05c6e';c.textAlign='right';c.fillText(lgB,R,38);
-  }
+  var y2=top+280;KINFO(c,8,y2,324,75);endPic(c,nm[1],44,y2+51);KT(c,nm[1],44,y2+67,12.5,'#1D2433','center',true);
+  if(prog>=1){
+    KT(c,'전체 효율 '+(t*100).toFixed(1)+'%',83,y2+20,15.5,'#1D2433','left',true);KT(c,'나온 값 '+(E*t).toFixed(1),322,y2+20,13.5,'#1D55CC','right',true);
+    dots(c,E*t,87,y2+32,'#2F6DF0');KT(c,'쓰이지 못한 몫 '+(E*(1-t)).toFixed(1),83,y2+66,12.5,'#C23B4F','left',true);KT(c,'알갱이 하나 = 10',322,y2+66,12,'#64748B','right');
+  }else{KT(c,'얼마나 나올까요?',83,y2+24,15,'#1D2433','left',true);KT(c,'파랑은 남은 에너지, 빨강은 열이나 소리로',83,y2+45,12.5,'#53617A','left');KT(c,'흩어져 쓰이지 못한 몫이에요.',83,y2+62,12.5,'#53617A','left');}
+}
+/* 장면은 340 너비로 그리고 캔버스 크기에 맞춰 키운다. q: 0 = 누르기 전(조건만 보임), 0~1 = 진행 중, 1 = 결과 */
+var FIRST=null,LQ=0;
+function draw(q){
+  if(q>0&&FIRST===null)FIRST=out.innerHTML;
+  if(!q&&LQ>0)out.innerHTML=FIRST;   /* 조건을 바꾸면 지난 결과 글을 지운다 */
+  LQ=q;
+  c.clearRect(0,0,cvv.width,cvv.height);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,q);c.restore();
 }
 return {
   columns:['방식','단계 수','개선한 단계','올린 폭','전체 효율','넣은 값','나온 값'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;fillStages();draw(1);
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;fillStages();draw(0);
     out.innerHTML='방식을 고르고 <b>에너지 흘려보내기</b>를 눌러 단계마다 얼마가 사라지는지 보세요. 한 단계의 효율을 조금 올려 보면 전체가 얼마나 달라지는지도 알 수 있어요.';},
   run:function(done){
     var t=0,iv=setInterval(function(){t++;draw(Math.min(t/34,1));
@@ -228,10 +307,10 @@ return {
         var msg='전체 효율 <b>'+(tt*100).toFixed(1)+'%</b> · 단계 '+p.effs.length+'개';
         if(p.up>0){
           var real=p.effs[p.idx]-p.base[p.idx];
-          msg+='<br><b>'+p.names[p.idx]+'</b>을(를) '+(p.base[p.idx]*100).toFixed(0)+'% → '+(p.effs[p.idx]*100).toFixed(0)+'%로 올렸습니다'
+          msg+='<br><b>'+KPT2(p.names[p.idx],'</b>을 ','</b>를 ')+(p.base[p.idx]*100).toFixed(0)+'% → '+(p.effs[p.idx]*100).toFixed(0)+'%로 올렸습니다'
             +(real<p.up-1e-9? '(한 단계 효율은 '+(CAP*100).toFixed(0)+'%를 넘지 못하게 두었어요)':'')
             +'.<br>전체 효율 '+(b*100).toFixed(1)+'% → <b>'+(tt*100).toFixed(1)+'%</b> ('+(tt-b>=0?'+':'')+((tt-b)*100).toFixed(2)+'%p, '+(b>0?(tt/b).toFixed(3):'—')+'배)';
-          msg+='<br>'+(tt/b>1.05? '<b>효과가 큽니다</b> — 효율이 낮은 단계였기 때문이에요.' : '<b>효과가 작습니다</b> — 이미 효율이 높은 단계는 올려도 전체가 거의 달라지지 않습니다.');
+          msg+='<br>'+(p.base[p.idx]<0.6? '<b>같은 폭에 견주어 효과가 큽니다</b> — 효율이 낮은 단계였기 때문이에요.' : '<b>같은 폭에 견주어 효과가 작습니다</b> — 이미 효율이 높은 단계였기 때문이에요.');
         }
         out.innerHTML=msg;
         done();}},28);

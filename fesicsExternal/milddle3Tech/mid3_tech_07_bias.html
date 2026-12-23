@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>학습 데이터와 판단 경계</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1290"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -141,10 +141,35 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 말풍선: 꼬리 끝 (tx, ty) */
+function KBUB(c, x, y, w, h, tx, ty, ln){ c.save(); var L = tx < x, R = tx > x + w, my = Math.max(y + 14, Math.min(y + h - 14, ty)), mx = Math.max(x + 16, Math.min(x + w - 16, tx)); KB(c, x, y, w, h, 12, '#FFFFFF', ln || '#B9C5D1', 1.4);
+  var A = L ? [[x + 1.2, my - 6], [tx, ty], [x + 1.2, my + 6]] : R ? [[x + w - 1.2, my - 6], [tx, ty], [x + w - 1.2, my + 6]] : [[mx - 6, ty > y ? y + h - 1.2 : y + 1.2], [tx, ty], [mx + 6, ty > y ? y + h - 1.2 : y + 1.2]];
+  c.beginPath(); c.moveTo(A[0][0], A[0][1]); c.lineTo(A[1][0], A[1][1]); c.lineTo(A[2][0], A[2][1]); c.fillStyle = '#fff'; c.fill(); c.strokeStyle = ln || '#B9C5D1'; c.lineWidth = 1.4; c.stroke(); c.restore(); }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 흰 바탕 이름표 */
+function KTG(c, s, x, y, col, al, sz, bg){ sz = sz || 13; var w = KW(c, s, sz, true) + 10, x0 = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, x0, y - sz - 1, w, sz + 7, 5, bg || 'rgba(255,255,255,.92)', 'rgba(90,107,122,.35)', 0.8); KT(c, s, x0 + 5, y, sz, col || '#1E2833', 'left', true); return w; }
+/* 점선 */
+function KDASH(c, x1, y1, x2, y2, col, lw){ c.save(); c.strokeStyle = col; c.lineWidth = lw || 1.5; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+
 var LAB=(function(){
 var out,c,cvv;
 var na=document.getElementById('na'),nb=document.getElementById('nb'),ma=document.getElementById('ma'),mb=document.getElementById('mb');
-function u(id,el){el.oninput=function(){document.getElementById(id).textContent=el.value;draw(1);};}
+function u(id,el){el.oninput=function(){document.getElementById(id).textContent=el.value;draw(0);};}
 u('vA',na);u('vB',nb);u('vMA',ma);u('vMB',mb);
 function calc(){
   var NA=Number(na.value),NB=Number(nb.value),MA=Number(ma.value),MB=Number(mb.value);
@@ -154,59 +179,67 @@ function calc(){
   var errA=Math.abs(w-MA),errB=Math.abs(w-MB);
   return {NA:NA,NB:NB,MA:MA,MB:MB,w:w,fair:fair,errA:errA,errB:errB,gap:Math.abs(errA-errB)};
 }
-function draw(prog){
-  var v=calc();
+/* 평균에서 ±9 안에 좌우 같은 꼴로 쌓는 점. 점 하나 = 예시 1개 */
+var SLOT=(function(){var w=[],k,o=[];for(k=0;k<=8;k++)w.push(20-k*k*0.22);   /* 칸마다 쌓는 높이 */
+  var need=[];for(k=0;k<=8;k++)need.push(0);var n=0;while(n<202){var b=0,bv=-1;for(k=0;k<=8;k++){var v=w[k]/(need[k]+1);if(v>bv+1e-9){bv=v;b=k;}}if(b===0){o.push([0,need[0]]);n+=1;}else{o.push([b,need[b]]);o.push([-b,need[b]]);n+=2;}need[b]++;}return o;})();
+function pick(n){var r=SLOT.slice(0,n);if(n<SLOT.length&&n>0){var l=r[n-1];if(l[0]>0&&!(SLOT[n-2]&&SLOT[n-2][0]===-l[0]&&SLOT[n-2][1]===l[1])){   /* 짝이 잘리면 가운데로 옮겨 평균을 지킨다 */
+    var h=0;r.forEach(function(q){if(q[0]===0)h=Math.max(h,q[1]+1);});r[n-1]=[0,h];}}return r;}
+function robot(c,x,y,mood){
+  KE(c,x,y+1,24,3.4,'rgba(40,50,70,.22)');KB(c,x-17,y-8,34,8,4,'#5C6B7A','#33404C',0.9);KB(c,x-15,y-34,30,28,6,KG(c,x-15,0,x+15,0,['#F4F7FA','#FFFFFF','#C5D0DB']),'#5C6B7A',1.1);KB(c,x-8,y-27,16,11,2,'#22303A');
+  [6,11,8].forEach(function(h,i){c.fillStyle=mood===2?'#8DF2B8':'#5C7186';c.fillRect(x-6+i*4.4,y-17.5-h*0.7,3,h*0.7);});
+  [-1,1].forEach(function(s){c.strokeStyle='#8C97A3';c.lineWidth=4;c.lineCap='round';c.beginPath();c.moveTo(x+s*16,y-28);c.quadraticCurveTo(x+s*25,y-26,x+s*24,y-16);c.stroke();c.lineCap='butt';KE(c,x+s*24,y-14,3.6,3.6,'#5AA9C9','#2A5C73',0.9);});
+  KB(c,x-4,y-39,8,6,1,'#8C97A3','#5C6B7A',0.8);KB(c,x-20,y-64,40,26,9,KG(c,0,y-64,0,y-38,['#FFFFFF','#D3DCE4']),'#5C6B7A',1.2);KB(c,x-15,y-59,30,16,6,'#22303A');
+  [-6,6].forEach(function(e){if(mood===2){c.strokeStyle='#8DF2B8';c.lineWidth=1.8;c.beginPath();c.arc(x+e,y-49.5,2.6,Math.PI*1.1,Math.PI*1.9);c.stroke();}else KE(c,x+e,y-51,2.3,mood?1.2:2.8,'#8DF2B8');});
+  c.strokeStyle='#5C6B7A';c.lineWidth=1.6;c.beginPath();c.moveTo(x,y-64);c.lineTo(x,y-70);c.stroke();KE(c,x,y-72,2.8,2.8,mood===2?'#6AB98A':'#F0903A','#5C6B7A',0.8);
+}
+function scene(c,W,H,prog){
+  var v=calc(),fin=prog>=1,ran=prog>0,L=20,R=320,i;function X(s){return L+s/100*(R-L);}
+  c.fillStyle=KG(c,0,0,0,H,['#E6F0FA','#F9FBFE']);c.fillRect(0,0,W,H);
+  robot(c,38,88,fin?2:ran?1:0);
+  KBUB(c,78,12,254,74,64,36);
+  if(fin){KT(c,'경계를 '+v.w.toFixed(1)+'점에 그었어요',205,42,15,'#B3384A','center',true);KT(c,'회색 점선은 두 평균의 한가운데 '+v.fair.toFixed(1),205,64,12.5,'#53617A','center');}
+  else{KT(c,ran?'예시를 하나씩 배우는 중':'예시를 보고 A와 B를 나눌게요',205,42,15,'#1D2433','center',true);KT(c,'점 하나가 점수가 적힌 예시 1개예요',205,64,12.5,'#53617A','center');}
+  /* 두 집단 칸 */
+  KB(c,7,98,326,226,12,'#FFFFFF','#C7D8EE',1.4);
+  KT(c,'A집단 '+v.NA+'개 · 평균 '+v.MA,18,117,13.5,'#1D55CC','left',true);KT(c,'B집단 '+v.NB+'개 · 평균 '+v.MB,322,117,13.5,'#B85F14','right',true);
+  var ya=208,yb=300;
+  if(fin&&v.MA!==v.MB){var lo=v.MA<v.MB;c.fillStyle=lo?'rgba(47,109,240,.10)':'rgba(240,144,58,.14)';c.fillRect(X(0),124,X(v.w)-X(0),yb-124);c.fillStyle=lo?'rgba(240,144,58,.14)':'rgba(47,109,240,.10)';c.fillRect(X(v.w),124,X(100)-X(v.w),yb-124);}
+  c.strokeStyle='#EDF2F8';c.lineWidth=1;c.beginPath();for(i=0;i<=100;i+=20){c.moveTo(X(i),124);c.lineTo(X(i),yb);}c.stroke();
+  [[ya,v.NA,v.MA,'#2F6DF0','#1B3C78'],[yb,v.NB,v.MB,'#F0903A','#8E4A10']].forEach(function(g){
+    c.strokeStyle='#8C97A3';c.lineWidth=1.5;c.beginPath();c.moveTo(L,g[0]);c.lineTo(R,g[0]);c.stroke();
+    var P=pick(g[1]);P.forEach(function(q,j){if(ran&&!fin&&j>g[1]*prog)c.globalAlpha=0.25;KE(c,X(g[2]+q[0]*1.15),g[0]-2.6-q[1]*3.6,1.75,1.75,g[3],g[4],0.4);c.globalAlpha=1;});
+    KPOLY(c,[[X(g[2]),g[0]+1],[X(g[2])-5,g[0]+9],[X(g[2])+5,g[0]+9]],g[3],'#FFFFFF',0.8);
+  });
+  for(i=0;i<=100;i+=20)KT(c,i+(i===100?'점':''),X(i)-(i===100?5:0),yb+21,12,'#4A5868','center');
+  if(fin){
+    KDASH(c,X(v.fair),124,X(v.fair),yb,'#64748B',2);c.strokeStyle='rgba(255,255,255,.9)';c.lineWidth=5;c.beginPath();c.moveTo(X(v.w),124);c.lineTo(X(v.w),yb);c.stroke();c.strokeStyle='#D9495D';c.lineWidth=3;c.beginPath();c.moveTo(X(v.w),124);c.lineTo(X(v.w),yb);c.stroke();
+  }
+  /* 경계까지의 거리: 위 그림과 같은 길이 */
+  KINFO(c,7,331,326,92);
+  if(fin){
+    [['A',v.MA,v.errA,'#1D55CC',352],['B',v.MB,v.errB,'#B85F14',376]].forEach(function(g){
+      var a=Math.min(X(g[1]),X(v.w)),b=Math.max(X(g[1]),X(v.w));
+      if(b-a>1){c.fillStyle=g[3];c.fillRect(a,g[4]-3,b-a,5);}KE(c,X(g[1]),g[4]-0.5,4,4,g[3],'#FFFFFF',1.2);c.fillStyle='#D9495D';c.fillRect(X(v.w)-1.5,g[4]-8,3,15);
+      var s=g[0]+' 평균에서 경계까지 '+g[2].toFixed(1);if(b-a>KW(c,s,13,true)+30)KTG(c,s,(a+b)/2,g[4]+4,g[3],'center',13);else if(a>L+KW(c,s,13,true)+14)KT(c,s,a-8,g[4]+4,13,g[3],'right',true);else if(R-b>KW(c,s,13,true)+6)KT(c,s,b+8,g[4]+4,13,g[3],'left',true);else KT(c,g[0]+' '+g[2].toFixed(1),b+40<R?b+8:a-8,g[4]+4,13,g[3],b+40<R?'left':'right',true);});
+    KT(c,v.MA===v.MB?'두 평균이 같아 점수로는 나눌 수 없어요':'두 거리의 차이 '+v.gap.toFixed(1),W/2,410,14.5,'#1D2433','center',true);
+  }else{KT(c,ran?'어디에 경계를 그을지 찾는 중':'경계는 어디쯤에 그어질까요?',W/2,373,15,'#1D2433','center',true);KT(c,'세모는 집단의 평균 자리예요',W/2,397,13,'#53617A','center');}
+}
+/* 장면은 340 너비로 그리고 캔버스 크기에 맞춰 키운다. q: 0 = 누르기 전(조건만 보임), 0~1 = 진행 중, 1 = 결과 */
+var FIRST=null,LQ=0;
+function draw(q){
+  if(q>0&&FIRST===null)FIRST=out.innerHTML;
+  if(!q&&LQ>0)out.innerHTML=FIRST;   /* 조건을 바꾸면 지난 결과 글을 지운다 */
+  LQ=q;
   c.clearRect(0,0,cvv.width,cvv.height);
-  var L=30,R=cvv.width-30,B=cvv.height-70,T=60;
-  c.strokeStyle='#c6d3e6';c.lineWidth=2;
-  c.beginPath();c.moveTo(L,B);c.lineTo(R,B);c.stroke();
-  c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='center';
-  for(var s=0;s<=100;s+=20){
-    var x=L+(s/100)*(R-L);
-    c.beginPath();c.moveTo(x,B);c.lineTo(x,B+6);c.stroke();
-    c.fillText(s+'',x,B+20);
-  }
-  c.fillText('점수',cvv.width/2,B+40);
-  function cloud(mean,n,col,yBase,sign){
-    var count=Math.min(n,60);
-    for(var i=0;i<count*prog;i++){
-      var seed=(i*97+mean*13)%100/100;
-      var seed2=(i*53+mean*7)%100/100;
-      var off=(seed-0.5)*26+(seed2-0.5)*14;
-      var x=L+((mean+off)/100)*(R-L);
-      var y=yBase+sign*((i%8)*7);
-      c.fillStyle=col;c.globalAlpha=.75;
-      c.beginPath();c.arc(x,y,4.5,0,Math.PI*2);c.fill();c.globalAlpha=1;
-    }
-    var mx=L+(mean/100)*(R-L);
-    c.strokeStyle=col;c.lineWidth=2;
-    c.beginPath();c.moveTo(mx,yBase-10);c.lineTo(mx,B);c.stroke();
-  }
-  cloud(v.MA,v.NA,'#2f6df0',T+10,1);
-  cloud(v.MB,v.NB,'#f0903a',T+90,1);
-  c.fillStyle='#2f6df0';c.font='bold 12px sans-serif';c.textAlign='left';
-  c.fillText('A집단 '+v.NA+'개 (평균 '+v.MA+')',L,T-4);
-  c.fillStyle='#f0903a';
-  c.fillText('B집단 '+v.NB+'개 (평균 '+v.MB+')',L,T+82);
-  var wx=L+(v.w/100)*(R-L), fx=L+(v.fair/100)*(R-L);
-  c.strokeStyle='#e05c6e';c.lineWidth=3;
-  c.beginPath();c.moveTo(wx,T-14);c.lineTo(wx,B);c.stroke();
-  c.fillStyle='#e05c6e';c.font='bold 12px sans-serif';c.textAlign='center';
-  c.fillText('학습된 경계 '+v.w.toFixed(1),wx,T-20);
-  c.strokeStyle='#8a93a5';c.setLineDash([5,4]);c.lineWidth=2;
-  c.beginPath();c.moveTo(fx,T-14);c.lineTo(fx,B);c.stroke();c.setLineDash([]);
-  c.fillStyle='#8a93a5';c.font='11px sans-serif';
-  c.fillText('두 집단 중간 '+v.fair.toFixed(1),fx,T-34);   /* 아래 줄 글과 겹치지 않게 위쪽에 */
-  c.fillStyle='#1d2433';c.font='bold 14px sans-serif';c.textAlign='center';
-  c.fillText('A와의 거리 '+v.errA.toFixed(1)+' · B와의 거리 '+v.errB.toFixed(1)+' · 차이 '+v.gap.toFixed(1),cvv.width/2,cvv.height-14);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,q);c.restore();
 }
 return {
   columns:['A수','B수','A평균','B평균','학습 경계','중간값','거리 차이'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
     out.innerHTML='두 집단의 예시 수와 평균을 정하고 <b>학습시키기</b>를 눌러 경계가 어디로 가는지 보세요.';},
   run:function(done){
-    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/24,1));
-      if(t>=24){clearInterval(iv);var v=calc();
+    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/40,1));
+      if(t>=40){clearInterval(iv);var v=calc();
         out.innerHTML='학습된 경계 <b>'+v.w.toFixed(1)+'</b> · 중간값은 '+v.fair.toFixed(1)+'입니다. 경계가 어느 집단 쪽으로 밀려갔나요?';
         done();}},30);
   },

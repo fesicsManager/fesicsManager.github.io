@@ -103,15 +103,15 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>시간대별 합산 전력</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1260"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
         <h2>조절하고 관찰하기</h2>
-        <div id="controls"><div class="ctrl"><label for="a">냉난방 시작 <span class="val" id="vA">9</span>시 (출력 60kW, 6시간)</label><input type="range" id="a" min="6" max="12" step="1" value="9"></div>
-<div class="ctrl"><label for="b">급식실 시작 <span class="val" id="vB">11</span>시 (출력 30kW, 3시간)</label><input type="range" id="b" min="8" max="14" step="1" value="11"></div>
-<div class="ctrl"><label for="cc">컴퓨터실 시작 <span class="val" id="vC">10</span>시 (출력 15kW, 4시간)</label><input type="range" id="cc" min="8" max="14" step="1" value="10"></div>
-<div class="ctrl"><label for="d">조명 시작 <span class="val" id="vD">8</span>시 (출력 10kW, 8시간)</label><input type="range" id="d" min="7" max="10" step="1" value="8"></div></div>
+        <div id="controls"><div class="ctrl"><label for="a">냉난방 시작 <span class="val" id="vA">9</span>시 (전력 60kW, 6시간)</label><input type="range" id="a" min="6" max="12" step="1" value="9"></div>
+<div class="ctrl"><label for="b">급식실 시작 <span class="val" id="vB">11</span>시 (전력 30kW, 3시간)</label><input type="range" id="b" min="8" max="14" step="1" value="11"></div>
+<div class="ctrl"><label for="cc">컴퓨터실 시작 <span class="val" id="vC">10</span>시 (전력 15kW, 4시간)</label><input type="range" id="cc" min="8" max="14" step="1" value="10"></div>
+<div class="ctrl"><label for="d">조명 시작 <span class="val" id="vD">8</span>시 (전력 10kW, 8시간)</label><input type="range" id="d" min="7" max="10" step="1" value="8"></div></div>
         <div class="btnrow">
           <button class="btn" id="goBtn">하루 돌려보기</button>
           <button class="btn ghost" id="recBtn">기록하기</button>
@@ -141,13 +141,39 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 칸 너비를 넘으면 글씨를 줄여 쓴다 */
+function KFIT(c, s, x, y, sz, col, al, b, mw, halo){ var w = KW(c, s, sz, b); KT(c, s, x, y, w > mw ? sz * mw / w : sz, col, al, b, halo); }
+/* 뜨거운 김 물결 */
+function KHOT(c, x, y, n, a, col){ c.save(); c.globalAlpha = Math.max(0, Math.min(1, a)); c.strokeStyle = col || '#E0673F'; c.lineWidth = 1.8; c.lineCap = 'round'; for (var i = 0; i < n; i++){ var q = x + (i - (n - 1) / 2) * 10; c.beginPath(); c.moveTo(q, y); c.bezierCurveTo(q - 4, y - 4, q + 4, y - 9, q, y - 14); c.stroke(); } c.restore(); }
+/* 숫자 표시창 */
+function KLCD(c, x, y, w, h, s, sz, col){ KB(c, x, y, w, h, 4, '#22303A', '#0F1A22', 1); KFIT(c, s, x + w / 2, y + h / 2 + (sz || 13) * 0.36, sz || 13, col || '#8DF2B8', 'center', true, w - 8); }
+function KCLOUD(c, x, y, s, col){ [[0, 0, 13, 8], [-13, 4, 11, 6], [13, 4, 12, 6], [5, -5, 9, 7]].forEach(function(q){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[3] * s, col || 'rgba(255,255,255,.9)'); }); }
+/* 나무 */
+function KTREE(c, x, y, s){ KB(c, x - 2.5 * s, y - 16 * s, 5 * s, 16 * s, 1, '#8A6440'); [[0, -30, 13], [-9, -22, 9], [9, -22, 10], [0, -18, 11]].forEach(function(q, i){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[2] * s * 0.9, i % 2 ? '#7DAE62' : '#92BF74'); }); }
+/* 점선 */
+function KDASH(c, x1, y1, x2, y2, col, lw){ c.save(); c.strokeStyle = col; c.lineWidth = lw || 1.5; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+
 var LAB=(function(){
 var out,c,cvv;
 var A=document.getElementById('a'),B=document.getElementById('b'),C=document.getElementById('cc'),D=document.getElementById('d');
-A.oninput=function(){document.getElementById('vA').textContent=A.value;draw(1);};
-B.oninput=function(){document.getElementById('vB').textContent=B.value;draw(1);};
-C.oninput=function(){document.getElementById('vC').textContent=C.value;draw(1);};
-D.oninput=function(){document.getElementById('vD').textContent=D.value;draw(1);};
+A.oninput=function(){document.getElementById('vA').textContent=A.value;draw(0);};
+B.oninput=function(){document.getElementById('vB').textContent=B.value;draw(0);};
+C.oninput=function(){document.getElementById('vC').textContent=C.value;draw(0);};
+D.oninput=function(){document.getElementById('vD').textContent=D.value;draw(0);};
 var LOADS=[[60,6,'#e05c6e','냉난방'],[30,3,'#f0903a','급식실'],[15,4,'#9a7cd8','컴퓨터실'],[10,8,'#6ab98a','조명']];
 function starts(){return [Number(A.value),Number(B.value),Number(C.value),Number(D.value)];}
 function profile(){
@@ -166,52 +192,76 @@ function stats(){
   for(var i=0;i<p.length;i++){tot+=p[i].v;if(p[i].v>mx){mx=p[i].v;hh=p[i].h;}}
   return {peak:mx,peakH:hh,total:tot};
 }
-function draw(prog){
-  var p=profile(),s=stats();
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var L=48,R=cvv.width-16,T=40,Bt=cvv.height-56;
-  var maxY=120;
-  c.strokeStyle='#e2e9f4';c.lineWidth=1;c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='right';
-  for(var v=0;v<=maxY;v+=30){
-    var y=Bt-(v/maxY)*(Bt-T);
-    c.beginPath();c.moveTo(L,y);c.lineTo(R,y);c.stroke();
-    c.fillText(v+'kW',L-5,y+4);
-  }
-  var bw=(R-L)/p.length;
-  var st=starts();
-  for(var i=0;i<p.length;i++){
-    var acc=0;
-    for(var k=0;k<4;k++){
-      var on=(p[i].h>=st[k]&&p[i].h<st[k]+LOADS[k][1]);
-      if(!on)continue;
-      var seg=(LOADS[k][0]/maxY)*(Bt-T)*prog;
-      c.fillStyle=LOADS[k][2];
-      c.fillRect(L+i*bw+2,Bt-acc-seg,bw-4,seg);
-      acc+=seg;
+/* 교실 넷이 보이는 학교 단면. on = 켜진 설비 넷 */
+function school(c,on,hour){
+  c.fillStyle=KG(c,0,0,0,108,['#CFE5F6','#F2F9FD']);c.fillRect(0,0,340,108);KCLOUD(c,34,20,0.9);KCLOUD(c,322,14,0.6);KTREE(c,16,106,1);KTREE(c,325,106,0.9);
+  c.fillStyle='#9CC37E';c.fillRect(0,105,340,6);
+  KPOLY(c,[[32,29],[42,9],[298,9],[308,29]],'#C0664E','#7E3F30',1);KB(c,38,27,264,79,1,KG(c,0,27,0,106,['#FBF3E2','#EBDDC2']),'#8C7A5E',1.2);
+  var N=['냉난방','급식실','컴퓨터실','조명'],X=[43,108,173,238],i;
+  for(i=0;i<4;i++){
+    var x=X[i],o=on[i];c.save();c.beginPath();c.rect(x,32,59,70);c.clip();
+    c.fillStyle=o?'#FFF8DC':'#D5DCE4';c.fillRect(x,32,59,70);c.fillStyle=o?'#E9CF9F':'#B7BEC8';c.fillRect(x,94,59,8);
+    if(i===0){
+      KB(c,x+13,38,33,13,2.5,KG(c,0,38,0,51,['#FFFFFF','#D3DCE4']),'#7C8792',0.9);c.fillStyle='#8C97A3';c.fillRect(x+16,46.5,27,2);KE(c,x+42,42,1.4,1.4,o?'#6AB98A':'#8C97A3');
+      if(o){c.strokeStyle='#5FA9DC';c.lineWidth=1.6;[19,29,39].forEach(function(q){c.beginPath();c.moveTo(x+q,53);c.bezierCurveTo(x+q-4,57,x+q+4,60,x+q,65);c.stroke();});}
+      [8,34].forEach(function(q){KB(c,x+q,80,18,3,1,'#C99656','#8A5E33',0.7);c.fillStyle='#7C8792';c.fillRect(x+q+2,83,1.8,11);c.fillRect(x+q+14,83,1.8,11);});
+    }else if(i===1){
+      KB(c,x+9,76,42,18,2,KG(c,0,76,0,94,['#E9EDF1','#AEBAC5']),'#5C6B7A',0.9);KB(c,x+15,61,17,14,2,KG(c,x+15,0,x+32,0,['#AEBAC5','#F4F7FA','#8C97A3']),'#5C6B7A',0.9);c.fillStyle='#5C6B7A';c.fillRect(x+13.5,59.5,20,2);
+      KB(c,x+37,70,11,5,2,'#33404C');KB(c,x+13,34,34,9,1,'#AEBAC5','#5C6B7A',0.8);if(o){KHOT(c,x+23.5,58,2,0.9,'#8FA2B1');c.fillStyle='#F0903A';c.fillRect(x+14,75,34,2);}
+    }else if(i===2){
+      KB(c,x+5,79,49,3,1,'#C99656','#8A5E33',0.7);c.fillStyle='#7C8792';c.fillRect(x+8,82,2,12);c.fillRect(x+49,82,2,12);
+      [8,32].forEach(function(q){KB(c,x+q,62,19,13,1.5,'#33404C','#1E2833',0.8);c.fillStyle=o?'#6FC3F2':'#5C6B7A';c.fillRect(x+q+1.8,63.8,15.4,9);if(o){c.fillStyle='#FFFFFF';c.fillRect(x+q+4,66,8,1.2);c.fillRect(x+q+4,69,11,1.2);}c.fillStyle='#5C6B7A';c.fillRect(x+q+8,75,3,4);});
+    }else{
+      [11,33].forEach(function(q){c.strokeStyle='#5C6B7A';c.lineWidth=1;c.beginPath();c.moveTo(x+q+7,32);c.lineTo(x+q+7,38);c.stroke();if(o){KPOLY(c,[[x+q,42],[x+q+14,42],[x+q+22,94],[x+q-8,94]],'rgba(255,221,110,.5)');}KB(c,x+q-1,38,16,4.5,1.5,o?'#FFE27A':'#F4F7FA','#7C8792',0.8);});
+      KB(c,x+17,68,25,26,1,'#B98250','#6E4522',0.9);KE(c,x+37,82,1.4,1.4,'#F7D774');
     }
-    if(i%2===0){c.fillStyle='#53617a';c.font='10px sans-serif';c.textAlign='center';
-      c.fillText(p[i].h+'시',L+i*bw+bw/2,Bt+16);}
+    c.restore();KB(c,x,32,59,70,1,null,o?LOADS[i][2]:'#8C7A5E',o?2.4:1);KT(c,N[i],x+29.5,24,12.5,'#FFFFFF','center',true,'rgba(110,45,30,.75)');
   }
-  var py=Bt-(s.peak/maxY)*(Bt-T);
-  c.strokeStyle='#1d2433';c.setLineDash([6,4]);c.lineWidth=2;
-  c.beginPath();c.moveTo(L,py);c.lineTo(R,py);c.stroke();c.setLineDash([]);
-  c.fillStyle='#1d2433';c.font='bold 13px sans-serif';c.textAlign='left';
-  c.fillText('피크 '+s.peak+'kW ('+s.peakH+'시)',L+6,py-7<52?py+17:py-7);   /* 피크가 높으면 위쪽 범례 글자와 겹치므로 선 아래에 */
-  c.textAlign='center';c.font='bold 15px sans-serif';
-  c.fillText('총 사용량 '+s.total+'kWh · 피크 '+s.peak+'kW',cvv.width/2,cvv.height-20);
-  c.font='11px sans-serif';c.textAlign='left';
-  for(var q=0;q<4;q++){
-    c.fillStyle=LOADS[q][2];c.fillRect(L+q*92,24,11,11);
-    c.fillStyle='#1d2433';c.fillText(LOADS[q][3],L+q*92+15,34);
+  if(hour!==null)KLCD(c,303,34,35,18,hour+'시',12.5);
+}
+function scene(c,W,H,prog){
+  var p=profile(),s=stats(),st=starts(),i,k,ran=prog>0,n=p.length;
+  c.fillStyle='#F4F8FD';c.fillRect(0,0,W,H);
+  var fin=prog>=1,at=fin?s.peakH-6:ran?Math.min(n-1,Math.floor(prog*n)):-1,hh=at+6;
+  school(c,LOADS.map(function(q,j){return at>=0&&hh>=st[j]&&hh<st[j]+q[1];}),at>=0?hh:null);
+  var L=57,R=331,bw=(R-L)/n,T=228,B=360,mx=120;
+  function X(h){return L+(h-6)*bw;}function Y(v){return B-v/mx*(B-T);}
+  KB(c,5,114,330,300,12,'#FFFFFF','#C7D8EE',1.4);
+  c.strokeStyle='#E6EDF6';c.lineWidth=1;for(i=6;i<=21;i++){c.beginPath();c.moveTo(X(i),121);c.lineTo(X(i),203);c.moveTo(X(i),T);c.lineTo(X(i),B);c.stroke();}
+  for(i=0;i<4;i++){
+    var y=122+i*20.5,on=LOADS[i][1];KFIT(c,LOADS[i][3],L-5,y+13,12.5,'#3B4652','right',true,48);
+    KB(c,X(st[i]),y+1,bw*on,16.5,4,LOADS[i][2],'rgba(40,50,70,.35)',0.8);c.fillStyle='rgba(255,255,255,.25)';c.fillRect(X(st[i])+2,y+2.5,bw*on-4,5);
+    KT(c,LOADS[i][0]+'kW',X(st[i])+bw*on/2,y+14,12,'#FFFFFF','center',true,'rgba(30,45,70,.6)');
   }
+  KT(c,'합친 전력',11,220,12.5,'#1D2433','left',true);
+  if(fin)KT(c,'피크 '+s.peak+'kW ('+s.peakH+'시)',R,220,13.5,'#B3384A','right',true);else KT(c,ran?'재는 중':'가장 높은 곳은 몇 시일까요?',R,220,12.5,'#64748B','right');
+  c.strokeStyle='#DCE5F2';c.lineWidth=1;for(k=0;k<=mx;k+=30){c.beginPath();c.moveTo(L,Y(k));c.lineTo(R,Y(k));c.stroke();KT(c,k+(k===mx?'kW':''),L-5,Y(k)+4.5,12,'#64748B','right');}
+  if(ran)for(i=0;i<=at||(fin&&i<n);i++){
+    if(i>=n)break;var acc=0;
+    for(k=0;k<4;k++){if(!(p[i].h>=st[k]&&p[i].h<st[k]+LOADS[k][1]))continue;var y1=Y(acc),h1=LOADS[k][0]/mx*(B-T);c.fillStyle=LOADS[k][2];c.fillRect(X(p[i].h)+1.2,y1-h1,bw-2.4,h1);c.fillStyle='rgba(255,255,255,.22)';c.fillRect(X(p[i].h)+1.2,y1-h1,(bw-2.4)*0.35,h1);acc+=LOADS[k][0];}
+  }
+  c.strokeStyle='#64748B';c.lineWidth=1.6;c.beginPath();c.moveTo(L,T-4);c.lineTo(L,B);c.lineTo(R,B);c.stroke();
+  for(i=6;i<=20;i+=2)KT(c,i+(i===6||i===20?'시':''),X(i)+(i===6?3:0),B+16,12,'#4A5868','center');
+  if(fin){KDASH(c,L,Y(s.peak),R,Y(s.peak),'#B3384A',1.8);KT(c,'총 사용량 '+s.total+'kWh · 피크 '+s.peak+'kW',W/2,B+41,15,'#1D2433','center',true);}
+  else KT(c,'막대 자리가 설비를 켜 두는 시간이에요',W/2,B+40,13,'#53617A','center');
+  if(ran&&!fin){c.strokeStyle='#2F6DF0';c.lineWidth=2;c.beginPath();c.moveTo(X(hh+1),120);c.lineTo(X(hh+1),204);c.stroke();}
+}
+/* 장면은 340 너비로 그리고 캔버스 크기에 맞춰 키운다. q: 0 = 누르기 전(조건만 보임), 0~1 = 진행 중, 1 = 결과 */
+var FIRST=null,LQ=0;
+function draw(q){
+  if(q>0&&FIRST===null)FIRST=out.innerHTML;
+  if(!q&&LQ>0)out.innerHTML=FIRST;   /* 조건을 바꾸면 지난 결과 글을 지운다 */
+  LQ=q;
+  c.clearRect(0,0,cvv.width,cvv.height);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,q);c.restore();
 }
 return {
   columns:['냉난방','급식','컴퓨터','조명','피크(kW)','피크 시각','총량(kWh)'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
     out.innerHTML='가동 시작 시각을 옮기고 <b>하루 돌려보기</b>를 눌러 피크가 어떻게 변하는지 보세요.';},
   run:function(done){
-    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/24,1));
-      if(t>=24){clearInterval(iv);var s=stats();
+    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/45,1));
+      if(t>=45){clearInterval(iv);var s=stats();
         out.innerHTML='피크 <b>'+s.peak+'kW</b>('+s.peakH+'시) · 총량 <b>'+s.total+'kWh</b>. 총량은 그대로인데 피크만 바뀌었나요?';
         done();}},30);
   },

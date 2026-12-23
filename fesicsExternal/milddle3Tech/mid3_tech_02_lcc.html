@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>누적 비용 곡선</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1344"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -142,67 +142,179 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 두 마디 팔다리의 가운데 관절 자리 */
+function KIK(a, b, l, sd){ var dx = b[0] - a[0], dy = b[1] - a[1], d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy)); if (d > 2 * l) l = d / 2 + 0.01; var t = Math.atan2(dy, dx) + sd * Math.acos(Math.min(1, d / 2 / l)); return [a[0] + l * Math.cos(t), a[1] + l * Math.sin(t)]; }
+function KLIMB(c, P, w, col, ln){ c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(P[0][0], P[0][1]); c.quadraticCurveTo(P[1][0], P[1][1], (P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2); c.lineTo(P[2][0], P[2][1]); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.6; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.lineCap = 'butt'; }
+/* 사람: (x, y) = 두 발 사이 바닥, h = 키. 몸은 키를 100 으로 본 자리(발 0, 허리 -36, 어깨 -62, 머리 -82).
+   o: i 살빛·머리빛, hair 0 짧은 1 단발 2 양갈래 3 쪽머리 4 곱슬 5 묶음, shirt, pants, skirt, lh·rh 손 자리, lf·rf 발 자리,
+   lean 어깨 기울기, dn 몸 낮춤, look 보는 쪽(-1~1), mood 표정, bk 몸 뒤로 가는 팔, bust 다리 안 그림, hs 머리 크기, helm 안전모 빛, glove 장갑 빛 */
+function KMAN(c, x, y, h, o){
+  var s = h / 100, i = o.i || 0, SK = ['#F8D8BC', '#F3CDA9', '#EABF98', '#FBE0CA', '#E0B088'][i % 5], HR = o.hcol || ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'][i % 5], ln = 'rgba(110,70,45,.45)', cl = 'rgba(40,50,70,.35)';
+  var le = o.lean || 0, dn = o.dn || 0, lk = o.look || 0, hs = o.hs || 1, sy = -62 + dn, hy = -36 + dn, hipx = o.hip || 0, shirt = o.shirt || '#4F86C6', pants = o.pants || '#46597A';
+  c.save(); c.translate(x, y); c.scale(s, s); c.lineJoin = 'round';
+  function leg(sd){ var ft = (sd < 0 ? o.lf : o.rf) || [sd * 6, 0], a = [hipx + sd * 4.6, hy], b = [ft[0], ft[1] - 4], k = KIK(a, b, 16.6, o.kn ? o.kn : -sd);
+    if (o.skirt || o.shorts){ KLIMB(c, [a, k, b], 6, SK, ln); KLIMB(c, [[(k[0] + b[0] * 2) / 3, (k[1] + b[1] * 2) / 3], [b[0], b[1] - 2], b], 6.4, '#FFFFFF', cl); if (!o.skirt) KLIMB(c, [a, [(a[0] + k[0]) / 2, (a[1] + k[1]) / 2], [(a[0] + k[0] * 2) / 3, (a[1] + k[1] * 2) / 3]], 9.5, pants, cl); }
+    else KLIMB(c, [a, k, b], 8.4, pants, cl);
+    var dir = lk ? (lk > 0 ? 1 : -1) : sd; KB(c, ft[0] - 5 + dir * 1.6, ft[1] - 5, 11, 5, 2.4, o.shoe || '#C9584E', 'rgba(60,30,30,.4)', 0.7); c.fillStyle = '#fff'; c.fillRect(ft[0] - 4.4 + dir * 1.6, ft[1] - 1.4, 9.8, 1.2); }
+  function arm(sd){ var hd = (sd < 0 ? o.lh : o.rh) || [le * 0.6 + sd * 15, sy + 27], a = [le + sd * 9.4, sy + 3.5], up = hd[1] < a[1] - 3 ? -1 : 1, k = KIK(a, hd, 14.4, (sd < 0 ? o.le : o.re) || (sd < 0 ? up : -up));
+    KLIMB(c, [a, k, hd], 5.6, SK, ln); var m = o.long ? [(k[0] + hd[0] * 2) / 3, (k[1] + hd[1] * 2) / 3] : [(a[0] + k[0] * 2.4) / 3.4, (a[1] + k[1] * 2.4) / 3.4];
+    if (o.long) KLIMB(c, [a, k, m], 7.6, shirt, cl); else KLIMB(c, [a, [(a[0] + m[0]) / 2, (a[1] + m[1]) / 2], m], 8, shirt, cl);
+    var t = Math.atan2(hd[1] - k[1], hd[0] - k[0]); c.save(); c.translate(hd[0], hd[1]); c.rotate(t); var HC = o.glove || SK; KE(c, 1.3, -3 * sd * up, 2.6, 1.3, HC, ln, 0.6, -0.5 * sd * up); KE(c, 1, 0, 4, 3.4, HC, ln, 0.7); c.strokeStyle = ln; c.lineWidth = 0.6; c.beginPath(); c.moveTo(2.4, -1.1); c.lineTo(4.8, -1.1); c.moveTo(2.4, 1.1); c.lineTo(4.8, 1.1); c.stroke(); c.restore(); }
+  if (!o.bust){ leg(-1); leg(1); }
+  var bk = o.bk || ''; if (bk.indexOf('l') >= 0) arm(-1); if (bk.indexOf('r') >= 0) arm(1);
+  c.fillStyle = SK; c.fillRect(le - 3, sy - 6, 6, 8);
+  c.beginPath(); c.moveTo(le - 5, sy - 1.5); c.quadraticCurveTo(le - 12.4, sy, le - 12.4, sy + 6); c.lineTo(hipx - 10, hy + 3); c.quadraticCurveTo(hipx, hy + 5, hipx + 10, hy + 3); c.lineTo(le + 12.4, sy + 6); c.quadraticCurveTo(le + 12.4, sy, le + 5, sy - 1.5); c.quadraticCurveTo(le, sy + 3, le - 5, sy - 1.5); c.closePath(); KP(c, shirt, cl, 0.9);
+  c.save(); c.clip(); c.fillStyle = 'rgba(255,255,255,.2)'; c.fillRect(le - 12, sy - 4, 6, 40); c.fillStyle = 'rgba(30,40,70,.1)'; c.fillRect(le + 6, sy - 4, 8, 40); if (o.stripe){ c.fillStyle = o.stripe; for (var q = 0; q < 3; q++) c.fillRect(le - 14, sy + 7 + q * 7, 30, 2.6); } c.restore();
+  if (o.skirt) KPOLY(c, [[hipx - 9.6, hy - 1], [hipx + 9.6, hy - 1], [hipx + 15, hy + 15], [hipx - 15, hy + 15]], o.skirt, cl, 0.9);
+  if (o.apron){ KPOLY(c, [[le - 6, sy + 6], [le + 6, sy + 6], [hipx + 9, hy - 8], [hipx + 10, hy + 14], [hipx - 10, hy + 14], [hipx - 9, hy - 8]], o.apron, cl, 0.8); c.strokeStyle = o.apron; c.lineWidth = 1.6; c.beginPath(); c.moveTo(le - 6, sy + 6); c.lineTo(le - 5, sy); c.moveTo(le + 6, sy + 6); c.lineTo(le + 5, sy); c.stroke(); }
+  if (o.vest){ KPOLY(c, [[le - 10, sy + 1], [le - 4, sy + 1], [le - 2, sy + 12], [le + 2, sy + 12], [le + 4, sy + 1], [le + 10, sy + 1], [hipx + 9.5, hy + 1], [hipx - 9.5, hy + 1]], o.vest, cl, 0.8); }
+  /* 머리 */
+  c.save(); c.translate(le * 1.3 + (o.hx || 0), sy - 4.5); c.rotate(o.tilt || 0); c.scale(hs, hs); c.translate(0, -15.5);
+  var hair = o.hair || 0, fx = lk * 4;
+  if (hair === 1) KB(c, -16 - lk, -13, 32, 29, 11, HR); if (hair === 2){ KE(c, -17 - lk, 5, 4.6, 9, HR, null, 0, 0.25); KE(c, 17 - lk, 5, 4.6, 9, HR, null, 0, -0.25); KE(c, -15 - lk, -3, 2, 2, '#E5677A'); KE(c, 15 - lk, -3, 2, 2, '#E5677A'); }
+  if (hair === 3) KE(c, -lk * 6, -17, 7, 6, HR, 'rgba(90,90,100,.4)', 0.8); if (hair === 5) KE(c, -(lk || 1) * 16, 0, 4.4, 11, HR, null, 0, (lk || 1) * 0.35);
+  if (lk < 0.6) KE(c, 13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6); if (lk > -0.6) KE(c, -13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6);
+  KE(c, 0, 0, 13.6, 14.6, SK, ln, 0.7);
+  if (hair === 4){ for (var g = 0; g < 9; g++){ var ga = Math.PI * (1 + g / 8); KE(c, 12.6 * Math.cos(ga), -2 + 12.6 * Math.sin(ga), 4.6, 4.6, HR); } KE(c, 0, -10, 11, 5, HR); }
+  else { var hR = lk >= 0.6 ? [13, -5.4] : [14.6, 1], hL = lk <= -0.6 ? [-13, -5.4] : [-14.6, 1]; c.beginPath(); c.moveTo(hL[0], hL[1]); c.bezierCurveTo(-17, -19, 17, -19, hR[0], hR[1]); c.quadraticCurveTo(Math.min(13 + fx * 0.3, 12.6), -6, Math.min(9 + fx, 11), -8); if (hair === 3){ c.quadraticCurveTo(fx, -13, -9 + fx, -8); } else { c.quadraticCurveTo(4 + fx, -5, 1 + fx, -8.6); c.quadraticCurveTo(-4 + fx, -4.6, -9 + fx, -7); } c.quadraticCurveTo(Math.max(-13 + fx * 0.3, -12.6), -6, hL[0], hL[1]); c.closePath(); KP(c, HR); c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 1.6; c.beginPath(); c.arc(-1, -1, 12, -2.3, -1.5); c.stroke(); }
+  if (o.helm){ c.beginPath(); c.moveTo(-15.4, -4.6); c.bezierCurveTo(-16.5, -24, 16.5, -24, 15.4, -4.6); c.closePath(); KP(c, o.helm, 'rgba(90,70,20,.55)', 0.9); KB(c, -17 + lk * 2.4, -6.4, 34, 3.6, 1.8, o.helm, 'rgba(90,70,20,.55)', 0.8); c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 2; c.beginPath(); c.arc(-2, -5, 11.5, -2.5, -1.7); c.stroke(); }
+  var m = o.mood || 'smile', E = '#2A2F3A', ey = 1.2, a1 = fx - 5.2, a2 = fx + 5.2;
+  c.lineCap = 'round'; c.strokeStyle = E; c.lineWidth = 1.3;
+  if (m === 'laugh' || m === 'sleep'){ var u = m === 'laugh'; [a1, a2].forEach(function(e){ c.beginPath(); if (u) c.arc(e, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); else c.arc(e, ey - 1, 2.3, 0.3, Math.PI - 0.3); c.stroke(); }); }
+  else if (m === 'wink'){ KE(c, a1, ey, 1.9, 2.5, E); KE(c, a1 + 0.6, ey - 0.9, 0.7, 0.7, '#fff'); c.beginPath(); c.arc(a2, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); }
+  else { var es = m === 'shock' ? 1.25 : 1; [a1, a2].forEach(function(e){ KE(c, e, ey, 1.9 * es, 2.5 * es, E); KE(c, e + 0.6 + lk * 0.4, ey - 0.9, 0.75, 0.75, '#fff'); }); }
+  c.strokeStyle = o.hair === 3 ? '#8B8F98' : HR; c.lineWidth = 1.1; var b1 = m === 'sad' || m === 'tired' ? 1.4 : m === 'cross' ? -1.4 : 0; c.beginPath(); c.moveTo(a1 - 2.4, ey - 5.2 + b1); c.lineTo(a1 + 2, ey - 5.2 - b1); c.moveTo(a2 + 2.4, ey - 5.2 + b1); c.lineTo(a2 - 2, ey - 5.2 - b1); c.stroke();
+  c.save(); c.beginPath(); c.ellipse(0, 0, 13.4, 14.4, 0, 0, Math.PI * 2); c.clip(); KE(c, fx - 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); KE(c, fx + 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); c.restore();
+  c.strokeStyle = 'rgba(160,95,60,.6)'; c.lineWidth = 0.9; c.beginPath(); c.arc(fx + lk * 0.8, 3.6, 1.1, 0.2, Math.PI - 0.2); c.stroke();
+  c.strokeStyle = '#A8453A'; c.lineWidth = 1.3; c.beginPath();
+  if (m === 'laugh'){ c.arc(fx, 6.8, 3.9, 0, Math.PI); c.closePath(); c.fillStyle = '#B9483F'; c.fill(); KE(c, fx, 9.4, 1.9, 1, '#EE8D86'); }
+  else if (m === 'talk') KE(c, fx, 8.4, 2.6, 2.3, '#A8403A'); else if (m === 'shock') KE(c, fx, 8.8, 2.6, 3.4, '#A8403A');
+  else { if (m === 'sad' || m === 'cross' || m === 'tired') c.arc(fx, 11.4, 3.2, Math.PI * 1.2, Math.PI * 1.8); else if (m === 'flat') { c.moveTo(fx - 2.6, 8.4); c.lineTo(fx + 2.6, 8.4); } else c.arc(fx, 5.6, 3.9, 0.35, Math.PI - 0.35); c.stroke(); }
+  if (m === 'tired'){ c.beginPath(); c.moveTo(fx + 12, -7); c.quadraticCurveTo(fx + 15.5, -1.5, fx + 12, -1); c.quadraticCurveTo(fx + 8.8, -1.5, fx + 12, -7); KP(c, '#7CC1EA', '#4A8FBF', 0.6); }
+  if (o.hair === 3){ c.strokeStyle = 'rgba(150,95,70,.5)'; c.lineWidth = 0.7; c.beginPath(); c.arc(a1 - 2.5, 3, 3.4, 0.4, 1.3); c.moveTo(a2 + 3, 6); c.arc(a2 + 2.5, 3, 3.4, 1.8, 2.7); c.stroke(); }
+  if (o.glass){ c.strokeStyle = '#5A6478'; c.lineWidth = 1; c.beginPath(); c.arc(a1, ey, 4.1, 0, 7); c.moveTo(a2 + 4.1, ey); c.arc(a2, ey, 4.1, 0, 7); c.moveTo(a1 + 4.1, ey - 0.6); c.lineTo(a2 - 4.1, ey - 0.6); c.stroke(); }
+  c.lineCap = 'butt'; c.restore();
+  if (bk.indexOf('l') < 0) arm(-1); if (bk.indexOf('r') < 0) arm(1);
+  c.restore();
+}
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 칸 너비를 넘으면 글씨를 줄여 쓴다 */
+function KFIT(c, s, x, y, sz, col, al, b, mw, halo){ var w = KW(c, s, sz, b); KT(c, s, x, y, w > mw ? sz * mw / w : sz, col, al, b, halo); }
+/* 흰 바탕 이름표 */
+function KTG(c, s, x, y, col, al, sz, bg){ sz = sz || 13; var w = KW(c, s, sz, true) + 10, x0 = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, x0, y - sz - 1, w, sz + 7, 5, bg || 'rgba(255,255,255,.92)', 'rgba(90,107,122,.35)', 0.8); KT(c, s, x0 + 5, y, sz, col || '#1E2833', 'left', true); return w; }
+/* 윤이 나는 점 */
+function KDOT(c, x, y, r, col){ KE(c, x, y, r + 1.8, r + 1.8, '#FFFFFF'); KE(c, x, y, r, r, col, 'rgba(30,40,51,.45)', 0.8); KE(c, x - r * 0.3, y - r * 0.35, r * 0.3, r * 0.25, 'rgba(255,255,255,.8)'); }
+/* 점선 */
+function KDASH(c, x1, y1, x2, y2, col, lw){ c.save(); c.strokeStyle = col; c.lineWidth = lw || 1.5; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+/* 소수 끝의 0 을 뺀 수 */
+function KTR(v, d){ return Number(v.toFixed(d)).toLocaleString('ko-KR', { maximumFractionDigits: d }); }
+
 var LAB=(function(){
 var out,c,cvv;
 var cst=document.getElementById('cst'),dsn=document.getElementById('dsn'),mnt=document.getElementById('mnt'),yr=document.getElementById('yr'),dem=document.getElementById('dem');
-function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(1);};}
+function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(0);};}
 u('vC',cst);u('vD',dsn);u('vM',mnt,function(v){return Number(v).toFixed(1);});u('vY',yr);u('vR',dem);
 function calc(){
   var C=Number(cst.value),D=C*Number(dsn.value)/100,M=C*Number(mnt.value)/100,Y=Number(yr.value),R=C*Number(dem.value)/100;
   var mt=M*Y;
   return {C:C,D:D,M:M,Y:Y,R:R,mt:mt,total:C+D+mt+R};
 }
-function draw(prog){
-  var v=calc();
+var CL={d:'#9A7CD8',c:'#7C8CA3',m:'#2F6DF0',r:'#E05C6E'};
+function eok(v){return KTR(v,v<1?3:v<10?2:1)+'억';}
+/* 건물: 층수 n, 바닥 가운데 (x, y) */
+function bld(c,x,y,n,wd,fh,wall,old){
+  var h=n*fh,i,j;KB(c,x-wd/2,y-h,wd,h,1,wall,'#6B7886',1);
+  for(i=0;i<n;i++)for(j=0;j<3;j++){KB(c,x-wd/2+wd*(0.12+j*0.29),y-h+i*fh+fh*0.22,wd*0.19,fh*0.5,0.5,old?'#A9BBC9':'#9BD0F0','#5C6B7A',0.6);}
+}
+function card(c,i,v,on){
+  var x=6.5+i*82.2,w=79,y=6,h=108,col=[CL.d,CL.c,CL.m,CL.r][i],fl=Math.max(1,Math.min(5,Math.ceil(v.C/40))),g=y+76;
+  KB(c,x+1,y+2.5,w,h,9,'rgba(50,70,110,.14)');KB(c,x,y,w,h,9,'#FFFFFF',on?col:'#C7D8EE',on?2.6:1.2);
+  c.save();KRR(c,x+1,y+1,w-2,75,8);c.clip();c.fillStyle=KG(c,0,y,0,g,['#DCEBF7','#F7FBFE']);c.fillRect(x,y,w,76);
+  if(i!==0){c.fillStyle='#C9B79A';c.fillRect(x,g-6,w,6);}
+  var m=x+w/2;
+  if(i===0){
+    c.fillStyle='#E6D3B3';c.fillRect(x,g-14,w,14);c.save();c.translate(m,g-32);c.rotate(-0.05);KB(c,-31,-19,62,40,2,KG(c,0,-19,0,21,['#4F86D9','#2C5BAA']),'#1D3F78',1);c.strokeStyle='rgba(255,255,255,.28)';c.lineWidth=0.6;for(var k=1;k<8;k++){c.beginPath();c.moveTo(-31+k*7.7,-19);c.lineTo(-31+k*7.7,21);c.stroke();}
+    c.strokeStyle='#FFFFFF';c.lineWidth=1.3;c.strokeRect(-14,-11,24,26);c.beginPath();c.moveTo(-14,-2.5);c.lineTo(10,-2.5);c.moveTo(-14,6);c.lineTo(10,6);c.moveTo(-2,-11);c.lineTo(-2,15);c.stroke();c.restore();
+    c.save();c.translate(m+20,g-26);c.rotate(-0.8);KPOLY(c,[[0,0],[5,-2.2],[5,2.2]],'#F3D8B0','#8A6A42',0.6);KB(c,5,-2.4,19,4.8,0.5,'#F7C548','#8A6414',0.7);c.restore();KB(c,m-32,g-9,34,5,0.6,'#F7D774','#8A6414',0.7);
+  }else if(i===1){
+    bld(c,m-8,g-6,fl,30,10,KG(c,m-23,0,m+7,0,['#D7DEE5','#F4F7FA']));c.strokeStyle='#C98A3A';c.lineWidth=1;for(var s=0;s<4;s++){c.beginPath();c.moveTo(m-27+s*13,g-6);c.lineTo(m-27+s*13,g-9-fl*10);c.stroke();}for(s=0;s<=fl;s++){c.beginPath();c.moveTo(m-28,g-7-s*10);c.lineTo(m+13,g-7-s*10);c.stroke();}
+    c.strokeStyle='#E0A02B';c.lineWidth=2.2;c.beginPath();c.moveTo(m+25,g-6);c.lineTo(m+25,g-68);c.moveTo(m+34,g-62);c.lineTo(m-26,g-62);c.moveTo(m+25,g-68);c.lineTo(m-10,g-62);c.stroke();c.strokeStyle='#5C6B7A';c.lineWidth=1;c.beginPath();c.moveTo(m-20,g-62);c.lineTo(m-20,g-52+(5-fl)*0);c.stroke();
+    KE(c,m-20,g-6,6,1.4,'rgba(30,40,51,.2)');
+  }else if(i===2){
+    bld(c,m-13,g-6,fl,30,10,KG(c,m-28,0,m+2,0,['#E9DDC4','#FBF3E2']));KMAN(c,m+20,g-3,46,{i:4,hair:0,helm:'#F7C548',vest:'#F0903A',shirt:'#5E8CB0',long:true,look:-0.4,lh:[-19,-50],rh:[14,-38]});
+    c.save();c.translate(m+11.5,g-27);c.rotate(-0.5);KB(c,-1.4,-9,2.8,12,1,'#AEBAC5','#43535F',0.7);c.beginPath();c.arc(0,-11,3.6,-0.9,Math.PI+0.9);c.strokeStyle='#7D909F';c.lineWidth=2.2;c.stroke();c.restore();
+  }else{
+    KPOLY(c,[[x+7,g-6],[x+7,g-9-fl*9],[x+15,g-4-fl*9],[x+19,g-10-fl*8],[x+27,g-fl*6-4],[x+31,g-6]],KG(c,x+7,0,x+31,0,['#D3C8B4','#B5A88F']),'#6B7886',1);for(s=0;s<fl;s++)KB(c,x+10,g-14-s*8,6,4.6,0.4,'#8FA2B1','#5C6B7A',0.6);
+    [[x+31,3],[x+36,2.4],[x+27,2]].forEach(function(q){KPOLY(c,[[q[0]-q[1],g-5],[q[0]-q[1]*0.4,g-5-q[1]*1.6],[q[0]+q[1],g-5]],'#A89A80','#6B5E48',0.6);});
+    KB(c,x+44,g-10,29,7,3.5,'#43505C','#1E2833',0.9);[49,56,63,69].forEach(function(q){KE(c,x+q,g-6.5,2,2,'#AEBAC5');});KB(c,x+50,g-27,20,17,2,KG(c,0,g-27,0,g-10,['#FFCB52','#E39A22']),'#8A6414',0.9);KB(c,x+53,g-24.5,8,8,1,'#CFE9F7','#8A6414',0.7);
+    c.strokeStyle='#E39A22';c.lineWidth=3.4;c.lineJoin='round';c.beginPath();c.moveTo(x+52,g-20);c.lineTo(x+44,g-46);c.lineTo(x+32,g-38);c.stroke();KPOLY(c,[[x+32,g-40],[x+36,g-32],[x+29,g-28],[x+27,g-35]],'#5C6B7A','#2F3942',0.8);
+  }
+  c.restore();
+  KT(c,['설계비','시공비','유지관리비','철거비'][i],m,y+88.5,12.5,col===CL.c?'#53617A':col,'center',true);
+  KFIT(c,i===2?'해마다 '+eok(v.M):eok([v.D,v.C,0,v.R][i]),m,y+103.5,12.5,'#1D2433','center',true,w-6);
+}
+function scene(c,W,H,prog){
+  var v=calc(),fin=prog>=1,ran=prog>0,i,years=v.Y*prog,base=v.D+v.C;
+  c.fillStyle='#F4F8FD';c.fillRect(0,0,W,H);
+  for(i=0;i<4;i++)card(c,i,v,fin?i===3:ran?i===2:false);
+  /* 누적 곡선 */
+  KB(c,7,118,326,228,12,'#FFFFFF','#C7D8EE',1.4);
+  var st=[1,2,5,10,20,50,100,200,300].filter(function(q){return q*5>=v.total;})[0],mx=st*5,L=58,R=319,T=146,B=320,k;
+  function Y(q){return B-q/mx*(B-T);}function X(q){return L+14+(q/v.Y)*(R-L-18);}
+  KT(c,'쌓인 비용(억 원)',16,136,12.5,'#1D2433','left',true);
+  c.lineWidth=1;for(i=0;i<=5;i++){c.strokeStyle='#E3E9F1';c.beginPath();c.moveTo(L,Y(i*st));c.lineTo(R,Y(i*st));c.stroke();KT(c,(i*st).toLocaleString(),L-6,Y(i*st)+4.5,12,'#64748B','right');}
+  var ys=Math.max(10,Math.round(v.Y/4/5)*5);for(k=0;k<=v.Y;k+=ys)KT(c,k+(k===0||k+ys>v.Y?'년':''),X(k),B+17,12,'#4A5868','center');
+  c.fillStyle=KG(c,L,0,L+14,0,['#B79DEA','#8766CC']);c.fillRect(L,Y(v.D),14,B-Y(v.D));c.fillStyle=KG(c,L,0,L+14,0,['#A9B6C6','#7C8CA3']);c.fillRect(L,Y(base),14,Y(v.D)-Y(base));
+  if(ran){
+    c.beginPath();c.moveTo(X(0),B);c.lineTo(X(0),Y(base));c.lineTo(X(years),Y(base+v.M*years));c.lineTo(X(years),Y(base));c.lineTo(X(0),Y(base));c.closePath();c.fillStyle='rgba(47,109,240,.16)';c.fill();
+    KDASH(c,X(0),Y(base),X(years),Y(base),'#7C8CA3',1.2);
+    c.strokeStyle=CL.m;c.lineWidth=3.4;c.lineCap='round';c.beginPath();c.moveTo(X(0),Y(base));c.lineTo(X(years),Y(base+v.M*years));c.stroke();c.lineCap='butt';KDOT(c,X(years),Y(base+v.M*years),4,CL.m);
+    KTG(c,Math.floor(years+1e-9)+'년째',322,137,'#1D55CC','right',12.5);
+    var cr=v.C/v.M;if(fin&&cr<=v.Y+1e-9){KDASH(c,X(cr),Y(base+v.C),X(cr),B,'#F0903A',1.6);KDOT(c,X(cr),Y(base+v.C),4,'#F0903A');}
+    if(fin){c.strokeStyle=CL.r;c.lineWidth=6;c.beginPath();c.moveTo(X(v.Y),Y(base+v.mt));c.lineTo(X(v.Y),Y(v.total));c.stroke();}
+  }
+  c.strokeStyle='#64748B';c.lineWidth=1.6;c.beginPath();c.moveTo(L,T-4);c.lineTo(L,B);c.lineTo(R,B);c.stroke();
+  /* 전체 몫 */
+  KINFO(c,7,353,326,88);
+  if(fin){
+    KT(c,'총 '+v.total.toFixed(1)+'억 · 유지관리가 '+(v.mt/v.total*100).toFixed(0)+'%',W/2,374,16,'#1D2433','center',true);
+    var x=19;[[v.D,CL.d],[v.C,CL.c],[v.mt,CL.m],[v.R,CL.r]].forEach(function(q){var ww=302*q[0]/v.total;c.fillStyle=q[1];c.fillRect(x,383,ww,17);x+=ww;});c.fillStyle='rgba(255,255,255,.22)';c.fillRect(19,383,302,6);c.strokeStyle='#53617A';c.lineWidth=1;c.strokeRect(19,383,302,17);
+    var pr=Math.abs(cr-Math.round(cr))>1e-9?'약 ':'';
+    KFIT(c,cr>v.Y+1e-9?v.Y+'년 안에는 쌓인 유지관리비가 시공비보다 적음':'쌓인 유지관리비가 시공비를 따라잡는 때: '+pr+cr.toFixed(0)+'년',W/2,418,13,'#3B4652','center',true,304);
+    KT(c,'보라 설계 · 회색 시공 · 파랑 유지관리 · 빨강 철거',W/2,435,12,'#64748B','center');
+  }else{KT(c,ran?'해마다 유지관리비가 쌓이는 중':v.Y+'년을 쓰면 어느 돈이 가장 클까요?',W/2,392,15,'#1D2433','center',true);KT(c,'처음에는 설계비와 시공비만 들어요',W/2,416,13,'#53617A','center');}
+}
+/* 장면은 340 너비로 그리고 캔버스 크기에 맞춰 키운다. q: 0 = 누르기 전(조건만 보임), 0~1 = 진행 중, 1 = 결과 */
+var FIRST=null,LQ=0;
+function draw(q){
+  if(q>0&&FIRST===null)FIRST=out.innerHTML;
+  if(!q&&LQ>0)out.innerHTML=FIRST;   /* 조건을 바꾸면 지난 결과 글을 지운다 */
+  LQ=q;
   c.clearRect(0,0,cvv.width,cvv.height);
-  var L=52,R=cvv.width-18,T=32,B=cvv.height-76;
-  var maxY=v.total*1.05;
-  c.strokeStyle='#e2e9f4';c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='right';
-  for(var g=0;g<=4;g++){
-    var y=B-(g/4)*(B-T);
-    c.beginPath();c.moveTo(L,y);c.lineTo(R,y);c.stroke();
-    c.fillText((maxY*g/4).toFixed(0)+'억',L-5,y+4);
-  }
-  function yOf(val){return B-(val/maxY)*(B-T);}
-  var base=v.D+v.C;
-  c.fillStyle='#9a7cd8';c.fillRect(L,yOf(v.D),16,B-yOf(v.D));
-  c.fillStyle='#8a93a5';c.fillRect(L,yOf(base),16,yOf(v.D)-yOf(base));
-  var years=Math.floor(v.Y*prog);
-  c.strokeStyle='#2f6df0';c.lineWidth=3.5;c.beginPath();
-  for(var i=0;i<=years;i++){
-    var x=L+16+(i/v.Y)*(R-L-16);
-    c.lineTo(x,yOf(base+v.M*i));
-  }
-  c.stroke();
-  if(prog>=1){
-    var xe=R;
-    c.strokeStyle='#e05c6e';c.lineWidth=3.5;
-    c.beginPath();c.moveTo(xe,yOf(base+v.mt));c.lineTo(xe,yOf(v.total));c.stroke();
-  }
-  c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='center';
-  for(var k=0;k<=v.Y;k+=Math.max(10,Math.round(v.Y/4/5)*5)){
-    c.fillText(k+'년',L+16+(k/v.Y)*(R-L-16),B+16);
-  }
-  c.textAlign='left';c.font='12px sans-serif';
-  c.fillStyle='#9a7cd8';c.fillText('설계',L,T-10);
-  c.fillStyle='#8a93a5';c.fillText('시공',L+44,T-10);
-  c.fillStyle='#2f6df0';c.fillText('유지관리 누적',L+96,T-10);
-  c.fillStyle='#e05c6e';c.fillText('철거',L+206,T-10);
-  c.textAlign='center';c.fillStyle='#1d2433';c.font='bold 16px sans-serif';
-  c.fillText('총 '+v.total.toFixed(1)+'억 · 유지관리가 '+(v.mt/v.total*100).toFixed(0)+'%',cvv.width/2,cvv.height-38);
-  c.font='13px sans-serif';c.fillStyle='#53617a';
-  var cross=v.M>0?(v.C/v.M):Infinity;
-  c.fillText(!isFinite(cross)?'유지관리비 없음'
-    : (cross>v.Y ? '분석 기간('+v.Y+'년) 안에는 유지관리 누적이 시공비를 넘지 않음'
-                 : '유지관리 누적이 시공비를 넘는 시점 '+cross.toFixed(0)+'년'),cvv.width/2,cvv.height-16);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,q);c.restore();
 }
 return {
   columns:['시공비','유지율(%)','연수','유지 누적','총비용','유지 비중'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
     out.innerHTML='조건을 정하고 <b>수명만큼 돌리기</b>를 눌러 누적 곡선을 그려 보세요.';},
   run:function(done){
-    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/34,1));
-      if(t>=34){clearInterval(iv);var v=calc();
+    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/50,1));
+      if(t>=50){clearInterval(iv);var v=calc();
         out.innerHTML='총 <b>'+v.total.toFixed(1)+'억</b> 중 유지관리가 <b>'+(v.mt/v.total*100).toFixed(0)+'%</b>입니다.';
         done();}},26);
   },

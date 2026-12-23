@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>회로와 흐르는 전류</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1224"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -141,12 +141,39 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 칸 너비를 넘으면 글씨를 줄여 쓴다 */
+function KFIT(c, s, x, y, sz, col, al, b, mw, halo){ var w = KW(c, s, sz, b); KT(c, s, x, y, w > mw ? sz * mw / w : sz, col, al, b, halo); }
+/* 피복 전선: P = 지나는 점들 */
+function KWIRE(c, P, w, col, ln){ function go(){ c.beginPath(); c.moveTo(P[0][0], P[0][1]); for (var i = 1; i < P.length - 1; i++) c.arcTo(P[i][0], P[i][1], P[i + 1][0], P[i + 1][1], 12); c.lineTo(P[P.length - 1][0], P[P.length - 1][1]); } c.save(); c.lineCap = 'butt'; c.lineJoin = 'round'; go(); c.strokeStyle = ln || 'rgba(30,40,51,.55)'; c.lineWidth = w + 1.6; c.stroke(); c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.translate(0, -w * 0.2); go(); c.strokeStyle = 'rgba(255,255,255,.42)'; c.lineWidth = w * 0.24; c.stroke(); c.restore(); }
+/* 숫자 표시창 */
+function KLCD(c, x, y, w, h, s, sz, col){ KB(c, x, y, w, h, 4, '#22303A', '#0F1A22', 1); KFIT(c, s, x + w / 2, y + h / 2 + (sz || 13) * 0.36, sz || 13, col || '#8DF2B8', 'center', true, w - 8); }
+/* 켜진 등의 둘레 빛 */
+function KGLOW(c, x, y, r, col, a){ if (a <= 0) return; var g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, col); g.addColorStop(1, 'rgba(255,255,255,0)'); c.save(); c.globalAlpha = Math.min(1, a); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); c.restore(); }
+/* 저항기: 가운데 (x, y), 몸 길이 l, 두께 h, 색 띠 */
+function KRB(c, x, y, l, h, B, vt){ c.save(); c.translate(x, y); if (vt) c.rotate(Math.PI / 2); KB(c, -l / 2, -h / 2, l, h, h * 0.42, KG(c, 0, -h / 2, 0, h / 2, ['#F3E2C0', '#E2C592', '#B9935B']), '#7A5C32', 1); B.forEach(function(q, i){ c.fillStyle = q; c.fillRect(-l / 2 + l * (0.2 + i * 0.17) + (i === 3 ? l * 0.07 : 0), -h / 2 + 0.6, l * 0.08, h - 1.2); }); c.fillStyle = 'rgba(255,255,255,.35)'; c.fillRect(-l / 2 + 4, -h / 2 + 1.6, l - 8, h * 0.16); c.restore(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+
 var LAB=(function(){
 var out,c,cvv;
 var vs=document.getElementById('vs'),led=document.getElementById('led'),r=document.getElementById('r'),im=document.getElementById('im');
-function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(1);};}
+function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(0);};}
 u('vV',vs,function(v){return Number(v).toFixed(1);});u('vR',r);u('vI',im);
-led.onchange=function(){draw(1);};
+led.onchange=function(){draw(0);};
 function calc(){
   var V=Number(vs.value),Vf=Number(led.value),R=Number(r.value),Im=Number(im.value)/1000;
   var dV=V-Vf;
@@ -154,53 +181,72 @@ function calc(){
   var need=(dV<=0)?null:dV/Im;
   return {V:V,Vf:Vf,R:R,dV:dV,I:I,need:need,Im:Im,over:(I>Im),danger:(I>Im*1.2)};   /* 정격 초과(I>Im)와 손상 위험(20% 이상 초과) 구분 */
 }
-function draw(prog){
-  var v=calc();
+var RC=['#1E1E22','#8A4B23','#D8352E','#EE7A22','#F2CB2E','#3C9A4B','#2F6DC8','#8A4FB5','#8C97A3','#FFFFFF'];
+/* 색 띠: 두 자리 수 × 10의 거듭제곱 ± 5% */
+function bands(R){if(R<=0)return null;var e=Math.floor(Math.log(R)/Math.LN10+1e-9)-1,m=Math.round(R/Math.pow(10,e));return [Math.floor(m/10),m%10,e];}
+var LC={'2':['#F2566A','#B3283B','255,70,90'],'2.2':['#5DCB86','#24784A','70,215,130'],'3.2':['#FFFFFF','#8C97A3','255,246,205']};
+function wire(c,P){KWIRE(c,P,4,'#C8463D');}
+function scene(c,W,H,prog){
+  var v=calc(),ran=prog>0,fin=prog>=1,i,k=LC[String(v.Vf)],lit=ran?Math.min(v.I/v.Im,1.8)*prog:0;
+  c.fillStyle=KG(c,0,0,0,262,['#EAF2FA','#F8FBFE']);c.fillRect(0,0,W,262);c.fillStyle=KG(c,0,262,0,H,['#DCE6F1','#EEF3F9']);c.fillRect(0,262,W,H-262);
+  KB(c,8,8,324,246,12,KG(c,0,8,0,254,['#FFFFFF','#F1F5FA']),'#C7D8EE',1.4);
+  c.fillStyle='rgba(120,140,165,.28)';for(var a=0;a<20;a++)for(var b=0;b<14;b++)c.fillRect(24+a*15.4,24+b*16.4,2,2);
+  /* 도선: 전원(왼쪽) → 스위치 → 저항 → LED → 전류계 → 전원 */
+  var T=66,B=222,Lx=58,Rx=274;
+  wire(c,[[Lx,108],[Lx,T],[78,T]]);wire(c,[[118,T],[151,T]]);wire(c,[[219,T],[Rx,T],[Rx,102]]);KWIRE(c,[[Rx,168],[Rx,B],[196,B]],4,'#33404C');KWIRE(c,[[144,B],[Lx,B],[Lx,182]],4,'#33404C');
+  /* 스위치 */
+  KB(c,76,T+4,44,8,2,'#E9EDF1','#7C8792',0.9);c.strokeStyle='#7D909F';c.lineWidth=4;c.lineCap='round';c.beginPath();c.moveTo(81,T);c.lineTo(ran?115:109,ran?T:T-21);c.stroke();c.lineCap='butt';KE(c,81,T,4,4,'#D9A441','#7A5A1E',0.9);KE(c,115,T,4,4,'#D9A441','#7A5A1E',0.9);KT(c,'스위치',98,T+28,12,'#53617A','center',true);
+  /* 전원 장치 */
+  KB(c,25,108,66,75,6,KG(c,0,108,0,183,['#5C7186','#3A4A5A']),'#22303A',1.2);KT(c,'전원',58,123,12,'#FFFFFF','center',true);KLCD(c,31,128,54,22,v.V.toFixed(1)+' V',15);KE(c,58,109,5,3.4,'#C8463D','#7D221C',0.9);KE(c,58,182,5,3.4,'#2B3540','#0F1A22',0.9);KT(c,'+',72,106,15,'#C8463D','center',true);KT(c,'−',72,198,15,'#33404C','center',true);
+  for(i=0;i<8;i++){c.fillStyle=i<Math.ceil(v.V/1.5)?'#FFD84D':'#22303A';c.fillRect(33+i*6.4,160,4.6,8);}
+  /* 저항 */
+  var bd=bands(v.R);c.strokeStyle='#AEBAC5';c.lineWidth=2.6;c.beginPath();c.moveTo(148,T);c.lineTo(222,T);c.stroke();
+  if(bd)KRB(c,185,T,52,19,[RC[bd[0]],RC[bd[1]],RC[bd[2]],'#C9A23A']);else KRB(c,185,T,52,19,[]);
+  if(!bd){c.fillStyle='#1E1E22';c.fillRect(182.5,T-8.8,5,17.6);}
+  KT(c,'저항 '+v.R.toLocaleString()+' Ω',185,T-19,14,'#1D2433','center',true);
+  /* LED: 긴 다리가 위(+) */
+  var ly=134;
+  var X0=Rx+14;
+  if(lit>0)KGLOW(c,X0,ly,24+lit*20,'rgba('+k[2]+',.95)',0.35+Math.min(0.6,lit*0.4));
+  c.strokeStyle='#AEBAC5';c.lineWidth=2.6;c.lineJoin='round';c.beginPath();c.moveTo(Rx,99);c.lineTo(Rx,ly-7);c.lineTo(X0-12,ly-7);c.moveTo(X0-12,ly+7);c.lineTo(Rx,ly+7);c.lineTo(Rx,171);c.stroke();
+  c.save();c.translate(X0,ly);
+  c.beginPath();c.moveTo(-9,-13);c.lineTo(8,-13);c.bezierCurveTo(25,-13,25,13,8,13);c.lineTo(-9,13);c.closePath();KP(c,KG(c,-9,0,22,0,[k[0],lit>0.05?'#FFFFFF':k[0],k[0]]),k[1],1.4);if(lit<=0.05){c.fillStyle='rgba(120,130,145,.28)';c.fill();}
+  KB(c,-13,-15,5,30,1.5,k[0],k[1],1.2);KPOLY(c,[[-6,-9],[1,-9],[5,-3],[-2,-1],[-6,-3]],'#AEBAC5','#5C6B7A',0.7);KB(c,-6,2,5,8,0.5,'#AEBAC5','#5C6B7A',0.7);KE(c,9,-7,5,2,'rgba(255,255,255,.8)',null,0,0.2);c.restore();
+  KT(c,'LED '+v.Vf.toFixed(1)+' V',Rx-10,ly-6,13,'#1D2433','right',true);KT(c,['적색','녹색','백색'][led.selectedIndex],Rx-10,ly+12,13,'#53617A','right',true);
+  if(lit>0){[-0.5,0,0.5].forEach(function(q){c.strokeStyle=k[1];c.lineWidth=1.6;var r0=26,r1=26+5+lit*6;c.beginPath();c.moveTo(X0+4+Math.cos(q)*r0*0.8,ly+Math.sin(q)*r0);c.lineTo(X0+4+Math.cos(q)*r1*0.8,ly+Math.sin(q)*r1);c.stroke();});}
+  /* 전류계 */
+  KB(c,144,B-21,52,41,6,KG(c,0,B-21,0,B+20,['#F4F7FA','#C5D0DB']),'#5C6B7A',1.2);KLCD(c,148,B-17,44,18,ran?(isFinite(v.I)?(v.I*1000*(fin?1:prog)).toFixed(1):'넘침'):'0.0',13);KT(c,'mA',170,B+14,12,'#1D2433','center',true);
+  if(ran&&v.I>0){[[128,T],[242,T]].forEach(function(q){KPOLY(c,[[q[0]+9,q[1]-13],[q[0],q[1]-18],[q[0],q[1]-8]],'#2F6DF0','#FFFFFF',0.8);});KPOLY(c,[[228,B+14],[237,B+9],[237,B+19]],'#2F6DF0','#FFFFFF',0.8);}
+  /* 전류 눈금: 0~40 mA */
+  KINFO(c,8,264,324,136);var gx=28,gw=284,gy=300;KT(c,'LED에 흐르는 전류',18,283,13,'#1D2433','left',true);KT(c,'정격 '+Math.round(v.Im*1000)+' mA',322,283,13,'#B85F14','right',true);
+  KB(c,gx,gy,gw,13,3,'#EEF3FB','#C3CEDA',0.9);var ix=gx+gw*v.Im*1000/40;c.fillStyle='rgba(224,92,110,.2)';c.fillRect(ix,gy+0.5,gx+gw-ix,12);
+  if(ran&&v.I>0){var f=Math.min(1,v.I*1000/40)*(fin?1:prog);c.fillStyle=v.over?KG(c,0,gy,0,gy+13,['#F08C99','#D9495D']):KG(c,0,gy,0,gy+13,['#8AD0A5','#4FA877']);c.fillRect(gx,gy+0.5,gw*f,12);if(fin&&v.I*1000>40)KPOLY(c,[[gx+gw+8,gy+6.5],[gx+gw-1,gy],[gx+gw-1,gy+13]],'#D9495D');}
+  c.fillStyle='#B85F14';c.fillRect(ix-1.2,gy-5,2.4,21);KPOLY(c,[[ix,gy-3],[ix-4.5,gy-10],[ix+4.5,gy-10]],'#F0903A','#8E4A10',0.8);
+  for(i=0;i<=40;i+=10)KT(c,i+(i===40?'mA':''),gx+gw*i/40-(i===40?6:0),gy+27,12,'#64748B','center');
+  if(fin){
+    var mA=v.I*1000,m=v.dV<=0?['전원 전압이 LED에 필요한 전압보다 높지 않아 켜지지 않습니다','#B3384A']:v.danger?['정격을 크게 넘었습니다. LED가 손상될 수 있습니다','#B3384A']:v.over?['정격을 넘었습니다. 수명이 줄고 손상 위험이 있습니다','#B3384A']:['정격 이내입니다 (필요 저항 약 '+v.need.toFixed(0)+' Ω 이상)','#2F7D55'];
+    KT(c,isFinite(mA)?'전류 '+mA.toFixed(1)+' mA':'전류 과대 (저항 0 Ω)',W/2,349,16,'#1D2433','center',true);
+    KT(c,v.dV>0?'저항이 맡아야 할 전압 '+v.dV.toFixed(1)+' V':'회로에 흐르는 전류가 없어요',W/2,368,13,'#53617A','center');KFIT(c,m[0],W/2,388,13,m[1],'center',true,304);
+  }else{KT(c,ran?'전류가 흐르는 중':'전원을 넣으면 LED가 견딜 수 있을까요?',W/2,358,14.5,'#1D2433','center',true);KT(c,'주황 표시가 LED의 정격 전류예요',W/2,381,13,'#53617A','center');}
+}
+/* 장면은 340 너비로 그리고 캔버스 크기에 맞춰 키운다. q: 0 = 누르기 전(조건만 보임), 0~1 = 진행 중, 1 = 결과 */
+var FIRST=null,LQ=0;
+function draw(q){
+  if(q>0&&FIRST===null)FIRST=out.innerHTML;
+  if(!q&&LQ>0)out.innerHTML=FIRST;   /* 조건을 바꾸면 지난 결과 글을 지운다 */
+  LQ=q;
   c.clearRect(0,0,cvv.width,cvv.height);
-  var L=50,R0=cvv.width-50,top=78,bot=228;
-  c.strokeStyle='#5c6675';c.lineWidth=3;
-  c.beginPath();c.moveTo(L,top);c.lineTo(R0,top);c.lineTo(R0,bot);c.lineTo(L,bot);c.lineTo(L,top);c.stroke();
-  c.fillStyle='#fff';c.fillRect(L-9,140,18,40);
-  c.strokeStyle='#5c6675';c.lineWidth=3;
-  c.beginPath();c.moveTo(L-14,152);c.lineTo(L+14,152);c.moveTo(L-8,162);c.lineTo(L+8,162);c.stroke();
-  c.fillStyle='#1d2433';c.font='bold 12px sans-serif';c.textAlign='right';
-  c.fillText(v.V.toFixed(1)+'V',L-18,162);
-  var rx=cvv.width*0.42;
-  c.fillStyle='#fff';c.fillRect(rx-34,top-11,68,22);
-  c.strokeStyle='#5c6675';c.lineWidth=3;c.strokeRect(rx-34,top-11,68,22);
-  c.fillStyle='#1d2433';c.font='bold 12px sans-serif';c.textAlign='center';
-  c.fillText(v.R+'Ω',rx,top+5);
-  var lx=R0,ly=(top+bot)/2;
-  var bright=Math.min(v.I/v.Im,1.6)*prog;
-  var col=({'2':'#e05c6e','2.2':'#6ab98a','3.2':'#ffffff'})[String(Number(led.value))]||'#e05c6e';
-  if(v.over&&prog>0.7){
-    c.fillStyle='rgba(224,92,110,.25)';c.beginPath();c.arc(lx,ly,44,0,Math.PI*2);c.fill();
-  }
-  c.fillStyle='rgba(255,220,120,'+Math.min(bright*0.5,0.7)+')';
-  c.beginPath();c.arc(lx,ly,34*Math.min(bright,1.3),0,Math.PI*2);c.fill();
-  c.fillStyle=v.I>0?col:'#dfe4ec';
-  c.beginPath();c.arc(lx,ly,15,0,Math.PI*2);c.fill();
-  c.strokeStyle='#5c6675';c.lineWidth=2;c.stroke();
-  var mA=v.I*1000;
-  c.fillStyle='#1d2433';c.font='bold 18px sans-serif';c.textAlign='center';
-  c.fillText(isFinite(mA)?('전류 '+mA.toFixed(1)+' mA'):'전류 과대 (저항 0Ω)',cvv.width/2,bot+48);
-  c.font='13px sans-serif';c.fillStyle='#53617a';
-  c.fillText('저항에 걸리는 전압 '+Math.max(v.dV,0).toFixed(1)+'V',cvv.width/2,bot+70);
-  c.font='bold 13px sans-serif';
-  if(v.dV<=0){c.fillStyle='#b3384a';c.fillText('전원 전압이 LED 순방향전압보다 낮아 켜지지 않습니다',cvv.width/2,bot+94);}
-  else if(v.danger){c.fillStyle='#b3384a';c.fillText('정격을 크게 넘었습니다 — LED가 손상될 수 있습니다',cvv.width/2,bot+94);}
-  else if(v.over){c.fillStyle='#b3384a';c.fillText('정격을 넘었습니다 — 수명이 줄고 손상 위험이 있습니다',cvv.width/2,bot+94);}
-  else{c.fillStyle='#3f8a63';c.fillText('정격 이내입니다 (필요 저항 약 '+v.need.toFixed(0)+'Ω 이상)',cvv.width/2,bot+94);}
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,q);c.restore();
 }
 return {
   columns:['전원(V)','LED Vf','저항(Ω)','전류(mA)','필요 최소 저항','판정'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
     out.innerHTML='전원과 저항을 정하고 <b>전원 넣기</b>를 눌러 전류를 확인해 보세요.';},
   run:function(done){
     var t=0,iv=setInterval(function(){t++;draw(Math.min(t/22,1));
       if(t>=22){clearInterval(iv);var v=calc();
         out.innerHTML=v.dV<=0?'전원 전압이 부족합니다.'
-          :(v.over?'전류 <b>'+(v.I*1000).toFixed(1)+'mA</b> — 정격 '+im.value+'mA를 넘었습니다.'
+          :(!isFinite(v.I)?'저항이 0Ω이라 전류를 정해 줄 것이 없습니다. 전류가 <b>정격을 훨씬 넘어</b> 계산값이 끝없이 커집니다.':v.over?'전류 <b>'+(v.I*1000).toFixed(1)+'mA</b> — 정격 '+im.value+'mA를 넘었습니다.'
                  :'전류 <b>'+(v.I*1000).toFixed(1)+'mA</b> — 정격 이내입니다.');
         done();}},30);
   },

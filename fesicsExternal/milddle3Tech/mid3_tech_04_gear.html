@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>맞물린 두 기어</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1212"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -141,10 +141,37 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 원근 없는 방 벽과 책상: ty = 책상 윗변 */
+function KDESK(c, W, H, ty, wall, wood){ c.fillStyle = KG(c, 0, 0, 0, Math.max(1, ty), wall || ['#EAF4FB', '#F8FBFD']); c.fillRect(0, 0, W, ty); c.fillStyle = KG(c, 0, ty, 0, H, wood || ['#F0D9B4', '#F8EBD3']); c.fillRect(0, ty, W, H - ty);
+  c.strokeStyle = 'rgba(150,105,55,.13)'; c.lineWidth = 1.2; for (var y = ty + 22, j = 0; y < H; y += 27, j++){ c.beginPath(); c.moveTo(0, y); c.bezierCurveTo(W * 0.3, y + (j % 2 ? 6 : -5), W * 0.65, y + (j % 2 ? -5 : 6), W, y); c.stroke(); }
+  if (ty > 0){ c.fillStyle = 'rgba(255,255,255,.6)'; c.fillRect(0, ty, W, 2); c.fillStyle = 'rgba(130,90,45,.35)'; c.fillRect(0, ty - 1.4, W, 1.4); } }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 곧은 화살표(화면 자리) */
+function KARR(c, x1, y1, x2, y2, col, lw, hs){ var a = Math.atan2(y2 - y1, x2 - x1), d = Math.hypot(x2 - x1, y2 - y1), h = Math.min(hs || 9, d); c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - Math.cos(a) * h * 0.8, y2 - Math.sin(a) * h * 0.8); c.stroke(); KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.45), y2 - h * Math.sin(a - 0.45)], [x2 - h * Math.cos(a + 0.45), y2 - h * Math.sin(a + 0.45)]], col); }
+/* 흰 바탕 이름표 */
+function KTG(c, s, x, y, col, al, sz, bg){ sz = sz || 13; var w = KW(c, s, sz, true) + 10, x0 = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, x0, y - sz - 1, w, sz + 7, 5, bg || 'rgba(255,255,255,.92)', 'rgba(90,107,122,.35)', 0.8); KT(c, s, x0 + 5, y, sz, col || '#1E2833', 'left', true); return w; }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+/* 소수 끝의 0 을 뺀 수 */
+function KTR(v, d){ return Number(v.toFixed(d)).toLocaleString('ko-KR', { maximumFractionDigits: d }); }
+
 var LAB=(function(){
-var out,c,cvv,ang=0;
+var out,c,cvv,ang=0;   /* ang = 구동 기어가 돈 각 */
 var a=document.getElementById('a'),b=document.getElementById('b'),n=document.getElementById('n'),t=document.getElementById('t');
-function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw();};}
+function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;change();};}
 u('vA',a);u('vB',b);u('vN',n);u('vT',t,function(v){return Number(v).toFixed(1);});
 function calc(){
   var A=Number(a.value),B=Number(b.value),N=Number(n.value),T=Number(t.value);
@@ -171,40 +198,62 @@ function gear(cx,cy,R,teeth,rot,col){
   c.beginPath();c.moveTo(0,0);c.lineTo(R*0.8,0);c.stroke();
   c.restore();
 }
-function draw(){
-  var v=calc();
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var unit=2.3;
-  var RA=v.A*unit,RB=v.B*unit;
-  var scale=Math.min(1,130/(RA+RB));   /* 큰 기어가 아래 기어비 글자를 덮지 않게 */
-  RA*=scale;RB*=scale;
-  var cy=140;
-  var cxA=cvv.width/2-RB*0.0-RA-4, cxB=cxA+RA+RB+6;
-  var shift=(cvv.width/2)-((cxA+cxB)/2);
-  gear(cxA+shift,cy,RA,v.A,ang,'#2f6df0');
-  gear(cxB+shift,cy,RB,v.B,-ang*(v.A/v.B),'#f0903a');
-  c.fillStyle='#1d2433';c.font='bold 13px sans-serif';c.textAlign='center';
-  /* 기어 이름은 아래쪽 양 끝에 기어 색으로(작은 기어끼리 붙거나 큰 기어가 기어비 줄까지 내려와도 겹치지 않게) */
-  c.font='bold 15px sans-serif';
-  c.textAlign='left';c.fillStyle='#2f6df0';c.fillText('● 구동 '+v.A+'개',12,cvv.height-14);
-  c.textAlign='right';c.fillStyle='#d9761f';c.fillText('종동 '+v.B+'개 ●',cvv.width-12,cvv.height-14);
-  c.textAlign='center';c.fillStyle='#1d2433';
-  c.font='bold 18px sans-serif';
-  c.fillText('기어비 '+v.gr.toFixed(2)+' : 1',cvv.width/2,cvv.height-84);
-  c.font='14px sans-serif';c.fillStyle='#53617a';
-  c.fillText('회전수 '+v.N+' → '+v.n2.toFixed(1)+' rpm',cvv.width/2,cvv.height-60);
-  c.fillText('돌리는 힘 '+v.T.toFixed(2)+' → '+v.t2.toFixed(2)+' N·m',cvv.width/2,cvv.height-38);
-  c.fillStyle=v.gr>1?'#3f8a63':'#b3384a';c.font='bold 13px sans-serif';
-  c.fillText(v.gr>1?'느려지고 힘이 세짐 (감속)':(v.gr<1?'빨라지고 힘이 약해짐 (증속)':'그대로'),cvv.width/2,cvv.height-16);
+var GON=0;   /* 0 = 누르기 전, 0~1 = 도는 중, 1 = 결과 */
+/* 톱니바퀴: 이 i 의 가운데가 rot + i·360°/잇수. m = 모듈 */
+function gear(c,x,y,R,n,rot,C,m){
+  var i,s=2*Math.PI/n,ra=R+m*0.95,rd=R-m*1.15,P=[];
+  c.save();c.translate(x,y);c.rotate(rot);c.beginPath();
+  for(i=0;i<n;i++){var a=i*s;[[-0.36,rd],[-0.25,R],[-0.12,ra],[0.12,ra],[0.25,R],[0.36,rd]].forEach(function(q,j){var t=a+q[0]*s;if(!i&&!j)c.moveTo(Math.cos(t)*q[1],Math.sin(t)*q[1]);else c.lineTo(Math.cos(t)*q[1],Math.sin(t)*q[1]);});}
+  c.closePath();c.lineJoin='round';
+  if(R>26){for(i=0;i<5;i++){var b=i*Math.PI*0.4+Math.PI/5,rr=(rd*0.84+rd*0.34)/2,hr=Math.min(rd*0.19,(rd*0.84-rd*0.34)/2);c.moveTo(Math.cos(b)*rr+hr,Math.sin(b)*rr);c.arc(Math.cos(b)*rr,Math.sin(b)*rr,hr,0,Math.PI*2,true);}}
+  c.fillStyle=KG(c,-R,-R,R,R,C);c.fill('evenodd');c.strokeStyle=C[3]||'#33404C';c.lineWidth=1.1;c.stroke();
+  c.strokeStyle='rgba(255,255,255,.4)';c.lineWidth=1.3;c.beginPath();c.arc(0,0,rd*0.92,0,Math.PI*2);c.stroke();
+  KPOLY(c,[[rd*0.94,0],[rd*0.72,-Math.max(2,rd*0.08)],[rd*0.72,Math.max(2,rd*0.08)]],'#FFFFFF','#33404C',0.7);   /* 도는 것을 보는 표시 */
+  c.restore();
+  var h=Math.max(3.6,Math.min(9,R*0.24));KE(c,x,y,h,h,KG(c,x-h,y-h,x+h,y+h,['#FFFFFF','#AEBAC5','#76848F']),'#33404C',1);KE(c,x,y,h*0.42,h*0.42,'#43505C');
 }
+/* 도는 방향 화살표 */
+function turn(c,x,y,r,dir,col,lw){
+  var a0=-Math.PI*(dir>0?0.95:0.53),a1=-Math.PI*(dir>0?0.47:0.05),e=dir>0?a1:a0;c.strokeStyle=col;c.lineWidth=lw;c.beginPath();c.arc(x,y,r,a0,a1);c.stroke();
+  var X=x+Math.cos(e)*r,Y=y+Math.sin(e)*r,t=e+dir*Math.PI/2,h=5+lw*1.2;KPOLY(c,[[X+Math.cos(t)*h,Y+Math.sin(t)*h],[X+Math.cos(t+Math.PI/2)*h*0.6,Y+Math.sin(t+Math.PI/2)*h*0.6],[X-Math.cos(t+Math.PI/2)*h*0.6,Y-Math.sin(t+Math.PI/2)*h*0.6]],col);
+}
+function draw(){
+  c.clearRect(0,0,cvv.width,cvv.height);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,GON);c.restore();
+}
+function change(){if(GON){GON=0;out.innerHTML='조건이 바뀌었습니다. <b>기어 돌리기</b>를 다시 눌러 보세요.';}ang=0;draw();}
+function scene(c,W,H,q){
+  var v=calc(),fin=q>=1,ran=q>0,i;
+  KDESK(c,W,H,214,['#E3EEF8','#F8FBFE'],['#EBD2A9','#F6E7CC']);
+  var u=Math.min(2.1,70/Math.max(v.A,v.B),146/(v.A+v.B)),RA=v.A*u,RB=v.B*u,m=2*u,cy=108,xA=W/2-RB,xB=xA+RA+RB;
+  /* 받침판과 기둥 */
+  KE(c,W/2,216,154,5,'rgba(90,60,25,.22)');KB(c,18,202,304,13,3,KG(c,0,202,0,215,['#D9DFE5','#97A4B0']),'#5C6B7A',1);
+  [xA,xB].forEach(function(x){KPOLY(c,[[x-5,cy],[x+5,cy],[x+11,202],[x-11,202]],KG(c,x-11,0,x+11,0,['#A9B6C2','#E9EDF1','#8F9AA5']),'#5C6B7A',1);KE(c,x-14,205.5,2,1.2,'#5C6B7A');KE(c,x+14,205.5,2,1.2,'#5C6B7A');});
+  gear(c,xA,cy,RA,v.A,ang,['#8DB4FF','#2F6DF0','#2050B8','#173B8C'],m);
+  gear(c,xB,cy,RB,v.B,Math.PI+Math.PI/v.B-ang*v.A/v.B,['#FFCB94','#F0903A','#C86A17','#8E4A10'],m);
+  /* 화살표: 굵기는 돌리는 힘에 비례하는 몫만큼(가장 굵어도 6) */
+  function lw(t){return 1.8+4.2*Math.min(1,t/5);}
+  turn(c,xA,cy,RA+m+9,1,'#1D55CC',lw(v.T));if(ran)turn(c,xB,cy,RB+m+9,-1,'#B85F14',lw(v.t2));
+  KTG(c,'구동 '+v.A+'개',12,238,'#1D55CC','left',14);KTG(c,'종동 '+v.B+'개',328,238,'#B85F14','right',14);
+  if(ran)KT(c,'느린 화면',W/2,238,12.5,'#7A5B33','center',true);
+  /* 값 */
+  KINFO(c,7,250,326,148);
+  KT(c,fin?'기어비 '+v.gr.toFixed(2)+' : 1':'기어비 = 종동 잇수 ÷ 구동 잇수',W/2,273,fin?17:14,'#1D2433','center',true);
+  [['회전수',v.N+' rpm',fin?KTR(v.n2,1)+' rpm':'? rpm',298],['돌리는 힘',v.T.toFixed(1)+' N·m',fin?v.t2.toFixed(2)+' N·m':'? N·m',326]].forEach(function(r){
+    KT(c,r[0],20,r[3],13.5,'#53617A','left',true);KT(c,r[1],166,r[3],14.5,'#1D55CC','right',true);KARR(c,182,r[3]-5,212,r[3]-5,'#64748B',2.2,9);KT(c,r[2],320,r[3],14.5,fin?'#B85F14':'#7B8AA3','right',true);});
+  c.fillStyle='#E2E9F4';c.fillRect(19,338,302,1.2);
+  if(fin){KT(c,v.gr>1?'느려지고 힘이 세짐 (감속)':v.gr<1?'빨라지고 힘이 약해짐 (증속)':'빠르기는 그대로',W/2,362,15,v.gr>1?'#2F7D55':v.gr<1?'#B3384A':'#3B4652','center',true);KT(c,'맞물린 곳의 마찰로 힘을 약 3% 잃어요',W/2,384,12.5,'#64748B','center');}
+  else{KT(c,ran?'이가 하나씩 차례로 맞물려 도는 중':'종동 기어는 더 빨라질까요, 느려질까요?',W/2,362,14,'#1D2433','center',true);KT(c,'화살표가 굵을수록 돌리는 힘이 커요',W/2,384,12.5,'#64748B','center');}
+}
+
 return {
   columns:['구동','종동','기어비','회전수(rpm)','돌리는 힘(N·m)'],
   init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw();
     out.innerHTML='잇수를 정하고 <b>기어 돌리기</b>를 눌러 보세요.';},
   run:function(done){
-    var t0=0,iv=setInterval(function(){t0++;ang+=0.14;draw();
+    var t0=0,dA=Number(n.value)*0.00014,iv=setInterval(function(){t0++;ang+=dA;GON=Math.min(1,t0/60);draw();   /* 도는 빠르기는 회전수에 비례(느린 화면) */
       if(t0>=60){clearInterval(iv);var v=calc();
-        out.innerHTML='기어비 <b>'+v.gr.toFixed(2)+'</b> · 회전수는 '+(v.gr>1?'줄고':'늘고')+' 돌리는 힘은 '+(v.gr>1?'커졌습니다':'작아졌습니다')+'.';
+        out.innerHTML='기어비 <b>'+v.gr.toFixed(2)+'</b> · '+(v.gr===1?'회전수는 그대로이고 돌리는 힘은 마찰만큼만 조금 줄었습니다.':'회전수는 '+(v.gr>1?'줄고':'늘고')+' 돌리는 힘은 '+(v.gr>1?'커졌습니다':'작아졌습니다')+'.');
         done();}},40);
   },
   record:function(){

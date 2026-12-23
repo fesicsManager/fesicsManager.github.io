@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>시간에 따른 실내 온도</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1320"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -124,7 +124,7 @@ tbody tr:nth-child(even){background:#fafcff}
             <tbody id="tbody"></tbody>
           </table>
         </div>
-        <div class="note">읽는 법: 방 안이 바깥보다 따뜻할수록 열이 바깥으로 더 빨리 빠져나가고, 히터가 켜져 있는 동안은 열을 채웁니다. 닫힌 제어는 설정 온도 ± 온도 여유 범위에서 히터를 껐다 켭니다. 히터가 너무 약하면 빠져나가는 열을 따라잡지 못해 계속 켜 두어도 설정 온도에 닿지 못하므로, 두 제어의 곡선이 같아집니다.</div>
+        <div class="note">읽는 법: 방 안이 바깥보다 따뜻할수록 열이 바깥으로 더 빨리 빠져나가고, 히터가 켜져 있는 동안은 열을 채웁니다. 닫힌 제어는 설정 온도를 가운데 둔 온도 여유 폭(위아래로 절반씩) 안에서 히터를 껐다 켭니다. 히터가 너무 약하면 빠져나가는 열을 따라잡지 못해 계속 켜 두어도 설정 온도에 닿지 못하므로, 두 제어의 곡선이 같아집니다.</div>
       </div>
     </div>
   </section>
@@ -142,11 +142,99 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 두 마디 팔다리의 가운데 관절 자리 */
+function KIK(a, b, l, sd){ var dx = b[0] - a[0], dy = b[1] - a[1], d = Math.max(0.1, Math.sqrt(dx * dx + dy * dy)); if (d > 2 * l) l = d / 2 + 0.01; var t = Math.atan2(dy, dx) + sd * Math.acos(Math.min(1, d / 2 / l)); return [a[0] + l * Math.cos(t), a[1] + l * Math.sin(t)]; }
+function KLIMB(c, P, w, col, ln){ c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); c.moveTo(P[0][0], P[0][1]); c.quadraticCurveTo(P[1][0], P[1][1], (P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2); c.lineTo(P[2][0], P[2][1]); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.6; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.lineCap = 'butt'; }
+/* 사람: (x, y) = 두 발 사이 바닥, h = 키. 몸은 키를 100 으로 본 자리(발 0, 허리 -36, 어깨 -62, 머리 -82).
+   o: i 살빛·머리빛, hair 0 짧은 1 단발 2 양갈래 3 쪽머리 4 곱슬 5 묶음, shirt, pants, skirt, lh·rh 손 자리, lf·rf 발 자리,
+   lean 어깨 기울기, dn 몸 낮춤, look 보는 쪽(-1~1), mood 표정, bk 몸 뒤로 가는 팔, bust 다리 안 그림, hs 머리 크기, helm 안전모 빛, glove 장갑 빛 */
+function KMAN(c, x, y, h, o){
+  var s = h / 100, i = o.i || 0, SK = ['#F8D8BC', '#F3CDA9', '#EABF98', '#FBE0CA', '#E0B088'][i % 5], HR = o.hcol || ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'][i % 5], ln = 'rgba(110,70,45,.45)', cl = 'rgba(40,50,70,.35)';
+  var le = o.lean || 0, dn = o.dn || 0, lk = o.look || 0, hs = o.hs || 1, sy = -62 + dn, hy = -36 + dn, hipx = o.hip || 0, shirt = o.shirt || '#4F86C6', pants = o.pants || '#46597A';
+  c.save(); c.translate(x, y); c.scale(s, s); c.lineJoin = 'round';
+  function leg(sd){ var ft = (sd < 0 ? o.lf : o.rf) || [sd * 6, 0], a = [hipx + sd * 4.6, hy], b = [ft[0], ft[1] - 4], k = KIK(a, b, 16.6, o.kn ? o.kn : -sd);
+    if (o.skirt || o.shorts){ KLIMB(c, [a, k, b], 6, SK, ln); KLIMB(c, [[(k[0] + b[0] * 2) / 3, (k[1] + b[1] * 2) / 3], [b[0], b[1] - 2], b], 6.4, '#FFFFFF', cl); if (!o.skirt) KLIMB(c, [a, [(a[0] + k[0]) / 2, (a[1] + k[1]) / 2], [(a[0] + k[0] * 2) / 3, (a[1] + k[1] * 2) / 3]], 9.5, pants, cl); }
+    else KLIMB(c, [a, k, b], 8.4, pants, cl);
+    var dir = lk ? (lk > 0 ? 1 : -1) : sd; KB(c, ft[0] - 5 + dir * 1.6, ft[1] - 5, 11, 5, 2.4, o.shoe || '#C9584E', 'rgba(60,30,30,.4)', 0.7); c.fillStyle = '#fff'; c.fillRect(ft[0] - 4.4 + dir * 1.6, ft[1] - 1.4, 9.8, 1.2); }
+  function arm(sd){ var hd = (sd < 0 ? o.lh : o.rh) || [le * 0.6 + sd * 15, sy + 27], a = [le + sd * 9.4, sy + 3.5], up = hd[1] < a[1] - 3 ? -1 : 1, k = KIK(a, hd, 14.4, (sd < 0 ? o.le : o.re) || (sd < 0 ? up : -up));
+    KLIMB(c, [a, k, hd], 5.6, SK, ln); var m = o.long ? [(k[0] + hd[0] * 2) / 3, (k[1] + hd[1] * 2) / 3] : [(a[0] + k[0] * 2.4) / 3.4, (a[1] + k[1] * 2.4) / 3.4];
+    if (o.long) KLIMB(c, [a, k, m], 7.6, shirt, cl); else KLIMB(c, [a, [(a[0] + m[0]) / 2, (a[1] + m[1]) / 2], m], 8, shirt, cl);
+    var t = Math.atan2(hd[1] - k[1], hd[0] - k[0]); c.save(); c.translate(hd[0], hd[1]); c.rotate(t); var HC = o.glove || SK; KE(c, 1.3, -3 * sd * up, 2.6, 1.3, HC, ln, 0.6, -0.5 * sd * up); KE(c, 1, 0, 4, 3.4, HC, ln, 0.7); c.strokeStyle = ln; c.lineWidth = 0.6; c.beginPath(); c.moveTo(2.4, -1.1); c.lineTo(4.8, -1.1); c.moveTo(2.4, 1.1); c.lineTo(4.8, 1.1); c.stroke(); c.restore(); }
+  if (!o.bust){ leg(-1); leg(1); }
+  var bk = o.bk || ''; if (bk.indexOf('l') >= 0) arm(-1); if (bk.indexOf('r') >= 0) arm(1);
+  c.fillStyle = SK; c.fillRect(le - 3, sy - 6, 6, 8);
+  c.beginPath(); c.moveTo(le - 5, sy - 1.5); c.quadraticCurveTo(le - 12.4, sy, le - 12.4, sy + 6); c.lineTo(hipx - 10, hy + 3); c.quadraticCurveTo(hipx, hy + 5, hipx + 10, hy + 3); c.lineTo(le + 12.4, sy + 6); c.quadraticCurveTo(le + 12.4, sy, le + 5, sy - 1.5); c.quadraticCurveTo(le, sy + 3, le - 5, sy - 1.5); c.closePath(); KP(c, shirt, cl, 0.9);
+  c.save(); c.clip(); c.fillStyle = 'rgba(255,255,255,.2)'; c.fillRect(le - 12, sy - 4, 6, 40); c.fillStyle = 'rgba(30,40,70,.1)'; c.fillRect(le + 6, sy - 4, 8, 40); if (o.stripe){ c.fillStyle = o.stripe; for (var q = 0; q < 3; q++) c.fillRect(le - 14, sy + 7 + q * 7, 30, 2.6); } c.restore();
+  if (o.skirt) KPOLY(c, [[hipx - 9.6, hy - 1], [hipx + 9.6, hy - 1], [hipx + 15, hy + 15], [hipx - 15, hy + 15]], o.skirt, cl, 0.9);
+  if (o.apron){ KPOLY(c, [[le - 6, sy + 6], [le + 6, sy + 6], [hipx + 9, hy - 8], [hipx + 10, hy + 14], [hipx - 10, hy + 14], [hipx - 9, hy - 8]], o.apron, cl, 0.8); c.strokeStyle = o.apron; c.lineWidth = 1.6; c.beginPath(); c.moveTo(le - 6, sy + 6); c.lineTo(le - 5, sy); c.moveTo(le + 6, sy + 6); c.lineTo(le + 5, sy); c.stroke(); }
+  if (o.vest){ KPOLY(c, [[le - 10, sy + 1], [le - 4, sy + 1], [le - 2, sy + 12], [le + 2, sy + 12], [le + 4, sy + 1], [le + 10, sy + 1], [hipx + 9.5, hy + 1], [hipx - 9.5, hy + 1]], o.vest, cl, 0.8); }
+  /* 머리 */
+  c.save(); c.translate(le * 1.3 + (o.hx || 0), sy - 4.5); c.rotate(o.tilt || 0); c.scale(hs, hs); c.translate(0, -15.5);
+  var hair = o.hair || 0, fx = lk * 4;
+  if (hair === 1) KB(c, -16 - lk, -13, 32, 29, 11, HR); if (hair === 2){ KE(c, -17 - lk, 5, 4.6, 9, HR, null, 0, 0.25); KE(c, 17 - lk, 5, 4.6, 9, HR, null, 0, -0.25); KE(c, -15 - lk, -3, 2, 2, '#E5677A'); KE(c, 15 - lk, -3, 2, 2, '#E5677A'); }
+  if (hair === 3) KE(c, -lk * 6, -17, 7, 6, HR, 'rgba(90,90,100,.4)', 0.8); if (hair === 5) KE(c, -(lk || 1) * 16, 0, 4.4, 11, HR, null, 0, (lk || 1) * 0.35);
+  if (lk < 0.6) KE(c, 13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6); if (lk > -0.6) KE(c, -13.6 - lk, 1.5, 2.6, 3.6, SK, ln, 0.6);
+  KE(c, 0, 0, 13.6, 14.6, SK, ln, 0.7);
+  if (hair === 4){ for (var g = 0; g < 9; g++){ var ga = Math.PI * (1 + g / 8); KE(c, 12.6 * Math.cos(ga), -2 + 12.6 * Math.sin(ga), 4.6, 4.6, HR); } KE(c, 0, -10, 11, 5, HR); }
+  else { var hR = lk >= 0.6 ? [13, -5.4] : [14.6, 1], hL = lk <= -0.6 ? [-13, -5.4] : [-14.6, 1]; c.beginPath(); c.moveTo(hL[0], hL[1]); c.bezierCurveTo(-17, -19, 17, -19, hR[0], hR[1]); c.quadraticCurveTo(Math.min(13 + fx * 0.3, 12.6), -6, Math.min(9 + fx, 11), -8); if (hair === 3){ c.quadraticCurveTo(fx, -13, -9 + fx, -8); } else { c.quadraticCurveTo(4 + fx, -5, 1 + fx, -8.6); c.quadraticCurveTo(-4 + fx, -4.6, -9 + fx, -7); } c.quadraticCurveTo(Math.max(-13 + fx * 0.3, -12.6), -6, hL[0], hL[1]); c.closePath(); KP(c, HR); c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 1.6; c.beginPath(); c.arc(-1, -1, 12, -2.3, -1.5); c.stroke(); }
+  if (o.helm){ c.beginPath(); c.moveTo(-15.4, -4.6); c.bezierCurveTo(-16.5, -24, 16.5, -24, 15.4, -4.6); c.closePath(); KP(c, o.helm, 'rgba(90,70,20,.55)', 0.9); KB(c, -17 + lk * 2.4, -6.4, 34, 3.6, 1.8, o.helm, 'rgba(90,70,20,.55)', 0.8); c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = 2; c.beginPath(); c.arc(-2, -5, 11.5, -2.5, -1.7); c.stroke(); }
+  var m = o.mood || 'smile', E = '#2A2F3A', ey = 1.2, a1 = fx - 5.2, a2 = fx + 5.2;
+  c.lineCap = 'round'; c.strokeStyle = E; c.lineWidth = 1.3;
+  if (m === 'laugh' || m === 'sleep'){ var u = m === 'laugh'; [a1, a2].forEach(function(e){ c.beginPath(); if (u) c.arc(e, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); else c.arc(e, ey - 1, 2.3, 0.3, Math.PI - 0.3); c.stroke(); }); }
+  else if (m === 'wink'){ KE(c, a1, ey, 1.9, 2.5, E); KE(c, a1 + 0.6, ey - 0.9, 0.7, 0.7, '#fff'); c.beginPath(); c.arc(a2, ey + 1.4, 2.3, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); }
+  else { var es = m === 'shock' ? 1.25 : 1; [a1, a2].forEach(function(e){ KE(c, e, ey, 1.9 * es, 2.5 * es, E); KE(c, e + 0.6 + lk * 0.4, ey - 0.9, 0.75, 0.75, '#fff'); }); }
+  c.strokeStyle = o.hair === 3 ? '#8B8F98' : HR; c.lineWidth = 1.1; var b1 = m === 'sad' || m === 'tired' ? 1.4 : m === 'cross' ? -1.4 : 0; c.beginPath(); c.moveTo(a1 - 2.4, ey - 5.2 + b1); c.lineTo(a1 + 2, ey - 5.2 - b1); c.moveTo(a2 + 2.4, ey - 5.2 + b1); c.lineTo(a2 - 2, ey - 5.2 - b1); c.stroke();
+  c.save(); c.beginPath(); c.ellipse(0, 0, 13.4, 14.4, 0, 0, Math.PI * 2); c.clip(); KE(c, fx - 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); KE(c, fx + 8.2, 5.6, 2.5, 1.6, 'rgba(232,110,95,.34)'); c.restore();
+  c.strokeStyle = 'rgba(160,95,60,.6)'; c.lineWidth = 0.9; c.beginPath(); c.arc(fx + lk * 0.8, 3.6, 1.1, 0.2, Math.PI - 0.2); c.stroke();
+  c.strokeStyle = '#A8453A'; c.lineWidth = 1.3; c.beginPath();
+  if (m === 'laugh'){ c.arc(fx, 6.8, 3.9, 0, Math.PI); c.closePath(); c.fillStyle = '#B9483F'; c.fill(); KE(c, fx, 9.4, 1.9, 1, '#EE8D86'); }
+  else if (m === 'talk') KE(c, fx, 8.4, 2.6, 2.3, '#A8403A'); else if (m === 'shock') KE(c, fx, 8.8, 2.6, 3.4, '#A8403A');
+  else { if (m === 'sad' || m === 'cross' || m === 'tired') c.arc(fx, 11.4, 3.2, Math.PI * 1.2, Math.PI * 1.8); else if (m === 'flat') { c.moveTo(fx - 2.6, 8.4); c.lineTo(fx + 2.6, 8.4); } else c.arc(fx, 5.6, 3.9, 0.35, Math.PI - 0.35); c.stroke(); }
+  if (m === 'tired'){ c.beginPath(); c.moveTo(fx + 12, -7); c.quadraticCurveTo(fx + 15.5, -1.5, fx + 12, -1); c.quadraticCurveTo(fx + 8.8, -1.5, fx + 12, -7); KP(c, '#7CC1EA', '#4A8FBF', 0.6); }
+  if (o.hair === 3){ c.strokeStyle = 'rgba(150,95,70,.5)'; c.lineWidth = 0.7; c.beginPath(); c.arc(a1 - 2.5, 3, 3.4, 0.4, 1.3); c.moveTo(a2 + 3, 6); c.arc(a2 + 2.5, 3, 3.4, 1.8, 2.7); c.stroke(); }
+  if (o.glass){ c.strokeStyle = '#5A6478'; c.lineWidth = 1; c.beginPath(); c.arc(a1, ey, 4.1, 0, 7); c.moveTo(a2 + 4.1, ey); c.arc(a2, ey, 4.1, 0, 7); c.moveTo(a1 + 4.1, ey - 0.6); c.lineTo(a2 - 4.1, ey - 0.6); c.stroke(); }
+  c.lineCap = 'butt'; c.restore();
+  if (bk.indexOf('l') < 0) arm(-1); if (bk.indexOf('r') < 0) arm(1);
+  c.restore();
+}
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* ---- 수학 그래프 ---- */
+/* 수 쓰기: 진짜 빼기 기호 */
+function KN(v){ return String(v === 0 ? 0 : v).replace('-', '−'); }
+/* 뜨거운 김 물결 */
+function KHOT(c, x, y, n, a, col){ c.save(); c.globalAlpha = Math.max(0, Math.min(1, a)); c.strokeStyle = col || '#E0673F'; c.lineWidth = 1.8; c.lineCap = 'round'; for (var i = 0; i < n; i++){ var q = x + (i - (n - 1) / 2) * 10; c.beginPath(); c.moveTo(q, y); c.bezierCurveTo(q - 4, y - 4, q + 4, y - 9, q, y - 14); c.stroke(); } c.restore(); }
+/* 흰 바탕 이름표 */
+function KTG(c, s, x, y, col, al, sz, bg){ sz = sz || 13; var w = KW(c, s, sz, true) + 10, x0 = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, x0, y - sz - 1, w, sz + 7, 5, bg || 'rgba(255,255,255,.92)', 'rgba(90,107,122,.35)', 0.8); KT(c, s, x0 + 5, y, sz, col || '#1E2833', 'left', true); return w; }
+/* 나무 */
+function KTREE(c, x, y, s){ KB(c, x - 2.5 * s, y - 16 * s, 5 * s, 16 * s, 1, '#8A6440'); [[0, -30, 13], [-9, -22, 9], [9, -22, 10], [0, -18, 11]].forEach(function(q, i){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[2] * s * 0.9, i % 2 ? '#7DAE62' : '#92BF74'); }); }
+/* 윤이 나는 점 */
+function KDOT(c, x, y, r, col){ KE(c, x, y, r + 1.8, r + 1.8, '#FFFFFF'); KE(c, x, y, r, r, col, 'rgba(30,40,51,.45)', 0.8); KE(c, x - r * 0.3, y - r * 0.35, r * 0.3, r * 0.25, 'rgba(255,255,255,.8)'); }
+/* 점선 */
+function KDASH(c, x1, y1, x2, y2, col, lw){ c.save(); c.strokeStyle = col; c.lineWidth = lw || 1.5; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+/* 물건을 쥔 손 */
+function KHAND(c, x, y, s, i, rot){ var SK = ['#F8D8BC', '#F3CDA9', '#EABF98', '#FBE0CA', '#E0B088'][(i || 0) % 5], ln = 'rgba(110,70,45,.5)'; c.save(); c.translate(x, y); c.rotate(rot || 0); c.scale(s, s); KE(c, 0, 0, 4, 3.5, SK, ln, 0.7); KE(c, -0.4, -3, 2.6, 1.3, SK, ln, 0.6, 0.3); c.strokeStyle = ln; c.lineWidth = 0.6; c.beginPath(); c.moveTo(1, -1); c.lineTo(3.6, -1); c.moveTo(1, 1.2); c.lineTo(3.5, 1.2); c.stroke(); c.restore(); }
+
 var LAB=(function(){
 var out,c,cvv,series=[],onoff=[];
 var mode=document.getElementById('mode'),sp=document.getElementById('sp'),hy=document.getElementById('hy'),pw=document.getElementById('pw'),ot=document.getElementById('ot');
-function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;};}
+function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;change();};}
 u('vS',sp);u('vH',hy,function(v){return Number(v).toFixed(1);});u('vP',pw,function(v){return Number(v).toFixed(1);});u('vO',ot);
+mode.onchange=function(){change();};
 var K=0.035;
 function sim(){
   var S=Number(sp.value),H=Number(hy.value),P=Number(pw.value),O=Number(ot.value);
@@ -174,55 +262,74 @@ function stats(){
   }
   return {max:over,inb:inb,sw:sw,end:s.arr[30]};
 }
+var DONE=false;   /* 30분을 다 돌린 뒤에만 결과를 쓴다 */
 function draw(upto){
   c.clearRect(0,0,cvv.width,cvv.height);
-  var L=48,R=cvv.width-16,T=30,B=cvv.height-56;
-  var s0=sim(),lo=Math.min.apply(null,s0.arr),hi=Math.max.apply(null,s0.arr);
-  var mn=Math.min(-12,Math.floor(lo/10)*10),mx=Math.max(48,Math.ceil(hi/10)*10);   /* 곡선이 축 밖으로 나가지 않도록 범위 자동 확장 */
-  c.strokeStyle='#e2e9f4';c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='right';
-  for(var v=mn;v<=mx;v+=10){
-    var y=B-((v-mn)/(mx-mn))*(B-T);
-    c.beginPath();c.moveTo(L,y);c.lineTo(R,y);c.stroke();
-    c.fillText(v+'℃',L-5,y+4);
-  }
-  var S=Number(sp.value),H=Number(hy.value);
-  function yOf(v){return B-((v-mn)/(mx-mn))*(B-T);}
-  c.fillStyle='rgba(106,185,138,.18)';
-  c.fillRect(L,yOf(S+H/2),R-L,yOf(S-H/2)-yOf(S+H/2));
-  c.strokeStyle='#6ab98a';c.setLineDash([6,4]);c.lineWidth=2;
-  c.beginPath();c.moveTo(L,yOf(S));c.lineTo(R,yOf(S));c.stroke();c.setLineDash([]);
-  c.fillStyle='#3f8a63';c.font='bold 11px sans-serif';c.textAlign='left';
-  c.fillText('설정 '+S+'℃',L+5,yOf(S)-6);
-  c.strokeStyle='#e05c6e';c.lineWidth=3;c.beginPath();
-  for(var i=0;i<=upto&&i<series.length;i++){
-    var x=L+(i/30)*(R-L);
-    c.lineTo(x,yOf(series[i]));
-  }
-  c.stroke();
-  for(var j=0;j<=upto&&j<onoff.length;j++){
-    if(!onoff[j])continue;
-    var x2=L+(j/30)*(R-L);
-    c.fillStyle='rgba(240,144,58,.55)';
-    c.fillRect(x2-2,B+6,4,10);
-  }
-  c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='center';
-  for(var k=0;k<=30;k+=10)c.fillText(k+'분',L+(k/30)*(R-L),B+34);
-  c.textAlign='left';c.fillStyle='#f0903a';c.font='11px sans-serif';
-  c.fillText('아래 막대 = 히터 켜짐',L,B+50);
-  c.fillStyle='#1d2433';c.font='bold 13px sans-serif';c.textAlign='right';
-  var cur=series[Math.min(upto,series.length-1)];
-  if(cur!==undefined)c.fillText('현재 '+cur.toFixed(1)+'℃',R,T+2);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,upto);c.restore();
 }
+function change(){if(series.length)out.innerHTML='조건이 바뀌었습니다. <b>30분 돌리기</b>를 다시 눌러 보세요.';series=[];onoff=[];DONE=false;draw(-1);}
+function room(c,S,P,O,closed,T,on,ran){
+  c.fillStyle=KG(c,0,0,0,122,['#FBF1E0','#FFFBF3']);c.fillRect(0,0,340,122);c.fillStyle=KG(c,0,122,0,146,['#D9B98C','#C49C68']);c.fillRect(0,122,340,24);c.fillStyle='#FFFFFF';c.fillRect(0,118,340,4);
+  /* 창밖 */
+  KB(c,10,14,74,70,2,'#FFFFFF','#8C7A5E',1.2);c.save();c.beginPath();c.rect(14,18,66,62);c.clip();c.fillStyle=KG(c,0,18,0,80,O<=0?['#A9C3DC','#E6EFF7']:O<12?['#BFD9EC','#EAF4FA']:['#9ED0F2','#E3F4FD']);c.fillRect(14,18,66,62);
+  c.fillStyle=O<=0?'#F7FAFD':O<12?'#C9B88A':'#8DBB6C';c.beginPath();c.moveTo(14,80);c.lineTo(14,66);c.quadraticCurveTo(40,56,80,68);c.lineTo(80,80);c.closePath();c.fill();
+  if(O<12){c.strokeStyle='#8A6440';c.lineWidth=2.4;c.beginPath();c.moveTo(62,70);c.lineTo(62,44);c.stroke();c.lineWidth=1.3;c.beginPath();c.moveTo(62,56);c.lineTo(53,46);c.moveTo(62,52);c.lineTo(71,42);c.moveTo(62,46);c.lineTo(57,37);c.stroke();}else KTREE(c,62,72,0.9);
+  if(O<=0)for(var i=0;i<14;i++)KE(c,17+(i*27.3)%61,20+(i*i*7.7+i*5)%46,1.5,1.5,'#FFFFFF');c.restore();
+  KB(c,14,18,66,62,1,null,'#C9B79A',1);KTG(c,'바깥 '+String(O).replace('-','−')+'℃',47,100,'#1D55CC','center',12.5);
+  /* 온도계: −10 ~ 60℃ */
+  {var ty=104,th=80,f=Math.max(0,Math.min(1,(T+10)/70));KB(c,97,14,12,96,6,'#FFFFFF','#8C97A3',1.1);c.fillStyle='#E05C6E';c.fillRect(101,ty-th*f-4,4,th*f+4);KE(c,103,ty,5.4,5.4,'#E05C6E','#8A2E3C',0.9);c.strokeStyle='#8C97A3';c.lineWidth=0.8;for(i=0;i<8;i++){c.beginPath();c.moveTo(105.5,ty-4-i*76/7);c.lineTo(108.6,ty-4-i*76/7);c.stroke();}KTG(c,'지금 '+T.toFixed(1).replace('-','−')+'℃',113,28,'#B3384A','left',12.5);}
+  /* 히터: 불 켜진 관 하나 = 0.2 ℃/분 */
+  KE(c,287,133,40,3.4,'rgba(60,45,25,.25)');KB(c,249,84,76,46,5,KG(c,0,84,0,130,['#F4F7FA','#C5D0DB']),'#5C6B7A',1.2);KB(c,254,89,66,30,2,'#43505C','#2B333C',0.9);
+  for(i=0;i<10;i++){var k=Math.max(0,Math.min(1,P/0.2-i));c.fillStyle='#6B7886';c.fillRect(257+i*6.2,91.5,4,25);if(k>0){c.fillStyle=on?KG(c,0,91,0,117,['#FFD36B','#F0702E']):'#A9785A';c.fillRect(257+i*6.2,116.5-25*k,4,25*k);}}
+  KB(c,256,129,6,4,1,'#43505C');KB(c,312,129,6,4,1,'#43505C');KT(c,'히터 '+P.toFixed(1)+'℃/분',287,143.5,12,'#1D2433','center',true,'rgba(255,255,255,.75)');if(on)KHOT(c,287,81,5,0.8,'#F0903A');
+  /* 조절기 */
+  c.save();c.translate(0,5);
+  KB(c,176,34,66,38,5,'#FFFFFF',closed?'#2F7D55':'#8C97A3',1.6);KT(c,'설정',209,48,12,'#53617A','center',true);KT(c,S+'℃',209,65,15,closed?'#2F7D55':'#3B4652','center',true);
+  c.save();c.strokeStyle=closed?'#2F7D55':'#AEBAC5';c.lineWidth=2.2;if(!closed)c.setLineDash([3,4]);c.beginPath();c.moveTo(112,60);c.lineTo(166,60);c.stroke();c.restore();
+  if(closed){KPOLY(c,[[174,60],[165,55.5],[165,64.5]],'#2F7D55');KT(c,'센서',140,54,12,'#2F7D55','center',true);}else{KT(c,'되먹임 없음',138,76,12,'#64748B','center',true);}
+  c.strokeStyle='#C8703A';c.lineWidth=2.2;c.beginPath();c.moveTo(242,53);c.lineTo(332,53);c.lineTo(332,97);c.lineTo(326,97);c.stroke();KT(c,closed?'켜고 끄기':'계속 켜기',287,47,12,'#A8521D','center',true);
+  c.restore();
+  /* 책 읽는 학생 */
+  KE(c,196,140,15,2.8,'rgba(60,45,25,.25)');
+}
+function kid(c,T){
+  KMAN(c,205,141,58,{i:3,hair:5,shirt:T<14?'#9A7CD8':'#6AB98A',long:true,pants:'#46597A',look:-0.3,mood:T<12?'sad':T>32?'tired':'smile',lh:[-8,-45],rh:[8,-45]});
+  c.save();c.translate(205,113.5);KPOLY(c,[[0,-1],[-9,-4],[-9,5],[0,8]],'#5E9BD6','#2B4F84',0.8);KPOLY(c,[[0,-1],[9,-4],[9,5],[0,8]],'#7FB3E4','#2B4F84',0.8);c.restore();KHAND(c,197,116,0.56,3,0);c.save();c.translate(213,116);c.scale(-1,1);KHAND(c,0,0,0.56,3,0);c.restore();
+}
+function scene(c,W,H,upto){
+  var S=Number(sp.value),Hy=Number(hy.value),P=Number(pw.value),O=Number(ot.value),closed=mode.value.indexOf('닫힌')>=0,ran=upto>=0&&series.length>0,n=ran?Math.min(upto,30):0,T=ran?series[n]:O+2,on=ran&&!!onoff[n],i,fin=ran&&DONE;
+  c.fillStyle='#F4F8FD';c.fillRect(0,0,W,H);
+  room(c,S,P,O,closed,T,on,ran);kid(c,T);
+  /* 그래프 */
+  KB(c,7,152,326,224,12,'#FFFFFF','#C7D8EE',1.4);
+  var L=48,R=320,Tp=180,B=326,mn=-10,mx=60;function Y(v){return B-(v-mn)/(mx-mn)*(B-Tp);}function X(t){return L+t/30*(R-L);}
+  KT(c,'방 안 온도',16,171,13,'#1D2433','left',true);
+  KT(c,'설정 '+S+'℃, 여유 폭 '+Hy.toFixed(1)+'℃',324,171,12.5,'#2F7D55','right',true);
+  c.lineWidth=1;for(i=mn;i<=mx;i+=10){c.strokeStyle=i===0?'#AEBAC5':'#E3E9F1';c.beginPath();c.moveTo(L,Y(i));c.lineTo(R,Y(i));c.stroke();KT(c,KN(i)+(i===mx?'℃':''),L-5,Y(i)+4.5,12,'#64748B','right');}
+  c.fillStyle='rgba(106,185,138,.32)';c.fillRect(L,Y(S+Hy/2),R-L,Y(S-Hy/2)-Y(S+Hy/2));KDASH(c,L,Y(S),R,Y(S),'#3F8A63',1.5);
+  if(ran){
+    for(i=1;i<=n;i++)if(onoff[i]){c.fillStyle='#F0903A';c.fillRect(X(i-1)+0.6,B+4,X(1)-X(0)-1.2,9);}
+    c.strokeStyle='#D9495D';c.lineWidth=2.8;c.lineJoin='round';c.beginPath();for(i=0;i<=n;i++)c.lineTo(X(i),Y(series[i]));c.stroke();KDOT(c,X(n),Y(T),4,'#D9495D');
+  }else KDOT(c,X(0),Y(T),4,'#D9495D');
+  c.strokeStyle='#64748B';c.lineWidth=1.6;c.beginPath();c.moveTo(L,Tp-3);c.lineTo(L,B);c.lineTo(R,B);c.stroke();
+  for(i=0;i<=30;i+=10)KT(c,i+'분',X(i)+(i===30?-3:0),B+27,12,'#4A5868','center');
+  c.fillStyle='#F0903A';c.fillRect(L,B+36,13,8);KT(c,'히터가 켜진 때',L+18,B+44.5,12,'#A8521D','left',true);
+  KINFO(c,7,382,326,52);
+  if(fin){var s=stats();KT(c,'최고 '+s.max.toFixed(1).replace('-','−')+'℃ · 설정±1℃ 유지 '+s.inb+'분',W/2,403,14.5,'#1D2433','center',true);KT(c,'히터를 켜고 끈 횟수 '+s.sw+'회',W/2,424,13,'#53617A','center',true);}
+  else{KT(c,ran?n+'분째 돌리는 중':'방은 설정 온도를 지킬 수 있을까요?',W/2,403,14.5,'#1D2433','center',true);KT(c,closed?'센서로 재고, 조절기가 히터를 켜고 꺼요':'온도를 재지 않고 히터를 계속 켜 둬요',W/2,424,13,'#53617A','center');}
+}
+
 return {
-  columns:['방식','설정','온도 여유','최고온도','설정±1 유지','켜짐 횟수'],
+  columns:['방식','설정','온도 여유','최고온도','설정±1 유지','켜고 끈 횟수'],
   init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;
-    var s=sim();series=s.arr;onoff=s.on;draw(30);
+    draw(-1);
     out.innerHTML='제어 방식을 고르고 <b>30분 돌리기</b>를 눌러 온도 곡선을 비교해 보세요.';},
   run:function(done){
     var s=sim();series=s.arr;onoff=s.on;
-    var i=0,iv=setInterval(function(){i+=2;draw(i);
-      if(i>=30){clearInterval(iv);var st=stats();
-        out.innerHTML='최고 <b>'+st.max.toFixed(1)+'℃</b> · 설정±1℃ 유지 <b>'+st.inb+'분</b> · 껐다 켠 횟수 <b>'+st.sw+'회</b>';
+    DONE=false;
+    var i=0,iv=setInterval(function(){i+=1;draw(i);
+      if(i>=30){clearInterval(iv);var st=stats();DONE=true;draw(30);
+        out.innerHTML='최고 <b>'+st.max.toFixed(1)+'℃</b> · 설정±1℃ 유지 <b>'+st.inb+'분</b> · 켜고 끈 횟수 <b>'+st.sw+'회</b>';
         done();}},45);
   },
   record:function(){
@@ -247,7 +354,7 @@ return {
     var hs=[];for(var k=0;k<A.length;k++)hs.push(A[k]);
     if(hs.length>1){
       hs.sort(function(p,q){return p.H-q.H;});
-      h+='<p style="font-size:1.03rem;line-height:1.85">온도 여유 '+hs[0].H.toFixed(1)+'℃일 때 켜짐 '+hs[0].sw+'회, '+
+      h+='<p style="font-size:1.03rem;line-height:1.85">온도 여유 '+hs[0].H.toFixed(1)+'℃일 때 켜고 끈 횟수가 '+hs[0].sw+'회, '+
          hs[hs.length-1].H.toFixed(1)+'℃일 때 '+hs[hs.length-1].sw+'회였습니다. 범위를 좁히면 정밀해지지만 기기가 더 자주 켜집니다.</p>';
     }
     h+='<ol style="font-size:1rem;line-height:1.9;padding-left:1.2rem">'+

@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>경사면 위의 차</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1278"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -142,12 +142,36 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 흰 바탕 이름표 */
+function KTG(c, s, x, y, col, al, sz, bg){ sz = sz || 13; var w = KW(c, s, sz, true) + 10, x0 = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, x0, y - sz - 1, w, sz + 7, 5, bg || 'rgba(255,255,255,.92)', 'rgba(90,107,122,.35)', 0.8); KT(c, s, x0 + 5, y, sz, col || '#1E2833', 'left', true); return w; }
+function KCLOUD(c, x, y, s, col){ [[0, 0, 13, 8], [-13, 4, 11, 6], [13, 4, 12, 6], [5, -5, 9, 7]].forEach(function(q){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[3] * s, col || 'rgba(255,255,255,.9)'); }); }
+/* 나무 */
+function KTREE(c, x, y, s){ KB(c, x - 2.5 * s, y - 16 * s, 5 * s, 16 * s, 1, '#8A6440'); [[0, -30, 13], [-9, -22, 9], [9, -22, 10], [0, -18, 11]].forEach(function(q, i){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[2] * s * 0.9, i % 2 ? '#7DAE62' : '#92BF74'); }); }
+/* 먼 산 */
+function KHILL(c, y, h, col, ph){ c.beginPath(); c.moveTo(0, y); for (var x = 0; x <= 340; x += 10) c.lineTo(x, y - h * (0.55 + 0.3 * Math.sin(x / 47 + ph) + 0.15 * Math.sin(x / 19 + ph * 2))); c.lineTo(340, y); c.closePath(); c.fillStyle = col; c.fill(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+
 var LAB=(function(){
 var out,c,cvv,pos=0;
 var m=document.getElementById('m'),a=document.getElementById('a'),f=document.getElementById('f'),mu=document.getElementById('mu'),wd=document.getElementById('wd');
-function u(id,el,fn){el.oninput=function(){document.getElementById(id).textContent=fn?fn(el.value):el.value;pos=0;draw();};}
+function u(id,el,fn){el.oninput=function(){document.getElementById(id).textContent=fn?fn(el.value):el.value;change();};}
 u('vM',m,function(v){return Number(v).toFixed(1);});u('vA',a);u('vF',f,function(v){return Number(v).toFixed(1);});u('vW',wd);
-mu.onchange=function(){pos=0;draw();};
+mu.onchange=function(){change();};
 var G=9.8;
 function calc(){
   var M=Number(m.value),A=Number(a.value)*Math.PI/180,F=Number(f.value),MU=Number(mu.value),W=Number(wd.value)/100;
@@ -158,48 +182,66 @@ function calc(){
   var accel=(eff-need)/M;
   return {need:need,grip:grip,F:F,status:status,accel:accel};
 }
+var GON=0,spin=0;   /* GON: 0 = 누르기 전, 0~1 = 움직이는 중, 1 = 결과. spin = 바퀴가 돈 각 */
 function draw(){
-  var v=calc();
   c.clearRect(0,0,cvv.width,cvv.height);
-  var A=Number(a.value)*Math.PI/180;
-  var x0=30,y0=cvv.height-80,len=cvv.width-90;
-  var x1=x0+len*Math.cos(A),y1=y0-len*Math.sin(A);
-  c.fillStyle='#e8e0d0';
-  c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.lineTo(x1,y0);c.closePath();c.fill();
-  c.strokeStyle='#c8bda6';c.lineWidth=2;c.stroke();
-  var p=pos;
-  var cx=x0+len*p*Math.cos(A),cy=y0-len*p*Math.sin(A);
-  c.save();c.translate(cx,cy);c.rotate(-A);
-  c.fillStyle=(v.status==='오름')?'#2f6df0':'#e05c6e';
-  c.fillRect(-20,-20,40,16);
-  c.beginPath();c.arc(-12,-2,7,0,Math.PI*2);c.fill();
-  c.beginPath();c.arc(12,-2,7,0,Math.PI*2);c.fill();
-  c.restore();
-  var bx=24,by=40,bw=cvv.width-48;
-  var mxv=Math.max(v.need,v.grip,v.F)*1.1||1;
-  function bar(y,val,col,label){
-    c.fillStyle='#eef3fb';c.fillRect(bx,y,bw,15);
-    c.fillStyle=col;c.fillRect(bx,y,bw*(val/mxv),15);
-    c.fillStyle='#1d2433';c.font='bold 11px sans-serif';c.textAlign='left';
-    c.fillText(label+' '+val.toFixed(2)+'N',bx+4,y+12);
-  }
-  bar(by,v.need,'#9a7cd8','필요한 힘');
-  bar(by+22,v.grip,'#f0903a','접지력 한계');
-  bar(by+44,v.F,'#2f6df0','구동력');
-  c.textAlign='center';c.font='bold 17px sans-serif';
-  c.fillStyle=(v.status==='오름')?'#3f8a63':'#b3384a';
-  c.fillText(v.status==='오름'?'오릅니다 (힘에 여유가 있어요)':(v.status==='헛돎'?'바퀴가 헛돕니다':'힘이 부족해 멈춥니다'),cvv.width/2,cvv.height-32);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,GON);c.restore();
 }
+function change(){pos=0;spin=0;if(GON){GON=0;out.innerHTML='조건이 바뀌었습니다. <b>경사면 오르기</b>를 다시 눌러 보세요.';}draw();}
+function wheel(c,x,y,k,rot){
+  var i,a;c.save();c.translate(x,y);c.rotate(rot);
+  if(k===0){for(i=0;i<12;i++){a=i*Math.PI/6;c.save();c.rotate(a);c.fillStyle='#22282F';c.fillRect(-1.6,-9.6,3.2,3);c.restore();}KE(c,0,0,8.4,8.4,'#3A434D','#1B2229',0.8);}
+  else if(k===1){KE(c,0,0,9,9,'#D95F3B','#8A3218',0.9);c.strokeStyle='rgba(120,40,20,.6)';c.lineWidth=0.9;for(i=0;i<16;i++){a=i*Math.PI/8;c.beginPath();c.moveTo(7*Math.cos(a),7*Math.sin(a));c.lineTo(8.8*Math.cos(a),8.8*Math.sin(a));c.stroke();}}
+  else{KE(c,0,0,9,9,KG(c,-9,-9,9,9,['#FFFFFF','#B9C7D4','#8296A8']),'#5C6B7A',0.9);c.strokeStyle='rgba(255,255,255,.9)';c.lineWidth=1.4;c.beginPath();c.arc(0,0,7.4,-2.4,-1.3);c.stroke();}
+  KE(c,0,0,4.8,4.8,'#E9EDF1','#5C6B7A',0.8);c.strokeStyle='#5C6B7A';c.lineWidth=1.3;for(i=0;i<3;i++){a=i*Math.PI*2/3;c.beginPath();c.moveTo(0,0);c.lineTo(4.4*Math.cos(a),4.4*Math.sin(a));c.stroke();}KE(c,0,0,1.4,1.4,'#33404C');c.restore();
+}
+function scene(c,W,H,q){
+  var v=calc(),fin=q>=1,ran=q>0,Ad=Number(a.value),A=Ad*Math.PI/180,M=Number(m.value),Wd=Number(wd.value)/100,k=mu.selectedIndex,i;
+  c.fillStyle=KG(c,0,0,0,262,['#D9EAF7','#F7FBFE']);c.fillRect(0,0,W,262);KCLOUD(c,42,30,0.9);KCLOUD(c,120,16,0.6);KHILL(c,248,70,'rgba(160,195,170,.45)',0.6);KHILL(c,248,42,'rgba(140,182,140,.5)',2.4);KTREE(c,326,247,1);
+  c.fillStyle=KG(c,0,248,0,H,['#E3D3B8','#F3EADB']);c.fillRect(0,248,W,H-248);c.fillStyle='rgba(120,90,50,.35)';c.fillRect(0,247.4,W,1.4);
+  var x0=22,y0=248,len=292,x1=x0+len*Math.cos(A),y1=y0-len*Math.sin(A);
+  /* 경사면: 나무 판과 받침 */
+  if(Ad>0){KPOLY(c,[[x0,y0],[x1,y1],[x1,y0]],KG(c,x0,y1,x1,y0,['#F0D9B4','#D3AC78']),'#8A5E33',1.2);c.save();c.beginPath();c.moveTo(x0,y0);c.lineTo(x1,y1);c.lineTo(x1,y0);c.closePath();c.clip();c.strokeStyle='rgba(120,75,35,.2)';c.lineWidth=1;for(i=1;i<14;i++){c.beginPath();c.moveTo(x0,y0-i*16);c.quadraticCurveTo(170,y0-i*16-5,W,y0-i*16);c.stroke();}c.restore();}
+  c.strokeStyle='#A8703C';c.lineWidth=4;c.lineCap='round';c.beginPath();c.moveTo(x0,y0-1);c.lineTo(x1,y1-1);c.stroke();c.lineCap='butt';
+  c.strokeStyle='#5C6B7A';c.lineWidth=1.6;c.beginPath();c.moveTo(x1-3,y1-3);c.lineTo(x1-3,y1-30);c.stroke();KPOLY(c,[[x1-3,y1-31],[x1-19,y1-25],[x1-3,y1-19]],'#E05C6E','#8A2E3C',0.8);   /* 도착 깃발 */
+  var ar=Math.min(64,40+Ad*0.4);if(Ad>0){c.strokeStyle='#6A4DB5';c.lineWidth=2;c.beginPath();c.arc(x0,y0,ar+20,-A,0);c.stroke();}
+  if(Ad>=18)KT(c,Ad+'°',x0+(ar+36)*Math.cos(A/2),y0-(ar+36)*Math.sin(A/2)+6,14,'#5B3FA6','center',true,'rgba(255,255,255,.85)');else KTG(c,'경사각 '+Ad+'°',328,24,'#5B3FA6','right',14);
+  /* 차: 경사면을 따라 pos 0~1 */
+  var s0=52,s1=len-52,d=s0+(s1-s0)*pos;
+  c.save();c.translate(x0+d*Math.cos(A),y0-d*Math.sin(A));c.rotate(-A);c.translate(0,-3);
+  KE(c,0,0.5,30,2.6,'rgba(40,30,15,.25)');
+  KB(c,-29,-19,60,9,3,KG(c,0,-19,0,-10,['#7FC2A0','#3F8A63']),'#235239',1.1);KPOLY(c,[[23,-19],[25,-26],[28,-26],[30,-19]],'#D8EEFA','#235239',1);KE(c,30.4,-14.5,1.6,2.2,'#FFE27A','#8A6414',0.6);
+  /* 짐: 넓이가 질량에 비례. 자리는 두 축 사이의 무게 비율 그대로(뒤축 = 구동축) */
+  var bs=Math.sqrt(M/3)*24,bx=17-34*Wd;
+  wheel(c,-17,-9,k,spin);wheel(c,17,-9,k,GON&&v.status==='오름'?spin:0);
+  KB(c,bx-bs/2,-19-bs,bs,bs,1.5,KG(c,bx-bs/2,0,bx+bs/2,0,['#AEBAC5','#F4F7FA','#8C97A3']),'#43535F',1);if(bs>10)KB(c,bx-bs*0.18,-19-bs*0.62,bs*0.36,bs*0.24,1,'#5C6B7A');
+  KE(c,-17,-9,3,3,'#F7C548','#8A6414',0.9);
+  if(ran&&!fin&&v.status==='헛돎')[[-30,-3,4],[-37,-6,5],[-44,-4,3.4]].forEach(function(z){KE(c,z[0],z[1],z[2],z[2]*0.8,'rgba(150,130,100,.45)');});
+  c.restore();
+  /* 아래 값 칸 */
+  KINFO(c,7,258,326,161);
+  KT(c,'차 '+M.toFixed(1)+' kg',18,279,13.5,'#1D2433','left',true);KT(c,'노란 축이 구동축, 무게의 '+Math.round(Wd*100)+'%',322,279,13,'#8A6414','right',true);
+  var L=98,FW=164,mx=Math.max(v.need,v.grip,v.F)*1.05;
+  [['필요한 힘',v.need,'#9A7CD8'],['접지력 한계',v.grip,'#F0903A'],['구동력',v.F,'#2F6DF0']].forEach(function(r,j){
+    var y=290+j*24,know=fin||j===2,fw=know?FW*(fin?r[1]/mx:r[1]/15):0;KT(c,r[0],18,y+13,13,'#3B4652','left',true);KB(c,L,y,FW,16,4,'#EEF3FB','#D3DCE9',0.8);
+    if(fw>0.5){KB(c,L,y,fw,16,Math.min(4,fw/2),r[2]);c.fillStyle='rgba(255,255,255,.28)';c.fillRect(L+1,y+2,Math.max(0,fw-2),4);}
+    KT(c,know?r[1].toFixed(2)+' N':'? N',322,y+13,13.5,know?'#1D2433':'#7B8AA3','right',true);});
+  if(fin){var ok=v.status==='오름';KT(c,ok?(Ad===0?'앞으로 나아갑니다':'경사면을 오릅니다'):v.status==='헛돎'?'바퀴가 헛돕니다':'힘이 부족해 멈춥니다',W/2,384,16,ok?'#2F7D55':'#B3384A','center',true);
+    KT(c,ok?'구동력이 두 힘 사이에 있어요':v.status==='헛돎'?'구동력이 접지력 한계보다 커요':'구동력이 필요한 힘보다 작아요',W/2,406,13,'#53617A','center');}
+  else{KT(c,ran?'힘을 주는 중':'이 차는 올라갈 수 있을까요?',W/2,384,15,'#1D2433','center',true);KT(c,'짐이 클수록 무겁고, 짐 자리에 따라 축에 실려요',W/2,406,13,'#53617A','center');}
+}
+
 return {
   columns:['질량(kg)','각도','구동력(N)','필요(N)','접지력(N)','결과'],
   init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw();
     out.innerHTML='조건을 정하고 <b>경사면 오르기</b>를 눌러 보세요.';},
   run:function(done){
-    var v=calc();pos=0;
+    var v=calc();pos=0;spin=0;
     var t=0,iv=setInterval(function(){t++;
       if(v.status==='오름')pos=Math.min(t/45,1);
-      else if(v.status==='헛돎')pos=0.12+0.01*Math.sin(t*0.9);
-      else pos=Math.min(t/200,0.08);
+      else if(v.status==='헛돎')pos=0.012+0.006*Math.sin(t*0.9);
+      else pos=Math.min(t/400,0.03);
+      spin=v.status==='헛돎'?t*0.5:pos*22;GON=Math.min(1,t/45);
       draw();
       if(t>=45){clearInterval(iv);
         out.innerHTML=v.status==='오름'?'<b>올랐습니다.</b> 구동력이 필요한 힘보다 크고 접지력 한계보다 작습니다.'

@@ -104,7 +104,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>시간에 따른 개체 수</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1308"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -112,7 +112,7 @@ tbody tr:nth-child(even){background:#fafcff}
         <div id="controls"><div class="ctrl"><label for="n0">처음 개체 수 <span class="val" id="vN">100</span>마리</label><input type="range" id="n0" min="10" max="10000" step="10" value="100"></div>
 <div class="ctrl"><label for="tp">보관 조건</label><select id="tp">
 <option value="20">37℃ 최적 (분열 약 20분, 예시값)</option><option value="60">실온 25℃ (약 60분, 예시값)</option>
-<option value="180">15℃ (약 180분, 예시값)</option><option value="600">냉장 4℃ (약 600분, 예시값)</option>
+<option value="180">15℃ (약 180분, 예시값)</option><option value="600">냉장 4℃ (약 600분, 저온에서도 자라는 균의 예시값)</option>
 </select></div>
 <div class="ctrl"><label for="hr">경과 시간 <span class="val" id="vT">4</span>시간</label><input type="range" id="hr" min="1" max="24" step="1" value="4"></div>
 <div class="ctrl"><label for="lim">비교 기준(수업용 임의값) <span class="val" id="vL">100000</span>마리</label><input type="range" id="lim" min="10000" max="1000000" step="10000" value="100000"></div></div>
@@ -145,12 +145,49 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 곧은 화살표(화면 자리) */
+function KARR(c, x1, y1, x2, y2, col, lw, hs){ var a = Math.atan2(y2 - y1, x2 - x1), d = Math.hypot(x2 - x1, y2 - y1), h = Math.min(hs || 9, d); c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - Math.cos(a) * h * 0.8, y2 - Math.sin(a) * h * 0.8); c.stroke(); KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.45), y2 - h * Math.sin(a - 0.45)], [x2 - h * Math.cos(a + 0.45), y2 - h * Math.sin(a + 0.45)]], col); }
+/* 칸 너비를 넘으면 글씨를 줄여 쓴다 */
+function KFIT(c, s, x, y, sz, col, al, b, mw, halo){ var w = KW(c, s, sz, b); KT(c, s, x, y, w > mw ? sz * mw / w : sz, col, al, b, halo); }
+/* 흰 바탕 이름표 */
+function KTG(c, s, x, y, col, al, sz, bg){ sz = sz || 13; var w = KW(c, s, sz, true) + 10, x0 = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, x0, y - sz - 1, w, sz + 7, 5, bg || 'rgba(255,255,255,.92)', 'rgba(90,107,122,.35)', 0.8); KT(c, s, x0 + 5, y, sz, col || '#1E2833', 'left', true); return w; }
+/* 숫자 표시창 */
+function KLCD(c, x, y, w, h, s, sz, col){ KB(c, x, y, w, h, 4, '#22303A', '#0F1A22', 1); KFIT(c, s, x + w / 2, y + h / 2 + (sz || 13) * 0.36, sz || 13, col || '#8DF2B8', 'center', true, w - 8); }
+/* 아래·위 첨자가 있는 글: 'I_{a}', 'x^{2}' */
+function KMP(s){ var A = [], m, re = /([_^])\{([^}]*)\}/g, i = 0; while ((m = re.exec(s))){ if (m.index > i) A.push([s.slice(i, m.index), 0]); A.push([m[2], m[1] === '_' ? 1 : 2]); i = m.index + m[0].length; } if (i < s.length) A.push([s.slice(i), 0]); return A; }
+function KMW(c, s, sz, b){ return KMP(s).reduce(function(w, q){ return w + KW(c, q[0], q[1] ? sz * 0.72 : sz, b) + (q[1] ? 0.8 : 0); }, 0); }
+function KM(c, s, x, y, sz, col, al, b, halo, mw){ var w = KMW(c, s, sz, b); if (mw && w > mw){ sz *= mw / w; w = mw; } if (al === 'center') x -= w / 2; else if (al === 'right') x -= w; KMP(s).forEach(function(q){ var z = q[1] ? sz * 0.72 : sz; KT(c, q[0], x, y + (q[1] === 1 ? sz * 0.2 : q[1] ? -sz * 0.36 : 0), z, col, 'left', b, halo); x += KW(c, q[0], z, b) + (q[1] ? 0.8 : 0); }); return w; }
+/* 윤이 나는 점 */
+function KDOT(c, x, y, r, col){ KE(c, x, y, r + 1.8, r + 1.8, '#FFFFFF'); KE(c, x, y, r, r, col, 'rgba(30,40,51,.45)', 0.8); KE(c, x - r * 0.3, y - r * 0.35, r * 0.3, r * 0.25, 'rgba(255,255,255,.8)'); }
+/* 점선 */
+function KDASH(c, x1, y1, x2, y2, col, lw){ c.save(); c.strokeStyle = col; c.lineWidth = lw || 1.5; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore(); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+/* 나무판: 결이 있는 네모 */
+function KWOOD(c, x, y, w, h, tone){ var C = [['#F0CF9C', '#DDB178'], ['#E3B97F', '#C99656'], ['#C98F5A', '#A86F3E']][tone || 0]; KB(c, x, y, w, h, Math.min(2, h / 4), KG(c, 0, y, 0, y + h, C), '#8A5E33', 1); c.save(); c.beginPath(); c.rect(x + 1, y + 1, Math.max(0, w - 2), Math.max(0, h - 2)); c.clip(); c.strokeStyle = 'rgba(120,75,35,.35)'; c.lineWidth = 0.8; for (var j = 1; j * 5 < h; j++){ c.beginPath(); c.moveTo(x, y + j * 5); c.bezierCurveTo(x + w * 0.3, y + j * 5 - 2, x + w * 0.6, y + j * 5 + 2.4, x + w, y + j * 5 - 0.6); c.stroke(); } c.restore(); }
+/* 소수 끝의 0 을 뺀 수 */
+function KTR(v, d){ return Number(v.toFixed(d)).toLocaleString('ko-KR', { maximumFractionDigits: d }); }
+
 var LAB=(function(){
 var out,c,cvv;
 var n0=document.getElementById('n0'),tp=document.getElementById('tp'),hr=document.getElementById('hr'),lim=document.getElementById('lim');
-function u(id,el){el.oninput=function(){document.getElementById(id).textContent=el.value;draw(1);};}
+function u(id,el){el.oninput=function(){document.getElementById(id).textContent=el.value;draw(0);};}
 u('vN',n0);u('vT',hr);u('vL',lim);
-tp.onchange=function(){draw(1);};
+tp.onchange=function(){draw(0);};
 function calc(){
   var N0=Number(n0.value),D=Number(tp.value),H=Number(hr.value),L=Number(lim.value);
   var gens=H*60/D;
@@ -158,61 +195,85 @@ function calc(){
   var tLimit=(L>N0)?(Math.log(L/N0)/Math.log(2))*D/60:0;
   return {N0:N0,D:D,H:H,gens:gens,N:N,L:L,tLimit:tLimit,over:N>=L};
 }
-function draw(prog){
-  var r=calc();
+/* 큰 수 쓰기: 백만부터는 a × 10ⁿ */
+function big(v){if(v<1e6)return Math.round(v).toLocaleString();var e=Math.floor(Math.log(v)/Math.LN10+1e-9),m=(v/Math.pow(10,e)).toFixed(2);if(m==='10.00'){m='1.00';e++;}return m+' × 10^{'+e+'}';}
+function bigH(v){return big(v).replace('^{','<sup>').replace('}','</sup>');}
+function rnd(i,k){var s=Math.sin(i*12.9898+k*78.233)*43758.5453;return s-Math.floor(s);}
+/* 배양 접시: 점 하나가 10의 거듭제곱 마리 */
+function dish(c,x,y,N,al){
+  var e=Math.max(0,Math.floor(Math.log(N)/Math.LN10+1e-9)-1),n=Math.max(1,Math.round(N/Math.pow(10,e))),i,R=34;
+  KE(c,x+1,y+4,R+3,R+2,'rgba(40,50,70,.2)');KE(c,x,y,R+3,R+3,KG(c,x-R,y-R,x+R,y+R,['#FFFFFF','#C5D6E4']),'#7D95A8',1.2);KE(c,x,y,R,R,KG(c,x-R,y-R,x+R,y+R,['#FBF0CB','#F0DB9C']),'#C2A65C',1);
+  for(i=0;i<n;i++){var a=i*2.39996,q=(R-5)*Math.sqrt((i+0.5)/Math.max(n,12));KE(c,x+Math.cos(a)*q,y+Math.sin(a)*q,2.1,2.1,'#5DAE84','#2F7D55',0.6);}
+  c.strokeStyle='rgba(255,255,255,.8)';c.lineWidth=2.4;c.beginPath();c.arc(x,y,R-2,-2.7,-1.9);c.stroke();
+  KM(c,'점 1개 = '+(e<4?Math.pow(10,e).toLocaleString():'10^{'+e+'}')+'마리',x,y+R+17,12,'#53617A','center',true);
+}
+function place(c,D,x,y){   /* 104×112 칸 */
+  c.save();KRR(c,x,y,100,112,9);c.clip();
+  function pot(px,py){KB(c,px-13,py-6,26,6,1.5,'#FBF0CB','#7D95A8',0.9);KB(c,px-14.5,py-8.5,29,4,1.2,'rgba(235,245,252,.95)','#7D95A8',0.8);[-7,-1,5].forEach(function(q){KE(c,px+q,py-3,1.3,1.3,'#5DAE84');});}
+  if(D===20){
+    c.fillStyle=KG(c,0,y,0,y+112,['#FCEBDD','#FFF8F1']);c.fillRect(x,y,100,112);KB(c,x+12,y+12,76,76,6,KG(c,0,y+12,0,y+88,['#F4F7FA','#B9C5D1']),'#5C6B7A',1.3);KB(c,x+18,y+30,64,52,3,KG(c,0,y+30,0,y+82,['#FFD9A6','#FFEBCF']),'#5C6B7A',1);KLCD(c,x+32,y+15,36,13,'37℃',11);pot(x+50,y+54);pot(x+50,y+78);c.fillStyle='#8C97A3';c.fillRect(x+18,y+55,64,1.6);c.fillRect(x+18,y+79,64,1.6);
+  }else if(D===60){
+    c.fillStyle=KG(c,0,y,0,y+112,['#EAF4FB','#FBFDFF']);c.fillRect(x,y,100,112);KB(c,x+8,y+10,38,36,1.5,'#CFE9F7','#8C7A5E',1.2);c.strokeStyle='#8C7A5E';c.beginPath();c.moveTo(x+27,y+10);c.lineTo(x+27,y+46);c.stroke();KWOOD(c,x+4,y+76,92,7,1);c.fillStyle='#A86F3E';c.fillRect(x+12,y+83,5,30);c.fillRect(x+83,y+83,5,30);pot(x+34,y+75);
+    KB(c,x+66,y+20,9,42,4.5,'#FFFFFF','#8C97A3',1);c.fillStyle='#E05C6E';c.fillRect(x+69,y+36,3,24);KE(c,x+70.5,y+61,4.6,4.6,'#E05C6E','#8A2E3C',0.8);KT(c,'25℃',x+71,y+17,11.5,'#B3384A','center',true);
+  }else if(D===180){
+    c.fillStyle=KG(c,0,y,0,y+112,['#C9D3DE','#E6EBF1']);c.fillRect(x,y,100,112);c.strokeStyle='rgba(90,105,125,.35)';c.lineWidth=1;for(var i=0;i<6;i++){c.beginPath();c.moveTo(x,y+i*15);c.lineTo(x+100,y+i*15);for(var j=0;j<4;j++){c.moveTo(x+j*30+(i%2?15:0),y+i*15);c.lineTo(x+j*30+(i%2?15:0),y+i*15+15);}c.stroke();}
+    KWOOD(c,x+8,y+50,84,5,2);KWOOD(c,x+8,y+80,84,5,2);c.fillStyle='#8A5E33';c.fillRect(x+10,y+30,4,62);c.fillRect(x+86,y+30,4,62);pot(x+36,y+80);KB(c,x+60,y+30,17,20,4,KG(c,x+60,0,x+77,0,['#8A6440','#C08E50','#7A5232']),'#4A3018',0.9);KB(c,x+58,y+28,21,4,1.5,'#5C3B22');KTG(c,'15℃',x+34,y+42,'#1D55CC','center',11.5);
+  }else{
+    c.fillStyle=KG(c,0,y,0,y+112,['#E3EDF6','#F7FAFD']);c.fillRect(x,y,100,112);KB(c,x+20,y+8,60,84,5,KG(c,x+20,0,x+80,0,['#D7E0E8','#FFFFFF','#C2CDD8']),'#5C6B7A',1.3);KB(c,x+26,y+14,48,72,2,KG(c,0,y+14,0,y+86,['#D8F0FC','#F2FBFF']),'#7D95A8',1);c.fillStyle='#9FB8CB';c.fillRect(x+26,y+48,48,2);c.fillRect(x+26,y+70,48,2);KTG(c,'4℃',x+50,y+33,'#1D55CC','center',12);pot(x+50,y+48);KB(c,x+31,y+54,10,16,2,'#FFFFFF','#7D95A8',0.8);KE(c,x+60,y+64,5,5,'#F0903A','#A8521D',0.8);
+  }
+  c.restore();KB(c,x,y,100,112,9,null,'#C7D8EE',1.4);
+}
+function scene(c,W,H,prog){
+  var r=calc(),fin=prog>=1,ran=prog>0,i;
+  c.fillStyle='#F4F8FD';c.fillRect(0,0,W,H);
+  place(c,r.D,7,7);KTG(c,'한 번 분열에 '+r.D+'분',57,112,'#1D2433','center',11.5);
+  KB(c,112,7,221,112,9,'#FFFFFF','#C7D8EE',1.4);KM(c,'처음 '+big(r.N0)+'마리',164,22,12.5,'#1D2433','center',true);dish(c,164,64,r.N0);
+  KARR(c,209,62,234,62,'#2F6DF0',2.6,9);KT(c,ran&&!fin?(r.H*prog).toFixed(0)+'시간':r.H+'시간',221,52,12.5,'#1D55CC','center',true);
+  if(fin){KT(c,r.H+'시간 뒤',280,22,12.5,'#1D2433','center',true);dish(c,280,64,r.N);}
+  else{KT(c,'나중',280,22,12.5,'#1D2433','center',true);KE(c,280,64,37,37,'#EEF3FB','#AEBAC5',1.4);KT(c,'?',280,77,32,'#9AA8BC','center',true);}
+  /* 로그 눈금 그래프 */
+  KB(c,7,126,326,214,12,'#FFFFFF','#C7D8EE',1.4);
+  var L=50,R=318,T=154,B=314,top=fin||ran?Math.max(r.N,r.L):r.L,maxLog=Math.log(top*2)/Math.LN10,minLog=Math.log(Math.max(r.N0/2,1))/Math.LN10;
+  function Y(v){return B-((Math.log(Math.max(v,1))/Math.LN10-minLog)/(maxLog-minLog))*(B-T);}function X(t){return L+t/r.H*(R-L);}
+  KT(c,'개체 수(로그 눈금)',16,144,12.5,'#1D2433','left',true);
+  var st=Math.max(1,Math.ceil((maxLog-minLog)/7));c.lineWidth=1;for(i=Math.ceil(minLog-1e-9);i<=maxLog;i+=st){var y=Y(Math.pow(10,i));c.strokeStyle='#E3E9F1';c.beginPath();c.moveTo(L,y);c.lineTo(R,y);c.stroke();KM(c,'10^{'+i+'}',L-6,y+5,13,'#64748B','right');}
+  if(ran){c.save();c.beginPath();c.rect(L,T-6,R-L+6,B-T+8);c.clip();c.strokeStyle='#2F6DF0';c.lineWidth=3;c.lineCap='round';c.beginPath();c.moveTo(X(0),Y(r.N0));c.lineTo(X(r.H*prog),Y(r.N0*Math.pow(2,r.H*prog*60/r.D)));c.stroke();c.restore();}
+  KDASH(c,L,Y(r.L),R,Y(r.L),'#E05C6E',1.8);
+  KDOT(c,X(0),Y(r.N0),4,'#2F6DF0');if(ran)KDOT(c,X(r.H*prog),Y(r.N0*Math.pow(2,r.H*prog*60/r.D)),4,'#2F6DF0');
+  if(fin&&r.over&&r.tLimit>0){KDASH(c,X(r.tLimit),Y(r.L),X(r.tLimit),B,'#E05C6E',1.4);KDOT(c,X(r.tLimit),Y(r.L),4,'#E05C6E');}
+  KT(c,'비교 기준 '+r.L.toLocaleString()+'마리',324,144,12.5,'#C23B4F','right',true);
+  c.strokeStyle='#64748B';c.lineWidth=1.6;c.beginPath();c.moveTo(L,T-6);c.lineTo(L,B);c.lineTo(R,B);c.stroke();
+  var ks=Math.max(1,Math.round(r.H/6));for(i=0;i<=r.H;i+=ks)KT(c,i+(i===0||i+ks>r.H?'시간':''),X(i)+(i===0?4:i===r.H?-6:0),B+17,12,'#4A5868','center');
+  /* 결과 */
+  KINFO(c,7,347,326,83);
+  if(fin){
+    KM(c,r.H+'시간 뒤 '+big(r.N)+'마리',W/2,369,16.5,'#1D2433','center',true);
+    KM(c,'2배로 늘기 '+r.gens.toFixed(1)+'번 · 처음의 '+(r.N/r.N0<100?KTR(r.N/r.N0,2):big(r.N/r.N0))+'배',W/2,391,13,'#53617A','center',true);
+    KT(c,r.tLimit<=0?'처음부터 비교 기준에 이르렀습니다':r.over?'비교 기준을 '+r.tLimit.toFixed(1)+'시간에 넘었습니다':'비교 기준까지 '+Math.max(r.tLimit-r.H,0).toFixed(1)+'시간 남았습니다',W/2,415,14.5,r.over?'#B3384A':'#2F7D55','center',true);
+  }else{KT(c,ran?'한 마리가 둘로, 둘이 넷으로 나뉘는 중':r.H+'시간 뒤에는 몇 마리가 될까요?',W/2,382,14.5,'#1D2433','center',true);KT(c,'분열할 때마다 수가 2배가 돼요',W/2,407,13,'#53617A','center');}
+}
+/* 장면은 340 너비로 그리고 캔버스 크기에 맞춰 키운다. q: 0 = 누르기 전(조건만 보임), 0~1 = 진행 중, 1 = 결과 */
+var FIRST=null,LQ=0;
+function draw(q){
+  if(q>0&&FIRST===null)FIRST=out.innerHTML;
+  if(!q&&LQ>0)out.innerHTML=FIRST;   /* 조건을 바꾸면 지난 결과 글을 지운다 */
+  LQ=q;
   c.clearRect(0,0,cvv.width,cvv.height);
-  var L=58,R=cvv.width-16,T=34,B=cvv.height-66;
-  var maxLog=Math.log10(Math.max(r.N,r.L)*2);
-  var minLog=Math.log10(Math.max(r.N0/2,1));
-  function yOf(val){
-    var lg=Math.log10(Math.max(val,1));
-    return B-((lg-minLog)/(maxLog-minLog))*(B-T);
-  }
-  c.strokeStyle='#e2e9f4';c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='right';
-  for(var e=Math.ceil(minLog);e<=Math.floor(maxLog);e++){
-    var y=yOf(Math.pow(10,e));
-    c.beginPath();c.moveTo(L,y);c.lineTo(R,y);c.stroke();
-    c.fillText('10^'+e,L-5,y+4);
-  }
-  var ly=yOf(r.L);
-  c.strokeStyle='#e05c6e';c.setLineDash([6,4]);c.lineWidth=2;
-  c.beginPath();c.moveTo(L,ly);c.lineTo(R,ly);c.stroke();c.setLineDash([]);
-  c.fillStyle='#e05c6e';c.font='bold 11px sans-serif';c.textAlign='left';
-  c.fillText('비교 기준(임의) '+r.L.toLocaleString(),L+5,ly-6);
-  c.strokeStyle='#2f6df0';c.lineWidth=3;c.beginPath();
-  var steps=60;
-  for(var i=0;i<=steps*prog;i++){
-    var t=(i/steps)*r.H;
-    var val=r.N0*Math.pow(2,t*60/r.D);
-    var x=L+(t/r.H)*(R-L);
-    if(i===0)c.moveTo(x,yOf(val));else c.lineTo(x,yOf(val));
-  }
-  c.stroke();
-  c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='center';
-  for(var k=0;k<=r.H;k+=Math.max(1,Math.round(r.H/6))){
-    c.fillText(k+'h',L+(k/r.H)*(R-L),B+18);
-  }
-  c.fillStyle='#1d2433';c.font='bold 16px sans-serif';
-  c.fillText(r.H+'시간 뒤 '+Math.round(r.N).toLocaleString()+' 마리',cvv.width/2,B+42);
-  c.font='13px sans-serif';c.fillStyle='#53617a';
-  c.fillText('세대 수 '+r.gens.toFixed(1)+'회 · 배수 '+Math.pow(2,r.gens).toExponential(2)+'배',cvv.width/2,B+62);
-  c.font='bold 13px sans-serif';
-  c.fillStyle=r.over?'#b3384a':'#3f8a63';
-    c.fillText(r.over?('기준을 '+r.tLimit.toFixed(1)+'시간에 넘었습니다'):('기준까지 '+Math.max(r.tLimit-r.H,0).toFixed(1)+'시간 남았습니다'),cvv.width/2,T-8);   /* 남은 시간 = 도달 총시간 − 경과 시간 */
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,q);c.restore();
 }
 return {
   columns:['처음 수','분열(분)','시간','세대 수','최종 수','비교 기준 도달'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
     out.innerHTML='조건을 정하고 <b>배양 시작</b>을 눌러 곡선을 그려 보세요. 세로축은 로그 눈금입니다.';},
   run:function(done){
     var t=0,iv=setInterval(function(){t++;draw(Math.min(t/30,1));
       if(t>=30){clearInterval(iv);var r=calc();
-        out.innerHTML=Math.round(r.N).toLocaleString()+'마리 · '+(r.over?('기준을 <b>'+r.tLimit.toFixed(1)+'시간</b>에 넘었습니다'):('기준까지 <b>'+Math.max(r.tLimit-r.H,0).toFixed(1)+'시간</b> 남음 (도달 총시간 '+r.tLimit.toFixed(1)+'시간)'))+'<br><span style="font-size:.88rem;color:#8a5a12">※ 단순 지수성장 모형의 계산값입니다. 실제 음식의 섭취 가능 여부 판단에 쓰면 안 됩니다.</span>';
+        out.innerHTML=bigH(r.N)+'마리 · '+(r.tLimit<=0?'처음부터 비교 기준에 이르렀습니다':r.over?('기준을 <b>'+r.tLimit.toFixed(1)+'시간</b>에 넘었습니다'):('기준까지 <b>'+Math.max(r.tLimit-r.H,0).toFixed(1)+'시간</b> 남음 (도달 총시간 '+r.tLimit.toFixed(1)+'시간)'))+'<br><span style="font-size:.88rem;color:#8a5a12">※ 단순 지수성장 모형의 계산값입니다. 실제 음식의 섭취 가능 여부 판단에 쓰면 안 됩니다.</span>';
         done();}},28);
   },
   record:function(){
     var r=calc();
-    return {cells:[r.N0.toLocaleString(),r.D,r.H+'h',r.gens.toFixed(1),Math.round(r.N).toExponential(2),r.tLimit.toFixed(1)+'h'],
+    return {cells:[r.N0.toLocaleString(),r.D,r.H+'h',r.gens.toFixed(1),bigH(r.N),r.tLimit.toFixed(1)+'h'],
             raw:{N0:r.N0,D:r.D,H:r.H,N:r.N,t:r.tLimit,over:r.over}};
   },
   verify:function(rs){

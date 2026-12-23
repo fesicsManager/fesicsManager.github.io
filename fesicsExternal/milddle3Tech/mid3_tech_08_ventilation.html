@@ -103,7 +103,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>필요 환기량과 실제 환기량</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="1020" height="1290"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -141,10 +141,30 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ---------- 그림 도구 ---------- */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 곧은 화살표(화면 자리) */
+function KARR(c, x1, y1, x2, y2, col, lw, hs){ var a = Math.atan2(y2 - y1, x2 - x1), d = Math.hypot(x2 - x1, y2 - y1), h = Math.min(hs || 9, d); c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2 - Math.cos(a) * h * 0.8, y2 - Math.sin(a) * h * 0.8); c.stroke(); KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.45), y2 - h * Math.sin(a - 0.45)], [x2 - h * Math.cos(a + 0.45), y2 - h * Math.sin(a + 0.45)]], col); }
+/* 윤이 나는 점 */
+function KDOT(c, x, y, r, col){ KE(c, x, y, r + 1.8, r + 1.8, '#FFFFFF'); KE(c, x, y, r, r, col, 'rgba(30,40,51,.45)', 0.8); KE(c, x - r * 0.3, y - r * 0.35, r * 0.3, r * 0.25, 'rgba(255,255,255,.8)'); }
+var FONT = "'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+
 var LAB=(function(){
 var out,c,cvv;
 var p=document.getElementById('p'),v=document.getElementById('v'),tg=document.getElementById('tg'),ach=document.getElementById('ach');
-function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(1);};}
+function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(0);};}
 u('vP',p);u('vV',v);u('vT',tg);u('vA',ach,function(x){return Number(x).toFixed(1);});
 var COUT=420,GEN=0.005;
 function calc(){
@@ -155,38 +175,63 @@ function calc(){
   var Qnow=A*V;
   var achNeed=Qneed/V;
   var steady=Qnow>0?(COUT+G/Qnow*1e6):Infinity;
-  return {N:N,V:V,Tg:Tg,G:G,Qneed:Qneed,Qnow:Qnow,achNeed:achNeed,steady:steady,ok:Qnow>=Qneed};
+  return {N:N,V:V,Tg:Tg,G:G,Qneed:Qneed,Qnow:Qnow,achNeed:achNeed,steady:steady,ok:Qnow>=Qneed-1e-6};   /* 딱 맞을 때 소수 오차로 '부족'이 되지 않게 */
 }
-function draw(prog){
-  var r=calc();
+function rnd(i,k){var s=Math.sin(i*12.9898+k*78.233)*43758.5453;return s-Math.floor(s);}
+/* 위에서 본 책상과 학생 */
+function seat(c,x,y,s,i){
+  c.save();c.translate(x,y);c.scale(s,s);KB(c,-8,-10,16,8,1,KG(c,0,-10,0,-2,['#EBC78E','#D2A262']),'#8A5E33',0.8);KB(c,-3.6,-8.6,7,5,0.4,'#FFFFFF','#AEBAC5',0.5);
+  KE(c,0,4,8,4.4,['#6FA0D8','#F0A35E','#7FC2A0','#B79DEA','#E58A97'][i%5],'rgba(40,50,70,.45)',0.8);KE(c,-6,0,1.8,2.4,'#F3CDA9','rgba(110,70,45,.5)',0.5);KE(c,6,0,1.8,2.4,'#F3CDA9','rgba(110,70,45,.5)',0.5);
+  KE(c,0,3,4.7,5,['#3A2E28','#5B4030','#2B2B33','#6B4A32'][i%4],'rgba(20,20,25,.5)',0.6);c.strokeStyle='rgba(255,255,255,.3)';c.lineWidth=0.9;c.beginPath();c.arc(-0.6,2.4,3,-2.6,-1.3);c.stroke();c.restore();
+}
+function scene(c,W,H,prog){
+  var r=calc(),A=Number(ach.value),fin=prog>=1,ran=prog>0,i;
+  c.fillStyle=KG(c,0,0,0,H,['#DDEBF7','#F6FAFE']);c.fillRect(0,0,W,H);
+  KT(c,'위에서 본 교실',10,20,13,'#3B4652','left',true);KT(c,r.N+'명 · '+r.V+' m³',330,20,14,'#1D55CC','right',true);
+  /* 바닥 넓이가 부피에 비례(천장 높이는 같다고 봄) */
+  var k=Math.sqrt(r.V/400),w=246*k,h=148*k,x=W/2-w/2,y=106-h/2;
+  KB(c,x-5,y-5,w+10,h+10,3,'#8C7A5E');KB(c,x-1,y-1,w+2,h+2,1,KG(c,0,y,0,y+h,['#F3E3C6','#E8D2AC']));
+  c.strokeStyle='rgba(150,105,55,.16)';c.lineWidth=1;for(i=1;i*12<h;i++){c.beginPath();c.moveTo(x,y+i*12);c.lineTo(x+w,y+i*12);c.stroke();}
+  if(fin){var st=isFinite(r.steady)?r.steady:4000,al=Math.min(0.5,(st-420)/2600);c.fillStyle='rgba(120,110,130,'+Math.max(0,al).toFixed(3)+')';c.fillRect(x,y,w,h);}
+  KB(c,W/2-w*0.3,y-3.5,w*0.6,5,1,'#2F6B4F','#1D4634',0.8);
+  var ih=h-10,cols=Math.min(r.N,Math.max(1,Math.ceil(Math.sqrt(r.N*w/ih)))),rows=Math.ceil(r.N/cols);while(cols<r.N&&w/cols>ih/rows*1.6){cols++;rows=Math.ceil(r.N/cols);}
+  var cw=w/cols,rh=ih/rows,s=Math.min(1.25,cw/18,rh/20);
+  for(i=0;i<r.N;i++){var ro=Math.floor(i/cols),inr=ro===rows-1?r.N-ro*cols:cols;seat(c,x+w/2+((i%cols)-(inr-1)/2)*cw,y+9+(ro+0.5)*rh+s*0.5,s,i);}
+  if(fin){var nd=Math.min(130,Math.round(st/20));for(i=0;i<nd;i++)KE(c,x+3+rnd(i,1)*(w-6),y+4+rnd(i,2)*(h-8),1.3,1.3,'rgba(75,60,95,.7)');}
+  /* 창과 문: 열린 폭과 화살표 길이가 환기 횟수에 비례 */
+  var gh=h*0.62*A/10,al2=8+A*2.6;
+  [[x-5,-1],[x+w,1]].forEach(function(q,j){KB(c,q[0]-0.5,y+h*0.19,6,h*0.62,0.5,'#BFE1F5','#5C7D95',0.9);if(gh>0){c.fillStyle='#FFFFFF';c.fillRect(q[0]-1,y+h*0.5-gh/2,7,gh);
+    var n=Math.max(1,Math.min(5,Math.round(gh/16)));for(i=0;i<n;i++){var yy=y+h*0.5+(i-(n-1)/2)*Math.min(16,gh/n);if(!j)KARR(c,x-6-al2,yy,x-6,yy,'#2F8FCF',2.4,8);else KARR(c,x+w+6,yy,x+w+6+al2,yy,'#7B6C8C',2.4,8);}}});
+  KT(c,A>0?'바깥 공기':'창문 닫힘',10,197,12.5,A>0?'#1F78B4':'#B3384A','left',true);KT(c,A>0?'나가는 공기':'',330,197,12.5,'#6A5A7C','right',true);
+  /* 농도 눈금 400~2000 ppm */
+  KINFO(c,7,205,326,70);var gx=26,gw=288,gy=233;function G(v){return gx+gw*Math.max(0,Math.min(1,(v-400)/1600));}
+  KT(c,'이산화 탄소 농도',18,223,13,'#1D2433','left',true);KT(c,'목표 '+r.Tg+' ppm',322,223,13,'#2F7D55','right',true);
+  KB(c,gx,gy,gw,12,3,KG(c,gx,0,gx+gw,0,['#BFE6CF','#F7E3A3','#F0B09A']),'#AEBAC5',0.9);
+  KPOLY(c,[[G(r.Tg),gy-1],[G(r.Tg)-5,gy-9],[G(r.Tg)+5,gy-9]],'#2F7D55','#FFFFFF',0.8);c.fillStyle='#2F7D55';c.fillRect(G(r.Tg)-1,gy-1,2,14);
+  if(fin){if(isFinite(r.steady)&&r.steady<=2000)KDOT(c,G(r.steady),gy+6,5,'#D9495D');else KPOLY(c,[[gx+gw+9,gy+6],[gx+gw-5,gy-3],[gx+gw-5,gy+15]],'#D9495D','#FFFFFF',1);}
+  [400,800,1200,1600,2000].forEach(function(q){KT(c,q+(q===2000?' ppm':''),G(q)-(q===2000?15:0),gy+27,12,'#64748B','center');});
+  /* 환기량 견주기 */
+  KINFO(c,7,282,326,142);var mx=Math.max(r.Qneed,r.Qnow)*1.02||1,L=98,F=146;
+  [['필요 환기량',r.Qneed,'#9A7CD8',293],['지금 환기량',r.Qnow,r.ok?'#5DB081':'#E05C6E',318]].forEach(function(q){KT(c,q[0],18,q[3]+13,13,'#3B4652','left',true);KB(c,L,q[3],F,17,4,'#EEF3FB','#D3DCE9',0.8);
+    var fw=F*q[1]/mx*prog;if(fw>0.6){KB(c,L,q[3],fw,17,Math.min(4,fw/2),q[2]);c.fillStyle='rgba(255,255,255,.28)';c.fillRect(L+1,q[3]+2,Math.max(0,fw-2),5);}KT(c,fin?Math.round(q[1]).toLocaleString()+' m³/h':'? m³/h',324,q[3]+13,13,fin?'#1D2433':'#7B8AA3','right',true);});
+  if(fin){
+    KT(c,r.ok?'목표 농도를 지킬 수 있습니다':'환기량이 부족합니다',W/2,358,16,r.ok?'#2F7D55':'#B3384A','center',true);
+    KT(c,'필요 '+r.achNeed.toFixed(1)+'회/시 · 지금 '+A.toFixed(1)+'회/시',W/2,378,13.5,'#1D2433','center',true);
+    KT(c,isFinite(r.steady)?'이대로 두면 '+Math.round(r.steady).toLocaleString()+' ppm에서 멈춤':'환기 0회: 농도가 멈추지 않고 올라감',W/2,397,13,'#53617A','center');KT(c,'내쉬는 CO₂ '+r.G.toFixed(2)+' m³/h',W/2,415,12.5,'#64748B','center');
+  }else{KT(c,ran?'필요한 양과 견주는 중':'지금 환기로 목표를 지킬 수 있을까요?',W/2,369,14.5,'#1D2433','center',true);KT(c,'지금 1시간에 '+A.toFixed(1)+'번 공기를 바꿔요',W/2,393,13,'#53617A','center');}
+}
+/* 장면은 340 너비로 그리고 캔버스 크기에 맞춰 키운다. q: 0 = 누르기 전(조건만 보임), 0~1 = 진행 중, 1 = 결과 */
+var FIRST=null,LQ=0;
+function draw(q){
+  if(q>0&&FIRST===null)FIRST=out.innerHTML;
+  if(!q&&LQ>0)out.innerHTML=FIRST;   /* 조건을 바꾸면 지난 결과 글을 지운다 */
+  LQ=q;
   c.clearRect(0,0,cvv.width,cvv.height);
-  var L=30,W=cvv.width-60;
-  var mx=Math.max(r.Qneed,r.Qnow)*1.1||1;
-  c.fillStyle='#53617a';c.font='bold 13px sans-serif';c.textAlign='left';
-  c.fillText('필요 환기량',L,54);
-  c.fillStyle='#eef3fb';c.fillRect(L,62,W,34);
-  c.fillStyle='#9a7cd8';c.fillRect(L,62,W*(r.Qneed/mx)*prog,34);
-  c.fillStyle='#fff';c.font='bold 13px sans-serif';c.textAlign='right';
-  if(r.Qneed/mx>0.22)c.fillText(Math.round(r.Qneed)+' m³/h',L+W*(r.Qneed/mx)-8,84);
-  c.fillStyle='#53617a';c.textAlign='left';c.font='bold 13px sans-serif';
-  c.fillText('지금 환기량',L,132);
-  c.fillStyle='#eef3fb';c.fillRect(L,140,W,34);
-  c.fillStyle=r.ok?'#6ab98a':'#e05c6e';c.fillRect(L,140,W*(r.Qnow/mx)*prog,34);
-  c.fillStyle='#fff';c.textAlign='right';
-  if(r.Qnow/mx>0.22)c.fillText(Math.round(r.Qnow)+' m³/h',L+W*(r.Qnow/mx)-8,162);
-  c.textAlign='center';c.fillStyle='#1d2433';c.font='bold 17px sans-serif';
-  c.fillText('필요 환기횟수 '+r.achNeed.toFixed(1)+' 회/시',cvv.width/2,214);
-  c.font='14px sans-serif';c.fillStyle='#53617a';
-  c.fillText('지금 '+Number(ach.value).toFixed(1)+' 회/시 · CO₂ 발생 '+r.G.toFixed(2)+' m³/h',cvv.width/2,238);
-  c.font='bold 15px sans-serif';
-  c.fillStyle=r.ok?'#3f8a63':'#b3384a';
-  c.fillText(r.ok?'목표 농도를 지킬 수 있습니다':'환기량이 부족합니다',cvv.width/2,268);
-  c.font='13px sans-serif';c.fillStyle='#53617a';
-  c.fillText(isFinite(r.steady)?('이대로 두면 '+Math.round(r.steady)+' ppm에서 멈춤'):'환기 0 — 농도가 멈추지 않고 올라감',cvv.width/2,292);
+  c.save();var z=cvv.width/340;c.scale(z,z);scene(c,340,cvv.height/z,q);c.restore();
 }
 return {
   columns:['인원','부피(m³)','목표(ppm)','필요 환기량(m³/h)','지금 환기량(m³/h)','필요 환기 횟수(회/시)','멈추는 농도(ppm)'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
     out.innerHTML='조건을 정하고 <b>설계 검토</b>를 눌러 필요 환기량과 비교해 보세요.';},
   run:function(done){
     var t=0,iv=setInterval(function(){t++;draw(Math.min(t/24,1));
