@@ -37,6 +37,7 @@ header.lab p{margin:0;font-size:1rem;color:#53617a;line-height:1.55}
 .card{background:#fff;border:2px solid #e2e9f4;border-radius:1rem;padding:1.1rem;box-shadow:0 2px 10px rgba(30,50,90,.05)}
 .card h2{font-size:1.15rem;margin:0 0 .8rem}
 canvas{width:100%;height:auto;display:block;border-radius:.7rem;background:#fbfdff;border:1px solid #e6edf7}
+#cv{max-width:470px;margin:0 auto}
 .ctrl{margin:.9rem 0 0}
 .ctrl label{display:block;font-size:1rem;font-weight:700;margin-bottom:.3rem}
 .ctrl .val{color:#2f6df0}
@@ -146,7 +147,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>표면 구조와 물방울</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="680" height="1160"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -166,7 +167,7 @@ tbody tr:nth-child(even){background:#fafcff}
             <tbody id="tbody"></tbody>
           </table>
         </div>
-        <div class="note">돌기 사이에 <b>공기가 갇히면</b> 물방울이 바닥에 조금만 닿아 더 동그랗게 섭니다. 150도를 넘으면 초발수라고 하고, 기울기까지 있어야 굴러 떨어져요. 자세한 식은 위의 <b>원리</b>에서 볼 수 있어요.</div>
+        <div class="note">위는 기울인 연잎, 가운데는 잎 표면을 크게 본 모습입니다(가로·세로 같은 배율). 물방울은 옆에서 본 모양이에요. 돌기 높이는 이 계산식에 들어가지 않아 각도를 바꾸지 않습니다. 150도를 넘으면 <b>초발수</b>라고 합니다.  자세한 식은 위의 <b>원리</b>에서 볼 수 있어요.</div>
       </div>
     </div>
   </section>
@@ -184,10 +185,58 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ================= 그림 도구 (교과서 그림) ================= */
+var FONT = "Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 매끈한 닫힌 곡선(점을 지나감) */
+function KSM(c, P, open){ var n = P.length, g = function(i){ return open ? P[Math.max(0, Math.min(n - 1, i))] : P[(i + n) % n]; }, m = open ? n - 1 : n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+  for (var i = 0; i < m; i++){ var a = g(i - 1), b = g(i), d = g(i + 1), e = g(i + 2); c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); } if (!open) c.closePath(); }
+/* 둥근 끝 굵은 선(팔·다리·손가락): 테두리 + 속 */
+function KL(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; KSM(c, P, true); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.8; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+function KEZ(t){ return t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t); }
+/* 물음표 아니면 값 */
+function KBG(c, W, y, H){ c.fillStyle = '#EEF2F5'; c.fillRect(0, y, W, H); }
+/* 이름표 */
+function KTAG(c, s, x, y, sz, col, al){ var w = KW(c, s, sz, true) + 12, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz, w, sz + 7, 5, 'rgba(255,255,255,.93)', col, 1); KT(c, s, L + 6, y + 1, sz, col, 'left', true); return w; }
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KCLIP(c, x, y, w, h, fn){ c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); fn(); c.restore(); }
+/* 하늘과 땅, 길 */
+function KSKY(c, W, H, gy, a){ c.fillStyle = KG(c, 0, 0, 0, gy, [a || '#D6EAF6', '#F6FAF6']); c.fillRect(0, 0, W, gy); [[W * 0.18, 22, 22], [W * 0.62, 15, 17], [W * 0.88, 30, 19]].forEach(function(q){ KE(c, q[0], q[1], q[2], 5, 'rgba(255,255,255,.8)'); KE(c, q[0] + 5, q[1] - 4, q[2] * 0.5, 5, 'rgba(255,255,255,.8)'); }); }
+/* 장면은 340 너비로 그리고, 캔버스는 화면 폭에 맞춰 그림째 줄거나 커진다 */
+function KFRM(cv, c, H, fn){ var k = (window.devicePixelRatio || 1) > 1.4 ? 3 : 2; if (cv.width !== 340 * k || cv.height !== H * k){ cv.width = 340 * k; cv.height = H * k; } c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.setLineDash([]); c.clearRect(0, 0, cv.width, cv.height); c.setTransform(k, 0, 0, k, 0, 0); KBG(c, 340, 0, H); fn(); }
+function seg(c, x1, y1, x2, y2, col, w){ c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }
+function KCL(v){ return v < 0 ? 0 : v > 1 ? 1 : v; }
+/* 카드 제목 */
+function KHD(c, s, x, y, r, rx, col){ KT(c, s, x, y, 13.5, '#1E2833', 'left', true); if (r) KT(c, r, rx || 324, y, 13, col || '#53617A', 'right', false); }
+
 var LAB=(function(){
 var out,c,cvv;
 var th=document.getElementById('th'),f=document.getElementById('f'),h=document.getElementById('h'),sl=document.getElementById('sl');
-function u(id,el,fn){el.oninput=function(){document.getElementById(id).textContent=fn?fn(el.value):el.value;draw(0);};}
+function u(id,el,fn){el.oninput=function(){document.getElementById(id).textContent=fn?fn(el.value):el.value;redo();};}
 u('vT',th);u('vF',f,function(v){return (Number(v)*100).toFixed(0);});u('vH',h);u('vS',sl);
 function calc(){
   var T=Number(th.value)*Math.PI/180,F=Number(f.value),S=Number(sl.value);
@@ -197,64 +246,45 @@ function calc(){
   var roll=(star>=150&&S>=Math.max(2,(180-star)*1.2));
   return {flat:Number(th.value),star:star,F:F,S:S,super:star>=150,roll:roll};
 }
-function draw(prog){
-  var v=calc();
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var S=Number(sl.value)*Math.PI/180;
-  var cx=cvv.width/2,cy=180;
-  c.save();c.translate(cx,cy);c.rotate(S);
-  c.fillStyle='#cdd8ea';c.fillRect(-170,0,340,16);
-  var hh=Number(h.value)*0.7;
-  var pitch=Math.max(6,18*v.F+4);
-  for(var x=-170;x<170;x+=pitch){
-    c.fillStyle='#b9c7dd';
-    c.fillRect(x,-hh,Math.max(2,pitch*v.F),hh);
-  }
-  var R=44;
-  var ang=v.star*Math.PI/180;
-  var lift=(v.star>90)?R*0.55:0;
-  var slide=v.roll?prog*150:0;
-  c.translate(slide,0);
-  c.beginPath();
-  var cyc=-hh-R*Math.sin(ang-Math.PI/2)*0.0-R*0.55;
-  c.fillStyle='rgba(74,140,200,.7)';
-  if(v.star>=140){
-    c.arc(0,-hh-R*0.92,R*0.88,0,Math.PI*2);
-  }else{
-    var yBase=-hh;
-    c.save();
-    c.beginPath();c.rect(-200,-260,400,260+yBase);c.clip();
-    c.beginPath();
-    var rr=R*(1+ (90-v.star)/180);
-    c.arc(0,yBase+rr*Math.cos(ang),rr,0,Math.PI*2); /* 접촉각 θ인 물방울: 원 중심은 표면에서 r·cosθ 아래(θ<90°면 납작, θ>90°면 둥긂) */
-    c.fill();
-    c.restore();
-    c.beginPath();
-  }
-  c.fill();
-  c.restore();
-  var by=cvv.height-92,W=cvv.width-60;
-  c.fillStyle='#53617a';c.font='bold 12px sans-serif';c.textAlign='left';
-  c.fillText('평평할 때 '+v.flat+'°',30,by-6);
-  c.fillStyle='#eef3fb';c.fillRect(30,by,W,18);
-  c.fillStyle='#8a93a5';c.fillRect(30,by,W*(v.flat/180),18);
-  c.fillStyle='#53617a';c.fillText('돌기 있는 표면 '+v.star.toFixed(1)+'°',30,by+36);
-  c.fillStyle='#eef3fb';c.fillRect(30,by+42,W,18);
-  c.fillStyle=v.super?'#6ab98a':'#2f6df0';c.fillRect(30,by+42,W*(v.star/180)*prog,18);
-  var sx=30+W*(150/180);
-  c.strokeStyle='#1d2433';c.setLineDash([4,3]);c.lineWidth=2;
-  c.beginPath();c.moveTo(sx,by+38);c.lineTo(sx,by+64);c.stroke();c.setLineDash([]);
-  c.fillStyle='#1d2433';c.font='bold 10px sans-serif';c.textAlign='center';
-  c.fillText('초발수 150°',sx,by+78);
-  c.font='bold 15px sans-serif';
-  c.fillStyle=v.roll?'#3f8a63':'#53617a';
-  /* 90° 이상이면 물방울로 맺힘 — '퍼져 붙는다'는 90° 미만(친수)일 때만 */
-  c.fillText(v.roll?'물방울이 굴러 떨어집니다 (자정 효과)':(v.super?'초발수이지만 기울기가 부족합니다':(v.star>=90?'물방울로 맺히지만 초발수(150°)는 아닙니다':'표면에 퍼져 붙습니다')),cvv.width/2,30);
-}
+var msg0='';
+/* 조건이 바뀌면 결과를 지우고 '누르기 전' 그림으로 */
+function redo(){if(!c)return;out.innerHTML=msg0;draw(null);}
+/* 접촉각 A(도)인 물방울: (x, y) = 바닥 가운데, R0 = 공 모양일 때 반지름. 부피가 같게 그린다. 바닥 반너비를 돌려준다 */
+function KDROP(c, x, y, R0, A){ var a = A * Math.PI / 180, q = Math.cos(a), R = R0 / Math.pow(Math.max(0.004, (2 - 3 * q + q * q * q) / 4), 1 / 3), cy = y + R * q; c.beginPath(); c.arc(x, cy, R, Math.PI * 1.5 - a, Math.PI * 1.5 + a, false); c.closePath(); KP(c, KG(c, x - R, cy - R, x + R * 0.6, y, ['#E3F4FD', '#8CC8EA', '#4E9BD0']), '#2F78B0', 1); var hh = R * (1 - q); KE(c, x - R0 * 0.32, y - hh * 0.72, R0 * 0.17, Math.min(R0 * 0.26, hh * 0.13), 'rgba(255,255,255,.9)', null, 0, 0.5); return R * Math.sin(a); }
+/* 접촉각 표시: 오른쪽 접촉점 (x, y) 에서 물 쪽으로 잰 각 */
+function KANG(c, x, y, A, col){ var a = A * Math.PI / 180; c.beginPath(); c.moveTo(x, y); c.arc(x, y, 15, Math.PI, Math.PI + a, false); c.closePath(); c.fillStyle = 'rgba(240,144,58,.32)'; c.fill(); seg(c, x, y, x - Math.cos(a) * 27, y - Math.sin(a) * 27, col, 1.8); seg(c, x - 20, y, x, y, col, 1.8); }
+/* k: null = 누르기 전, 0~1 = 진행, 1 = 결과 */
+function draw(k){KFRM(cvv,c,580,function(){
+var v = calc(), on = k != null, dn = k >= 1, S = v.S * Math.PI / 180, F = v.F, h0 = Number(h.value), i, E = on ? KEZ(KCL((k - 0.4) / 0.6)) : 0, fall = on ? KCL(k / 0.35) : 0, cx = 150, cy = 118, R0 = 13;
+  /* 연못과 기울인 연잎 */
+  KSKY(c, 340, 224, 196); for (i = 0; i < 9; i++) KE(c, i * 44, 192, 30, 11 + i % 3 * 4, '#A9CDA0'); c.fillStyle = KG(c, 0, 192, 0, 224, ['#9CCFDF', '#5FA6C2']); c.fillRect(0, 192, 340, 32); [[36, 214, 30], [292, 212, 38], [236, 219, 20]].forEach(function(q){ KE(c, q[0], q[1], q[2], q[2] * 0.17, '#6FAE6A', '#3F7D4A', 1); });
+  seg(c, 300, 208, 304, 150, '#5E9A58', 3.4); [[-0.95, 16], [0.95, 16], [-0.5, 20], [0.5, 20], [0, 22]].forEach(function(q){ KE(c, 304 + Math.sin(q[0]) * 11, 144 - Math.cos(q[0]) * 11, 5.6, q[1] * 0.72, KG(c, 304, 120, 304, 156, ['#F2A6C0', '#FCE6EE']), '#C56C8C', 0.8, q[0]); });
+  c.beginPath(); c.moveTo(cx, cy + 6); c.quadraticCurveTo(cx - 6, 165, cx - 2, 212); c.strokeStyle = '#4E8A4C'; c.lineWidth = 6; c.stroke(); KE(c, cx - 2, 212, 12, 2.4, 'rgba(255,255,255,.5)');
+  if (v.S){ c.save(); c.setLineDash([4, 4]); seg(c, cx, cy + 0.5, cx + 124, cy + 0.5, '#5C6B7A', 1.3); c.restore(); c.beginPath(); c.arc(cx, cy, 92, 0, S); c.strokeStyle = '#C8463D'; c.lineWidth = 2; c.stroke(); }
+  c.save(); c.translate(cx, cy); c.rotate(S); c.beginPath(); c.moveTo(-122, -7); c.quadraticCurveTo(-112, 0, -98, 0); c.lineTo(98, 0); c.quadraticCurveTo(112, 0, 122, -7); c.quadraticCurveTo(110, 9, 60, 11); c.lineTo(-60, 11); c.quadraticCurveTo(-110, 9, -122, -7); c.closePath(); KP(c, KG(c, 0, -4, 0, 12, ['#8FCB7C', '#4F9450']), '#356E3C', 1.2); for (i = -3; i <= 3; i++) seg(c, i * 6, 10, i * 30, 2, 'rgba(40,95,50,.4)', 1);
+  var sl2 = v.roll ? E * 100 : 0, dust = [24, 38, 50, 63, 78, 90]; dust.forEach(function(d, j){ if (!(v.roll && on && fall >= 1 && sl2 > d - 6)) KE(c, d, -1.6, 2, 1.6, '#8A6A48', '#5E4326', 0.4); }); [-30, -52, -74].forEach(function(d){ KE(c, d, -1.6, 2, 1.6, '#8A6A48', '#5E4326', 0.4); });
+  if (on && fall >= 1){ var A = v.star, w = KDROP(c, sl2, 0, R0, A); if (v.roll){ dust.forEach(function(d, j){ if (sl2 > d - 6){ var t = j * 1.05 + sl2 / R0; KE(c, sl2 + Math.cos(t) * 8, -R0 * 0.95 + Math.sin(t) * 8, 1.7, 1.4, '#8A6A48'); } }); [0, 1, 2].forEach(function(q){ seg(c, sl2 - 20 - q * 3, -7 - q * 6, sl2 - 31 - q * 3, -7 - q * 6, 'rgba(47,120,176,.7)', 1.6); }); } } c.restore();
+  if (v.S) KTAG(c, '기울기 ' + v.S + '°', 262, 112, 13, '#B0382F', 'center'); else KTAG(c, '기울기 0°', 262, 100, 13, '#5C6B7A', 'center');
+  /* 스포이트를 쥔 손 */
+  KL(c, [[256, -8], [206, 20], [184, 26]], 24, '#7FB3D5', 'rgba(30,60,90,.4)'); KL(c, [[196, 23], [172, 26]], 15, '#F4CDAE', 'rgba(140,85,50,.5)'); KB(c, cx - 7, 8, 14, 24, 6, KG(c, cx - 7, 0, cx + 7, 0, ['#E8796E', '#B0382F']), '#7E2A22', 1); KB(c, cx - 8, 30, 16, 5, 1.5, '#F4F6F8', '#8C99A8', 0.9); KPOLY(c, [[cx - 4.6, 35], [cx + 4.6, 35], [cx + 4.6, 52], [cx + 1.6, 62], [cx - 1.6, 62], [cx - 4.6, 52]], 'rgba(214,236,247,.9)', '#6B8CA8', 1); KPOLY(c, [[cx - 3.4, on ? 50 : 40], [cx + 3.4, on ? 50 : 40], [cx + 3.4, 52], [cx + 1, 61], [cx - 1, 61], [cx - 3.4, 52]], '#7CBFE6'); [[14, 0], [20, 1], [27, 1.6]].forEach(function(q){ KL(c, [[cx + 24, q[0] + 5], [cx + 9, q[0] + 1], [cx - 3 + q[1], q[0] + 2]], 5.6, '#F4CDAE', 'rgba(140,85,50,.5)'); });
+  if (!on || fall < 1){ var dy = on ? 66 + (cy - 66 - R0) * fall * fall : 68, dr = on ? R0 * 0.9 : 6.5; c.beginPath(); c.moveTo(cx, dy - dr * 1.7); c.quadraticCurveTo(cx + dr, dy - dr * 0.5, cx + dr, dy + dr * 0.1); c.arc(cx, dy + dr * 0.1, dr, 0, Math.PI); c.quadraticCurveTo(cx - dr, dy - dr * 0.5, cx, dy - dr * 1.7); c.closePath(); KP(c, KG(c, cx - dr, 0, cx + dr, 0, ['#DDF1FC', '#4E9BD0']), '#2F78B0', 1); }
+  KT(c, '갈색 점은 먼지', 8, 20, 12.5, '#4A5868');
+  /* 표면을 크게: 돌기 간격 20µm, 가로·세로 모두 1µm = 1.5px */
+  KCARD(c, 6, 230, 328, 130); KHD(c, '잎 표면을 크게 보면', 14, 249); [['#9AD0EE', '물'], ['#F7F3DC', '공기'], ['#7DBB6C', '돌기']].forEach(function(q, j){ var X = [208, 243, 290][j]; KB(c, X, 239, 10, 10, 2, q[0], '#8C99A8', 0.8); KT(c, q[1], X + 13, 248.5, 12, '#26313D'); });
+  var gy = 346, um = 1.5, P = 20 * um, tp = gy - h0 * um, bw = Math.max(1.6, P * F); KCLIP(c, 14, 256, 270, 98, function(){ c.fillStyle = '#F7F3DC'; c.fillRect(14, 256, 270, 98); if (on && fall >= 1){ c.fillStyle = KG(c, 0, 256, 0, tp, ['#BFE2F5', '#7FC0E6']); c.beginPath(); c.moveTo(14, 256); c.lineTo(284, 256); for (i = 9; i >= 0; i--){ var X = 14 + i * P; c.lineTo(X + (P + bw) / 2, tp); c.lineTo(X + (P - bw) / 2, tp); if (F < 0.99 && i > 0) c.quadraticCurveTo(X, tp + Math.min(3.4, h0 * um * 0.4) * 2 * (1 - F), X - (P - bw) / 2, tp); } c.lineTo(14, tp); c.closePath(); c.fill(); }
+    for (i = 0; i < 9; i++){ var X2 = 14 + i * P + (P - bw) / 2; if (F > 0.99) c.fillStyle = '#7DBB6C'; else c.fillStyle = KG(c, X2, 0, X2 + bw, 0, ['#93CB82', '#5F9F55']); c.fillRect(X2, tp, bw + (F > 0.99 ? 0.6 : 0), h0 * um + 1); } c.fillStyle = '#5F9F55'; c.fillRect(14, gy, 270, 10); });
+  c.strokeStyle = '#B9C9BC'; c.lineWidth = 1; c.strokeRect(14, 256, 270, 98); seg(c, 291, tp, 291, gy, '#1E2833', 1.6); [tp, gy].forEach(function(q){ seg(c, 287, q, 295, q, '#1E2833', 1.6); }); KT(c, h0 + 'µm', 329, Math.max(275, (tp + gy) / 2 + 5), 12.5, '#1E2833', 'right', true);
+  if (!on) KTAG(c, '물이 닿는 비율 ' + Math.round(F * 100) + '%', 149, 276, 12.5, '#2F6B3A', 'center'); else if (dn) KTAG(c, '물이 닿는 비율 ' + Math.round(F * 100) + '%', 149, 276, 12.5, '#24518A', 'center');
+  /* 서는 각 비교 */
+  KCARD(c, 6, 366, 161, 102); KCARD(c, 173, 366, 161, 102); [[86, '평평한 표면', v.flat, true, 0], [253, '돌기 있는 표면', v.star, dn, 1]].forEach(function(q){ KT(c, q[1], q[0] - 70, 384, 12.5, '#1E2833', 'left', true); KT(c, q[3] ? (q[4] ? q[2].toFixed(1) : q[2]) + '°' : '?', q[0] + 72, 385, 14, q[3] ? '#A85A10' : '#8C99A8', 'right', true); c.fillStyle = q[4] ? '#7DBB6C' : '#A9B6C4'; c.fillRect(q[0] - 70, 452, 140, 8); if (q[4]) for (i = 0; i < 28; i++) c.fillRect(q[0] - 70 + i * 5, 449.6, 2, 3); if (q[3]){ var w = KDROP(c, q[0], q[4] ? 449.6 : 452, 23, q[2]); KANG(c, q[0] + w, q[4] ? 449.6 : 452, q[2], '#A85A10'); } else KT(c, '?', q[0], 438, 30, '#A9B6C4', 'center', true); });
+  /* 각 눈금 */
+  KCARD(c, 6, 474, 328, 48); var gx = function(a){ return 20 + a / 180 * 300; }; KB(c, 20, 490, 300, 11, 5, '#EDF1F6', '#CBD5DF', 0.9); KB(c, gx(150), 490, 50, 11, 3, '#BFE3CC', '#5AAB7C', 0.9); [0, 90, 150, 180].forEach(function(a){ seg(c, gx(a), 501, gx(a), 505, '#5C6B7A', 1.2); KT(c, a + '°', a === 180 ? 320 : a === 0 ? 22 : gx(a), 517, 12, a === 150 ? '#2F7D56' : '#4A5868', a === 180 ? 'right' : 'center', a === 150); }); KT(c, '초발수', gx(165), 487, 12, '#2F7D56', 'center', true); KE(c, gx(v.flat), 495.5, 6, 6, '#8C99A8', '#fff', 1.4); if (on && fall >= 1) KE(c, gx(v.flat + (v.star - v.flat) * E), 495.5, 7, 7, '#F0903A', '#fff', 1.6); KT(c, '회색: 평평할 때', gx(48), 517, 12, '#5C6B7A', 'center');
+  KCAP(c, 6, 528, 328, 46, dn ? [[v.roll ? '또르르 굴러 떨어지며 먼지를 데려가요' : v.super ? '초발수인데 기울기가 부족해 맺혀 있어요' : v.star >= 90 ? '물방울로 맺히지만 초발수는 아니에요' : '표면에 퍼져 붙어요', v.roll ? '#2F7D56' : '#1E2833', true, 14], ['서는 각 ' + v.flat + '° → ' + v.star.toFixed(1) + '°', '#A85A10', true, 13]] : [[on ? '떨어뜨리는 중…' : '이 물방울, 굴러갈까요 퍼질까요?', '#1E2833', true, 14]], dn ? (v.roll ? '#5AAB7C' : '#F0903A') : null);
+});}
 return {
   columns:['평평할 때','닿는 비율','돌기','기울기','서는 각','굴러감'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
-    out.innerHTML='재료와 표면 구조를 정하고 <b>물방울 떨어뜨리기</b>를 눌러 보세요. 누르기 전에 <b>굴러갈지 퍼질지</b> 먼저 짐작해 보세요.';},
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;
+    msg0='재료와 표면 구조를 정하고 <b>물방울 떨어뜨리기</b>를 눌러 보세요. 누르기 전에 <b>굴러갈지 퍼질지</b> 먼저 짐작해 보세요.';redo();},
   run:function(done){
     var t=0,iv=setInterval(function(){t++;draw(Math.min(t/30,1));
       if(t>=30){clearInterval(iv);var v=calc();
@@ -287,7 +317,7 @@ return {
     h2+='<p style="font-size:1.03rem;line-height:1.85">평평할 때 105°는 그냥 물이 잘 안 묻는 정도지만, 돌기 사이에 공기를 가두면 150°를 넘어 초발수가 됩니다. '+
         '연잎이 스스로 깨끗해지는 원리이고, 생물학이 재료공학에 준 답입니다.</p>'+
         '<ol style="font-size:1rem;line-height:1.9;padding-left:1.2rem">'+
-        '<li>평평할 때 60°로 물이 잘 묻는 재료로도 초발수를 만들 수 있나요? 닿는 비율을 아주 낮춰 확인해 보세요.</li>'+
+        '<li>평평할 때 60°로 물이 잘 묻는 재료로도 초발수를 만들 수 있나요? 닿는 비율을 아주 낮춰 확인해 보세요. (식으로는 되지만, 실제로는 물이 돌기 사이로 스며들지 않게 버섯 갓 같은 특별한 모양이 필요해요.)</li>'+
         '<li>상어 비늘·새 부리 모양의 고속열차는 각각 어떤 문제를 옮겨 온 사례인가요?</li>'+
         '<li>융합의 출발이 \'문제를 추상적으로 다시 쓰는 일\'인 이유를 설명해 보세요.</li>'+
         '<li>융합팀의 첫 산출물이 왜 기술이 아니라 용어집일까요?</li></ol></div></div>'+
