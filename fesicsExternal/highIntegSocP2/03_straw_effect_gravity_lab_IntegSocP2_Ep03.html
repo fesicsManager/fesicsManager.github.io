@@ -254,7 +254,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="길이 뚫리면 사람이 빠져나가기도 한다 실험 장면"></canvas>
-          <p class="note">점 하나 = A 주민 한 명. 초록 = A에서 이용, 주황 = B로 이동해 이용.</p>
+          <p class="note">건물 한 칸은 A의 시설 규모와 같은 크기예요. 두 도시 사이의 길이는 실제 거리가 아니라 이동 시간(시간 거리)입니다. 사람 하나는 A 주민 한 명이고, 초록은 A에서, 주황은 B에서 이용합니다.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -312,8 +312,35 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
-  c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
+  o = o || {}; var al = o.align || 'left', sz = o.size || 18, B = o.bold ? '700 ' : '';
+  c.fillStyle = o.color || '#1E2833'; c.textAlign = al; c.textBaseline = o.base || 'alphabetic';
+  c.font = B + sz + 'px ' + FONT;
+  /* 좁은 화면: 캔버스 밖으로 넘치면 글자를 줄이고(11px까지), 그래도 넘치면 띄어쓰기에서 줄을 나눈다 */
+  var cv = c.canvas, CW = (cv && cv.clientWidth) || 0, avail = 0;
+  if (CW && c.getTransform){
+    var T = c.getTransform(), d = cv.width / CW, sx = T.a / d, px = (T.a * x + T.e) / d;
+    if (!T.b && !T.c && sx > 0) avail = ((al === 'right' || al === 'end') ? px - 4 : al === 'center' ? 2 * Math.min(px, CW - px) - 4 : CW - px - 4) / sx;
+  }
+  var w = c.measureText(s).width;
+  if (avail > 30 && w > avail){
+    var nz = Math.max(11, Math.floor(sz * avail / w));
+    if (nz < 13 && / /.test(String(s)) && o.wrap !== false){
+      var wz = Math.max(12, Math.min(sz, Math.floor(sz * avail * 1.9 / w))), lines, words = String(s).split(' ');
+      for (;;){
+        c.font = B + wz + 'px ' + FONT; lines = [''];
+        for (var i = 0; i < words.length; i++){ var t = lines[lines.length - 1] ? lines[lines.length - 1] + ' ' + words[i] : words[i];
+          if (c.measureText(t).width <= avail || !lines[lines.length - 1]) lines[lines.length - 1] = t; else lines.push(words[i]); }
+        if ((lines.length <= 2 && Math.max.apply(null, lines.map(function(l){ return c.measureText(l).width; })) <= avail) || wz <= 11) break;
+        wz--;
+      }
+      var lh = Math.round(wz * 1.25), y0 = (o.base === 'bottom') ? y - lh * (lines.length - 1) : y, CH = cv.clientHeight;
+      if (CH && (o.base || 'alphabetic') === 'alphabetic' && y0 + lh * (lines.length - 1) + wz * 0.3 > CH - 2) y0 = CH - 2 - wz * 0.3 - lh * (lines.length - 1);   /* 아래로 넘치면 위로 올림 */
+      for (var k = 0; k < lines.length; k++) c.fillText(lines[k], x, y0 + k * lh);
+      return;
+    }
+    c.font = B + nz + 'px ' + FONT;
+  }
+  c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
 function meter(c, x, y, w, s){
@@ -432,13 +459,62 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KS(c, x, y, rx, ry, a){ KE(c, x, y, rx, ry, 'rgba(40,50,65,' + (a || 0.16) + ')'); }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+var KSKIN = ['#F7D6B8', '#F2CBA6', '#E9BC94', '#F9DCC4', '#DDAA80'], KHAIR = ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'];
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+/* 장면은 340 너비로 그리고 화면 너비에 맞춰 그림째 줄이거나 키운다 */
+function KH(h){ return function(w){ return Math.round(h * Math.min(1.26, w / 340)); }; }
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1.26, W / 340); c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p, r, tau);
+  c.translate((W - 340) / 2, 0); fn(c, 340, H, p, r, tau); c.restore();
+}; }
+function KEZ(t){ return t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t); }
+/* 물음표 아니면 값 */
+function KBG(c, W, y, H){ c.fillStyle = '#EEF2F5'; c.fillRect(0, y, W, H); }
+/* 이름표 */
+function KTAG(c, s, x, y, sz, col, al){ var w = KW(c, s, sz, true) + 12, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz, w, sz + 7, 5, 'rgba(255,255,255,.93)', col, 1); KT(c, s, L + 6, y + 1, sz, col, 'left', true); return w; }
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KARR(c, x1, y1, x2, y2, col, w){ var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + w * 1.6; c.lineCap = 'round'; seg(c, x1, y1, x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a), col, w); c.lineCap = 'butt'; KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)], [x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5)]], col); }
+function KCHIP(c, s, x, y, sz, fill, col, al, line){ var w = KW(c, s, sz, true) + 14, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz * 0.5 - 5, w, sz + 10, (sz + 10) / 2, fill || '#26313D', line, 1.2); KT(c, s, L + 7, y + sz * 0.37, sz, col || '#fff', 'left', true); return w; }
+function KSKY(c, W, h, a, b){ c.fillStyle = KG(c, 0, 0, 0, h, [a || '#CFE6F5', b || '#F3FAFD']); c.fillRect(0, 0, W, h); }
+function KTREE(c, x, y, s, col){ KS(c, x, y, 14 * s, 3 * s, 0.16); KB(c, x - 3.4 * s, y - 26 * s, 6.8 * s, 26 * s, 2, '#8A6238'); [[-10, -34, 12], [10, -34, 12], [0, -44, 14], [0, -31, 12]].forEach(function(q){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[2] * 0.92 * s, col || '#6FB069'); }); [[-7, -40, 6], [3, -50, 6]].forEach(function(q){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[2] * 0.7 * s, 'rgba(255,255,255,.2)'); }); }
+function KCLOUD(c, x, y, s, col){ c.fillStyle = col || 'rgba(255,255,255,.9)'; [[0, 0, 12], [-12, 3, 8], [12, 3, 9], [4, -6, 9]].forEach(function(q){ c.beginPath(); c.arc(x + q[0] * s, y + q[1] * s, q[2] * s, 0, 7); c.fill(); }); c.fillRect(x - 13 * s, y + 3 * s, 27 * s, 8 * s); }
+function KAWN(c, x, y, w, h, a, b){ var n = Math.max(3, Math.round(w / 12)), i, s = w / n; for (i = 0; i < n; i++){ c.beginPath(); c.moveTo(x + i * s, y); c.lineTo(x + (i + 1) * s, y); c.lineTo(x + (i + 1) * s, y + h); c.arc(x + (i + 0.5) * s, y + h, s / 2, 0, Math.PI); c.closePath(); KP(c, i % 2 ? (b || '#FFF8EC') : (a || '#D9694F'), 'rgba(90,40,30,.3)', 0.7); } }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
-      var CW = 900; function tfit(c, s, x, y, o){ o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; var w = c.measureText(String(s)).width, al = o.align || 'left', mw = al === 'center' ? 2 * Math.min(x, CW - x) - 8 : al === 'right' ? x - 8 : CW - x - 8; if (mw > 40 && w > mw){ c.save(); c.translate(x, y); c.scale(mw / w, 1); txt(c, s, 0, 0, o); c.restore(); } else txt(c, s, x, y, o); }
       var SZ = [3, 10, 30], EX = [1, 2];
       function share(t, sz, ex){ var a = 1 / Math.pow(15, ex), b = sz / Math.pow(t, ex); return b / (a + b); }
+function fac(c, x, y, i){ var hos = i % 3 === 0; KB(c, x, y - 20, 17, 20, 1, hos ? '#FFFFFF' : ['#FBE3B6', '#E4ECF4'][i % 2], 'rgba(60,70,85,.6)', 0.8); if (hos){ KB(c, x + 7, y - 17, 3, 9, 0.5, '#2E9E78'); KB(c, x + 4, y - 14, 9, 3, 0.5, '#2E9E78'); } else { KAWN(c, x + 0.5, y - 17, 16, 3, i % 2 ? '#D98E04' : '#C46A8A'); } KB(c, x + 6, y - 6, 5, 6, 0.4, '#8A6A48'); if (!hos){ KB(c, x + 1.8, y - 8, 3.2, 4, 0.4, '#A9CDE4'); KB(c, x + 12, y - 8, 3.2, 4, 0.4, '#A9CDE4'); } }
+function mini(c, x, y, s, col, hi, sk){ KB(c, x - 4.4 * s, y - 12 * s, 3.8 * s, 12 * s, 1.4 * s, '#4A5B70'); KB(c, x + 0.6 * s, y - 12 * s, 3.8 * s, 12 * s, 1.4 * s, '#4A5B70'); KB(c, x - 5.6 * s, y - 22 * s, 11.2 * s, 13 * s, 4 * s, col, 'rgba(30,40,50,.35)', 0.6); KE(c, x, y - 27 * s, 5 * s, 5.2 * s, KSKIN[sk], 'rgba(120,75,45,.45)', 0.5); c.beginPath(); c.arc(x, y - 28 * s, 5.3 * s, Math.PI, 0); KP(c, KHAIR[hi]); }
+function magnet(c, x, y){ c.lineWidth = 5; c.strokeStyle = '#C8463D'; c.beginPath(); c.arc(x, y - 9, 6.4, Math.PI, 0); c.stroke(); KB(c, x - 8.9, y - 9, 5, 5, 0, '#C8463D'); KB(c, x + 3.9, y - 9, 5, 5, 0, '#C8463D'); KB(c, x - 8.9, y - 4, 5, 4, 0, '#C5CCD4'); KB(c, x + 3.9, y - 4, 5, 4, 0, '#C5CCD4'); }
       return {
-        sceneHeight: 420,
+        sceneHeight: KH(520),
         idle: 'B까지 이동 시간과 시설 규모를 고른 뒤 <b>주민 100명의 선택 계산</b>을 누르세요.',
         shortHint: '120분과 40분을 먼저 비교하고, 20~180분 사이를 4곳 이상 더 기록해 곡선을 그려 보세요.',
         params: [
@@ -450,23 +526,23 @@ var LAB = (function(){
           var sz = SZ[p.z], ex = EX[p.e], sb = share(p.t, sz, ex), nb = Math.round(sb * 100), s120 = Math.round(share(120, sz, ex) * 100);
           return {nb:nb, na:100 - nb, sz:sz, ex:ex, base:s120};
         },
-        draw: function(c, W, H, p, r, tau){ CW = W;
-          var ax = 70, bx = W - 90, cy = 150, ra = 40, rb = 40 + 14 * Math.log(SZ[p.z]);
-          var lw = (bx - ax) * Math.min(1, p.t / 180);
-          seg(c, ax, cy, bx, cy, '#8C99A8', 6);
-          c.fillStyle = PAL[1]; c.beginPath(); c.arc(ax, cy, ra, 0, Math.PI * 2); c.fill();
-          c.fillStyle = PAL[6]; c.beginPath(); c.arc(bx, cy, rb, 0, Math.PI * 2); c.fill();
-          txt(c, 'A', ax, cy + 7, {align:'center', bold:true, color:'#fff'}); txt(c, 'B', bx, cy + 7, {align:'center', bold:true, color:'#fff'});
-          tfit(c, '이동 ' + p.t + '분', (ax + bx) / 2, cy - 20, {align:'center', bold:true});
-          tfit(c, '작은 도시 A', ax - 30, cy + ra + 26, {color:'#4A5868'}); tfit(c, '대도시 B (×' + SZ[p.z] + ')', bx, cy + rb + 26, {align:'center', color:'#4A5868'});
-          var gx = 30, gy = 250, cell = Math.min(22, (W - 60) / 20);
-          for (var i = 0; i < 100; i++){
-            var col = i % 20, row = Math.floor(i / 20), x = gx + col * cell + cell / 2, y = gy + row * cell + cell / 2, toB = r && i >= 100 - r.nb;
-            var k = r ? Math.min(1, tau / 0.8) : 0;
-            c.fillStyle = toB ? PAL[6] : PAL[1]; c.globalAlpha = r ? (toB ? 0.4 + 0.6 * k : 1) : 0.5; c.beginPath(); c.arc(x, y, cell * 0.36, 0, Math.PI * 2); c.fill(); c.globalAlpha = 1;
-          }
-          if (r && tau >= 1) tfit(c, 'A에서 ' + r.na + '명 · B로 ' + r.nb + '명', 30, H - 14, {bold:true, color:PAL[0]});
-        },
+        draw: KDRAW(function(c, W, H){ KSKY(c, W, 150); KCLOUD(c, W / 2 - 60, 40, 0.8); c.fillStyle = '#C6DDBB'; c.beginPath(); c.moveTo(0, 128); c.quadraticCurveTo(W * 0.3, 88, W * 0.6, 124); c.quadraticCurveTo(W * 0.8, 96, W, 122); c.lineTo(W, 152); c.lineTo(0, 152); c.fill(); c.fillStyle = KG(c, 0, 146, 0, 194, ['#C2DBA6', '#ABCB8C']); c.fillRect(0, 146, W, 48); KBG(c, W, 194, H); }, function(c, W, H, p, r, tau){
+  var n = SZ[p.z], gap = p.t * 0.82, bx = 66 + gap, i, k = r ? KEZ(tau / 0.85) : 0, done = r && tau >= 0.97, u = r ? (tau * 2) % 1 : 0.42;
+  for (i = 0; i < 3; i++) if (bx + 116 + i * 26 < 324) KTREE(c, bx + 130 + i * 26, 158, 0.62);
+  /* 작은 도시 A = 시설 1, 대도시 B = 시설 n */
+  KS(c, 36, 151, 30, 3, 0.15); [[8, '#D0705A'], [46, '#5E90CC']].forEach(function(h){ KB(c, h[0], 137, 15, 13, 0.5, '#FFF3DC', 'rgba(90,65,40,.5)', 0.8); KPOLY(c, [[h[0] - 2, 137.5], [h[0] + 7.5, 129], [h[0] + 17, 137.5]], h[1], 'rgba(80,35,25,.6)', 0.8); KB(c, h[0] + 5.5, 142, 4.6, 8, 0.4, '#8A6A48'); }); fac(c, 26, 150, 0);
+  KS(c, bx + 57, 151, 58, 3.4, 0.17); for (i = 0; i < n; i++) fac(c, bx + (i % 6) * 19, 150 - Math.floor(i / 6) * 21, i);
+  KCHIP(c, '작은 도시 A', 6, 112, 13, '#1F7A58'); KCHIP(c, '대도시 B · ' + n + '배', Math.max(6, Math.min(334 - 98, bx + 57 - 49)), 150 - Math.ceil(n / 6) * 21 - 14 < 28 ? 30 : 150 - Math.ceil(n / 6) * 21 - 14, 13, '#B06F00');
+  /* 철길과 열차, 시간 거리 */
+  KB(c, 40, 161, bx + 40 - 40, 4, 1, '#8A6238'); seg(c, 40, 160, bx + 40, 160, '#5C6B7A', 1.4); var tx = 44 + (bx - 44 - 8) * u; KB(c, tx, 148, 30, 11, 4, KG(c, 0, 148, 0, 159, ['#F4F7FA', '#B9C6D2']), '#4A5868', 1); c.fillStyle = PAL[0]; c.fillRect(tx + 1, 154.4, 28, 2); [4, 10.5, 17].forEach(function(v){ KB(c, tx + v, 150, 4.6, 3.6, 0.8, '#4A6A8A'); }); [7, 23].forEach(function(v){ KE(c, tx + v, 160, 1.8, 1.8, '#26313D'); });
+  seg(c, 62, 172, 62, 184, PAL[4], 1.6); seg(c, bx, 172, bx, 184, PAL[4], 1.6); seg(c, 62, 178, bx, 178, PAL[4], 2.4); KTAG(c, '이동 시간 ' + p.t + '분', bx + 6, 183, 12.5, '#B0382F');
+  /* 시간의 영향 */
+  KCARD(c, 6, 200, 328, 44); KT(c, '이동 시간이 반이 되면 끌림은', 15, 227, 13, '#1E2833', 'left', true); magnet(c, 202, 231); KARR(c, 216, 223, 234, 223, '#5C6B7A', 2); for (i = 0; i < (p.e ? 4 : 2); i++) magnet(c, 248 + i * 20, 231);
+  /* 주민 100명 */
+  KCARD(c, 6, 250, 328, 218); KT(c, 'A 주민 100명', 15, 270, 13.5, '#1E2833', 'left', true); if (done){ KT(c, 'A에서 ' + r.na + '명', 214, 270, 13.5, '#1F7A58', 'right', true); KT(c, 'B에서 ' + r.nb + '명', 326, 270, 13.5, '#A86A00', 'right', true); } else KT(c, '어디서 이용할까요?', 326, 270, 13, '#5C6B7A', 'right');
+  for (i = 0; i < 100; i++){ var toB = r && i >= 100 - Math.round(r.nb * k); mini(c, 21 + (i % 20) * 15.7, 312 + Math.floor(i / 20) * 37, 1, !r ? '#A9B6C4' : toB ? '#E09A1E' : '#3BA982', (i * 7) % 5, (i * 3) % 5); }
+  KCAP(c, 6, 474, 328, 40, done ? [['B까지 ' + p.t + '분 — A에서 ' + r.na + '명 · B에서 ' + r.nb + '명', r.nb > r.na ? '#A86A00' : '#1F7A58', true, 14.5]] : [['B까지 ' + p.t + '분 · B의 시설은 A의 ' + n + '배', '#1E2833', true, 14.5]], done ? (r.nb > r.na ? PAL[6] : PAL[1]) : null);
+}),
         stats: function(p, r){
           return [['A → B 이동 시간', p.t + '분'], ['B의 시설 규모', 'A의 ' + r.sz + '배'], ['A에서 이용', r.na + '명', PAL[1]], ['B로 이동해 이용', r.nb + '명', PAL[6]],
             ['B까지 2시간일 때와 비교', 'B 이용 ' + r.base + '명 → ' + r.nb + '명' + (r.base > 0 ? ' (약 ' + f(r.nb / r.base, 1) + '배)' : ''), PAL[4]]];
@@ -568,7 +644,7 @@ function autoRecord(){ /* 측정이 끝나면 바로 기록 (기록 버튼 제�
 function nudgeVerify(){ /* 기록이 분석에 필요한 만큼 모이면 데이터 검증으로 가자고 알린다 */
   var res = $('result'), tv = $('tab-verify'); if (!res || !tv) return;
   var d = document.createElement('p'); d.className = 'msg';
-  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">데이터 검증 보기 →</button>';
+  d.innerHTML = '기록이 ' + records.length + '개 모였어요. 이제 결과를 분석해 볼까요? <button type="button" class="btn" style="margin-top:.5rem">결과 비교 보기 →</button>';
   d.querySelector('button').addEventListener('click', function(){ tv.click(); tv.scrollIntoView({behavior:'smooth', block:'start'}); });
   res.appendChild(d);
 }
