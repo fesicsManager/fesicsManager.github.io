@@ -37,6 +37,7 @@ header.lab p{margin:0;font-size:1rem;color:#53617a;line-height:1.55}
 .card{background:#fff;border:2px solid #e2e9f4;border-radius:1rem;padding:1.1rem;box-shadow:0 2px 10px rgba(30,50,90,.05)}
 .card h2{font-size:1.15rem;margin:0 0 .8rem}
 canvas{width:100%;height:auto;display:block;border-radius:.7rem;background:#fbfdff;border:1px solid #e6edf7}
+#cv{max-width:470px;margin:0 auto}
 .ctrl{margin:.9rem 0 0}
 .ctrl label{display:block;font-size:1rem;font-weight:700;margin-bottom:.3rem}
 .ctrl .val{color:#2f6df0}
@@ -103,7 +104,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>드러나는 시점 × 방향</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="680" height="1196"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -148,72 +149,131 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ================= 그림 도구 (교과서 그림) ================= */
+var FONT = "Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KS(c, x, y, rx, ry, a){ KE(c, x, y, rx, ry, 'rgba(40,50,65,' + (a || 0.16) + ')'); }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 매끈한 닫힌 곡선(점을 지나감) */
+function KSM(c, P, open){ var n = P.length, g = function(i){ return open ? P[Math.max(0, Math.min(n - 1, i))] : P[(i + n) % n]; }, m = open ? n - 1 : n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+  for (var i = 0; i < m; i++){ var a = g(i - 1), b = g(i), d = g(i + 1), e = g(i + 2); c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); } if (!open) c.closePath(); }
+/* 둥근 끝 굵은 선(팔·다리·손가락): 테두리 + 속 */
+function KL(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; KSM(c, P, true); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.8; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+/* 방: 벽과 나무 바닥(fy 부터) */
+function KROOM(c, W, H, fy, a, b){ c.fillStyle = KG(c, 0, 0, 0, fy, [a || '#FBF4E6', b || '#F6EAD3']); c.fillRect(0, 0, W, fy); c.fillStyle = KG(c, 0, fy, 0, H, ['#E3BD8B', '#D2A46C']); c.fillRect(0, fy, W, H - fy); c.fillStyle = '#FFFDF7'; c.fillRect(0, fy - 7, W, 7); c.fillStyle = 'rgba(120,85,45,.25)'; c.fillRect(0, fy, W, 1.6);
+  c.strokeStyle = 'rgba(140,95,45,.22)'; c.lineWidth = 1; for (var y = fy + 16, k = 0; y < H; y += 20, k++){ c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); for (var x = (k % 2) * 60 + 30; x < W; x += 120){ c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + 20); c.stroke(); } } }
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+function KEZ(t){ return t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t); }
+/* 물음표 아니면 값 */
+function KBG(c, W, y, H){ c.fillStyle = '#EEF2F5'; c.fillRect(0, y, W, H); }
+/* 이름표 */
+function KTAG(c, s, x, y, sz, col, al){ var w = KW(c, s, sz, true) + 12, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz, w, sz + 7, 5, 'rgba(255,255,255,.93)', col, 1); KT(c, s, L + 6, y + 1, sz, col, 'left', true); return w; }
+/* 책상·탁자 */
+function KDESK(c, x, y, w, h, col){ KS(c, x + w / 2, y + h, w * 0.52, 3, 0.16); [x + 5, x + w - 11].forEach(function(q){ KB(c, q, y + 6, 6, h - 6, 1, '#9A6B3A'); }); KB(c, x, y, w, 8, 2.5, KG(c, 0, y, 0, y + 8, [col || '#D9A76A', '#B9844A']), 'rgba(90,55,25,.4)', 0.8); }
+/* 거래하는 물건: (x, y) = 바닥 가운데 */
+/* 굵은 화살표 */
+function KARW(c, x1, y1, x2, y2, w, col, ln){ var a = Math.atan2(y2 - y1, x2 - x1), d = Math.hypot(x2 - x1, y2 - y1), h = Math.min(d * 0.6, w * 0.9 + 6), b = w / 2 + 3.5 + w * 0.12; c.save(); c.translate(x1, y1); c.rotate(a); KPOLY(c, [[0, -w / 2], [d - h, -w / 2], [d - h, -b], [d, 0], [d - h, b], [d - h, w / 2], [0, w / 2]], col, ln, ln ? 1 : 0); c.restore(); }
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KARR(c, x1, y1, x2, y2, col, w){ var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + w * 1.6; c.lineCap = 'round'; seg(c, x1, y1, x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a), col, w); c.lineCap = 'butt'; KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)], [x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5)]], col); }
+function KCLIP(c, x, y, w, h, fn){ c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); fn(); c.restore(); }
+/* 집 */
+function KHOUSE(c, x, y, w, h, roof, wall){ KS(c, x + w / 2, y, w * 0.56, 3, 0.18); var t = y - h; c.fillStyle = KG(c, x, 0, x + w, 0, [wall || '#FFF6E2', '#EAD9B6']); c.fillRect(x, t + h * 0.38, w, h * 0.62); c.strokeStyle = 'rgba(90,65,40,.5)'; c.lineWidth = 0.9; c.strokeRect(x, t + h * 0.38, w, h * 0.62); KPOLY(c, [[x - w * 0.09, t + h * 0.4], [x + w / 2, t], [x + w * 1.09, t + h * 0.4]], KG(c, 0, t, 0, t + h * 0.4, [roof || '#D0705A', '#9E4636']), 'rgba(80,35,25,.6)', 1);
+  KB(c, x + w * 0.4, y - h * 0.34, w * 0.2, h * 0.34, 1, '#8A5A34', 'rgba(60,35,15,.6)', 0.7); KE(c, x + w * 0.56, y - h * 0.16, w * 0.014 + 0.3, w * 0.014 + 0.3, '#F0D070'); [0.1, 0.68].forEach(function(q){ KB(c, x + w * q, y - h * 0.44, w * 0.21, h * 0.2, 1, '#BFE0F0', '#7A6145', 0.9); seg(c, x + w * (q + 0.105), y - h * 0.44, x + w * (q + 0.105), y - h * 0.24, '#7A6145', 0.8); }); }
+/* 공장 */
+function KFAC(c, x, y, w, h, col, smoke, tm){ KS(c, x + w / 2, y, w * 0.54, 3.5, 0.18); var i, n = 3, bh = h * 0.5; KPOLY(c, [[x + w * 0.76, y - bh], [x + w * 0.79, y - h], [x + w * 0.89, y - h], [x + w * 0.92, y - bh]], KG(c, x + w * 0.76, 0, x + w * 0.92, 0, ['#C9785E', '#8E4A38']), 'rgba(70,35,25,.6)', 0.8); c.fillStyle = '#F4EDE4'; c.fillRect(x + w * 0.783, y - h * 0.93, w * 0.114, h * 0.05);
+  if (smoke) for (i = 0; i < 3; i++){ var q = ((tm || 0) * 1.5 + i / 3) % 1; KE(c, x + w * 0.84 + q * 13, y - h - 3 - q * 15, 3 + q * 5, 2.6 + q * 4, 'rgba(150,160,172,' + (0.55 * (1 - q) + 0.08) + ')'); }
+  c.fillStyle = KG(c, 0, y - bh, 0, y, [col || '#7FA3C9', '#5B7FA6']); c.fillRect(x, y - bh, w, bh); for (i = 0; i < n; i++) KPOLY(c, [[x + w * 0.24 * i, y - bh], [x + w * 0.24 * i, y - h * 0.72], [x + w * 0.24 * (i + 1), y - bh]], col || '#7FA3C9', 'rgba(35,55,80,.45)', 0.8); c.strokeStyle = 'rgba(35,55,80,.5)'; c.lineWidth = 0.9; c.strokeRect(x, y - bh, w, bh); }
+/* 하늘과 땅, 길 */
+function KSKY(c, W, H, gy, a){ c.fillStyle = KG(c, 0, 0, 0, gy, [a || '#D6EAF6', '#F6FAF6']); c.fillRect(0, 0, W, gy); [[W * 0.18, 22, 22], [W * 0.62, 15, 17], [W * 0.88, 30, 19]].forEach(function(q){ KE(c, q[0], q[1], q[2], 5, 'rgba(255,255,255,.8)'); KE(c, q[0] + 5, q[1] - 4, q[2] * 0.5, 5, 'rgba(255,255,255,.8)'); }); }
+function KCLOUD(c, x, y, s, col){ c.fillStyle = col || 'rgba(255,255,255,.9)'; [[0, 0, 12], [-12, 3, 8], [12, 3, 9], [4, -6, 9]].forEach(function(q){ c.beginPath(); c.arc(x + q[0] * s, y + q[1] * s, q[2] * s, 0, 7); c.fill(); }); c.fillRect(x - 13 * s, y + 3 * s, 27 * s, 8 * s); }
+/* 꺾인 굵은 선(팔다리): 테두리 + 속 */
+function KLP(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.6; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+/* 작은 로봇: (x, y) = 발 아래 가운데, h = 키 */
+function KROBO(c, x, y, h, o){ o = o || {}; var s = h / 40; c.save(); c.translate(x, y); c.scale(s, s); if (!o.nosh) KS(c, 0, 0, 12, 2, 0.2); [-5, 5].forEach(function(v){ KB(c, v - 2.4, -7, 4.8, 5, 1, '#7F8FA1'); KB(c, v - 3.8, -3, 7.6, 3.2, 1.6, '#4A5868'); });
+  [-1, 1].forEach(function(v){ KL(c, [[v * 9, -17], [v * 12.5, -13], [v * (o.up ? 13.5 : 12), o.up ? -20 : -9]], 2.6, '#9FB0C2', '#5C6B7A'); KE(c, v * (o.up ? 13.5 : 12), o.up ? -20.5 : -8.6, 2, 2, '#4A5868'); });
+  KB(c, -9, -20, 18, 14, 4, KG(c, 0, -20, 0, -6, ['#F4F8FC', '#C3D1DF']), '#5C6B7A', 1); KB(c, -4.5, -16.5, 9, 6, 1.6, o.col || '#2E9E78'); c.fillStyle = '#5C6B7A'; c.fillRect(-2.5, -22.5, 5, 3); KB(c, -11.5, -37, 23, 15.5, 5, KG(c, 0, -37, 0, -22, ['#FFFFFF', '#CFDBE7']), '#5C6B7A', 1); KB(c, -8.8, -33.8, 17.6, 9, 3.6, '#26313D');
+  [-4, 4].forEach(function(v){ if (o.sad){ c.strokeStyle = '#7CF0D0'; c.lineWidth = 1.3; c.beginPath(); c.arc(v, -28, 1.7, Math.PI * 1.1, Math.PI * 1.9); c.stroke(); } else KE(c, v, -29.4, 1.7, 2.1, '#7CF0D0'); }); seg(c, 0, -37, 0, -40, '#5C6B7A', 1.2); KE(c, 0, -40.6, 1.7, 1.7, o.lamp || '#E8A93C'); c.restore(); }
+/* 노트북 컴퓨터(뒤가 아닌 앞) : (x, y) = 바닥 가운데 */
+function KLAP(c, x, y, w, scr){ var h = w * 0.62; KPOLY(c, [[x - w * 0.5, y - 3], [x + w * 0.5, y - 3], [x + w * 0.58, y], [x - w * 0.58, y]], '#AEBBC8', '#66727F', 0.8); KB(c, x - w * 0.46, y - 3 - h, w * 0.92, h, 2.5, '#33404E', '#1E2833', 0.8); KB(c, x - w * 0.42, y - h, w * 0.84, h - 6, 1, scr || '#D9ECF7'); }
+/* 장면은 340 너비로 그리고, 캔버스는 화면 폭에 맞춰 그림째 줄거나 커진다 */
+function KFRM(cv, c, H, fn){ var k = (window.devicePixelRatio || 1) > 1.4 ? 3 : 2; if (cv.width !== 340 * k || cv.height !== H * k){ cv.width = 340 * k; cv.height = H * k; } c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.setLineDash([]); c.clearRect(0, 0, cv.width, cv.height); c.setTransform(k, 0, 0, k, 0, 0); KBG(c, 340, 0, H); fn(); }
+function seg(c, x1, y1, x2, y2, col, w){ c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }
+
 var LAB=(function(){
 var out,c,cvv,items=[];
 var tech=document.getElementById('tech'),eff=document.getElementById('eff'),dir=document.getElementById('dir'),when=document.getElementById('when'),fix=document.getElementById('fix'),rate=document.getElementById('rate');
 var WS=['바로','수년 뒤','수십 년 뒤'];
 var LAG=[0,5,10,20,40,60],RT=[1,3,8];
-var last=null;
+var last=null,flash=-1;
+[tech,eff,dir,when,fix,rate].forEach(function(e){e.oninput=function(){redo();};});
 /* 교육용 모형: 대응 기술이 나올 때까지 해마다 쌓이고, 나온 뒤에도 10년 동안 1/4씩 남는다 */
 function amountOf(){
   var L=LAG[fix.selectedIndex]||0,R=RT[rate.selectedIndex]||1;
   var during=R*L,tail=(fix.selectedIndex===5?0:R*10*0.25);
   return {lag:L,rate:R,during:during,tail:tail,total:Math.round((during+tail)*10)/10,up:(dir.value==='얻는 것')};
 }
-function draw(flash){
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var L=30,W=cvv.width-60,midY=cvv.height/2-6;
-  c.strokeStyle='#c6d3e6';c.lineWidth=3;
-  c.beginPath();c.moveTo(L,midY);c.lineTo(L+W,midY);c.stroke();
-  c.fillStyle='#53617a';c.font='bold 12px sans-serif';c.textAlign='center';
-  for(var i=0;i<3;i++){
-    var x=L+W*(i+0.5)/3;
-    c.beginPath();c.moveTo(x,midY-6);c.lineTo(x,midY+6);c.stroke();
-    c.fillText(WS[i],x,midY+24);
-  }
-  c.textAlign='left';
-  c.fillStyle='#3f8a63';c.fillText('▲ 얻는 것',L,26);
-  c.fillStyle='#b3384a';c.fillText('▼ 잃는 것',L,cvv.height-14);
-  var cnt={};
-  for(var j=0;j<items.length;j++){
-    var it=items[j];
-    var wi=WS.indexOf(it.w);
-    var key=it.w+'|'+it.d;
-    cnt[key]=(cnt[key]||0);
-    var x2=L+W*(wi+0.5)/3;
-    var up=(it.d==='얻는 것');
-    var y=midY+(up?-1:1)*(34+cnt[key]*28);
-    cnt[key]++;
-    var on=(flash===j);
-    c.fillStyle=up?'#6ab98a':'#e05c6e';
-    c.globalAlpha=on?1:0.85;
-    c.fillRect(x2-62,y-12,124,24);c.globalAlpha=1;
-    if(it.fi===0){c.strokeStyle='#2f6df0';c.lineWidth=2.5;c.strokeRect(x2-62,y-12,124,24);}
-    else if(it.fi<5){c.strokeStyle='#f0903a';c.setLineDash([4,3]);c.lineWidth=2;c.strokeRect(x2-62,y-12,124,24);c.setLineDash([]);}
-    c.fillStyle='#fff';c.font='11px sans-serif';c.textAlign='center';
-    var t=it.e;if(t.length>9)t=t.slice(0,9)+'…';
-    c.fillText(t,x2,y+4);
-  }
-  c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='right';
-  c.fillText('파란 테두리=대응 함께 / 주황 점선=나중에',cvv.width-30,26);
-  if(last){
-    c.fillStyle=last.up?'#3f8a63':'#b3384a';c.font='bold 12px sans-serif';
-    c.fillText((last.up?'놓친 이익':'쌓인 피해')+' '+last.total+' 모형 단위',cvv.width-30,46);
-  }
-}
+var msg0='';
+/* 조건이 바뀌면 결과를 지우고 '누르기 전' 그림으로 */
+function redo(){if(!c)return;last=null;flash=-1;out.innerHTML=msg0;draw(null);}
+function techPic(j){ var i, L = '#5C6B7A';
+  if (j === 0){ KSKY(c, 340, 140, 116); c.fillStyle = '#C9C1AE'; c.fillRect(0, 116, 340, 26); KFAC(c, 14, 118, 104, 84, '#B98A78', true, 0.2); KS(c, 236, 130, 82, 4, 0.2); KB(c, 158, 76, 78, 34, 14, KG(c, 0, 76, 0, 110, ['#8FA0B2', '#4E5F70']), '#33404E', 1.2); [176, 197, 218].forEach(function(x){ seg(c, x, 77, x, 109, 'rgba(255,255,255,.35)', 1.6); }); KB(c, 160, 110, 74, 20, 1, '#A8644C', '#6E3C2A', 1); [0, 1, 2, 3].forEach(function(q){ seg(c, 178.5 + q * 18.5, 110, 178.5 + q * 18.5, 130, 'rgba(70,30,20,.4)', 1); }); KB(c, 192, 114, 18, 14, 2, '#33231E'); KPOLY(c, [[195, 127], [198, 118], [201, 122], [204, 116], [208, 127]], '#F2A03C'); KB(c, 168, 46, 11, 31, 1, '#4E5F70', '#33404E', 1); KCLOUD(c, 176, 34, 0.75, 'rgba(255,255,255,.9)'); KCLOUD(c, 188, 24, 0.55, 'rgba(255,255,255,.8)'); KB(c, 238, 88, 34, 16, 2, '#7F8FA1', '#33404E', 1); seg(c, 234, 96, 238, 96, '#33404E', 5); KL(c, [[272, 96], [300, 104]], 4, '#D5DEE7', '#33404E'); KE(c, 296, 104, 25, 25, null, '#33404E', 5); for (i = 0; i < 6; i++) seg(c, 296, 104, 296 + Math.cos(i * 1.047 + 0.3) * 23, 104 + Math.sin(i * 1.047 + 0.3) * 23, '#33404E', 2.4); KE(c, 296, 104, 5, 5, '#C98A4C', '#33404E', 1); }
+  else if (j === 1){ KSKY(c, 340, 140, 62); c.fillStyle = '#93C47C'; c.fillRect(0, 60, 340, 8); c.fillStyle = KG(c, 0, 66, 0, 142, ['#C9A06C', '#A97F4E']); c.fillRect(0, 67, 340, 75); [[24, 96], [80, 128], [210, 90], [300, 126], [150, 134]].forEach(function(q){ KE(c, q[0], q[1], 4, 2.6, 'rgba(90,60,30,.35)'); }); KHOUSE(c, 222, 62, 46, 38); KHOUSE(c, 294, 62, 42, 28, '#5B8FC0'); KB(c, 30, 26, 60, 36, 3, KG(c, 30, 0, 90, 0, ['#E8F0F6', '#B7C9D8']), L, 1); KT(c, '정수장', 60, 49, 13, '#1D55CC', 'center', true); KLP(c, [[60, 62], [60, 88], [302, 88], [302, 62]], 9, '#7CC0EE', '#2B5FA3'); KLP(c, [[234, 88], [234, 62]], 9, '#7CC0EE', '#2B5FA3'); KLP(c, [[222, 62], [222, 118], [40, 118]], 9, '#9AA59B', '#5E6B60'); KLP(c, [[292, 62], [292, 118], [222, 118]], 9, '#9AA59B', '#5E6B60'); KT(c, '상수도', 130, 81, 12.5, '#17457E', 'center', true, true); KT(c, '하수도', 130, 111, 12.5, '#3C473E', 'center', true, true); }
+  else if (j === 2){ KROOM(c, 340, 140, 104, '#EEF6F8', '#DDEAF0'); KDESK(c, 30, 104, 280, 34); c.beginPath(); c.moveTo(66, 103); c.lineTo(66, 54); c.quadraticCurveTo(66, 42, 76, 38); c.lineTo(76, 28); c.lineTo(88, 28); c.lineTo(88, 38); c.quadraticCurveTo(98, 42, 98, 54); c.lineTo(98, 103); c.closePath(); KP(c, 'rgba(160,215,240,.6)', '#4A8FB8', 1.2); KB(c, 74.5, 20, 15, 9, 2, '#2F6DF0', '#1D4AA8', 0.8); KB(c, 66, 64, 32, 18, 1, '#5B92CF'); seg(c, 71, 50, 71, 98, 'rgba(255,255,255,.8)', 2.4); KPOLY(c, [[126, 60], [176, 60], [170, 103], [132, 103]], '#F2776A', '#A8403A', 1.2); KB(c, 123, 54, 56, 8, 3, '#F59A8E', '#A8403A', 1); KPOLY(c, [[204, 50], [250, 50], [256, 103], [198, 103]], 'rgba(255,255,255,.85)', '#8FA6B8', 1.2); [214, 240].forEach(function(x){ c.strokeStyle = '#8FA6B8'; c.lineWidth = 2.4; c.beginPath(); c.arc(x, 50, 6, Math.PI, 0); c.stroke(); }); KB(c, 274, 78, 26, 25, 3, '#F2C14E', '#A8842F', 1); [281, 293].forEach(function(x){ [84, 96].forEach(function(y){ KE(c, x, y, 3, 3, '#E0A92E'); }); }); [279, 290].forEach(function(x){ KB(c, x, 74, 7, 5, 1, '#F2C14E', '#A8842F', 0.8); }); }
+  else if (j === 3){ KSKY(c, 340, 140, 92); c.fillStyle = '#A9CDA0'; c.fillRect(0, 84, 340, 18); [[10, 44, 40], [56, 30, 34], [270, 36, 40], [314, 50, 34]].forEach(function(q){ KB(c, q[0], q[1], q[2], 90 - q[1], 1, '#C3D1DF', '#8FA6B8', 0.8); for (i = 0; i < 6; i++) KB(c, q[0] + 5 + (i % 2) * 15, q[1] + 5 + Math.floor(i / 2) * 11, 9, 6, 0.5, '#F3FAFE'); }); c.fillStyle = KG(c, 0, 100, 0, 142, ['#6B7684', '#525C69']); c.fillRect(0, 100, 340, 42); for (i = 0; i < 6; i++){ c.fillStyle = '#FFF1BE'; c.fillRect(6 + i * 60, 134, 30, 2.6); } KS(c, 170, 126, 76, 5, 0.3); c.beginPath(); c.moveTo(98, 118); c.lineTo(98, 98); c.quadraticCurveTo(100, 90, 120, 88); c.quadraticCurveTo(136, 66, 160, 66); c.lineTo(188, 66); c.quadraticCurveTo(208, 68, 220, 88); c.quadraticCurveTo(240, 92, 242, 102); c.lineTo(242, 118); c.closePath(); KP(c, KG(c, 0, 66, 0, 118, ['#E8705E', '#B8382E']), '#7E2A22', 1.2); KPOLY(c, [[128, 88], [142, 72], [166, 72], [166, 88]], '#D8EEF8', '#7E2A22', 0.9); KPOLY(c, [[172, 72], [190, 72], [208, 88], [172, 88]], '#D8EEF8', '#7E2A22', 0.9); KE(c, 237, 101, 4, 4, '#FFF2B0'); [128, 212].forEach(function(x){ KE(c, x, 118, 13, 13, '#2F3740', '#14181C', 1); KE(c, x, 118, 6, 6, '#C3CED9'); }); }
+  else if (j === 4){ KROOM(c, 340, 140, 104, '#F1F7F4', '#DFECE6'); KDESK(c, 30, 104, 280, 34, '#C9D3DE'); KB(c, 60, 48, 40, 55, 6, KG(c, 60, 0, 100, 0, ['#E89A4A', '#F4B870', '#C97A2C']), '#8A4E16', 1.2); KB(c, 57, 36, 46, 14, 3, '#FFFFFF', '#8C99A8', 1); KB(c, 60, 62, 40, 26, 0, '#FFFDF7'); KT(c, '항생제', 80, 79, 12, '#1E2833', 'center', true); [[118, 98, 0], [138, 98, 0.5], [128, 91, -0.3]].forEach(function(q){ c.save(); c.translate(q[0], q[1]); c.rotate(q[2]); KB(c, -9, -4, 18, 8, 4, '#FBFDFF', '#8C99A8', 0.9); KB(c, -9, -4, 9, 8, 4, '#E05C6E', '#8E2A3A', 0.6); c.restore(); }); KE(c, 226, 70, 48, 30, 'rgba(200,226,240,.5)', '#8FB4C8', 2); KE(c, 226, 70, 43, 26, '#F6E9C2', '#C9AE6A', 1); [[196, 62], [203, 78], [212, 88], [192, 72], [210, 54], [262, 66], [257, 80], [246, 88], [250, 55], [264, 74], [202, 68], [254, 72]].forEach(function(q){ KE(c, q[0], q[1], 3.4, 2.6, '#8FAE6A', '#5E7C3E', 0.6); }); KE(c, 229, 70, 17, 11.5, '#FBF4DC', '#D9C48A', 0.8); KE(c, 229, 70, 5.4, 4, '#FFFFFF', '#8C99A8', 0.9); }
+  else if (j === 5){ KROOM(c, 340, 140, 104, '#EDF2F8', '#DDE6F1'); KDESK(c, 30, 104, 280, 34); KLAP(c, 110, 104, 108, '#DDEBFA'); for (i = 0; i < 4; i++) seg(c, 72, 52 + i * 10, 72 + [54, 38, 62, 30][i], 52 + i * 10, ['#2F6DF0', '#5AAB7C', '#8A93A5', '#F0903A'][i], 3); KB(c, 214, 46, 58, 58, 3, '#2E6E50', '#1C4633', 1.2); for (i = 0; i < 6; i++){ [[219 + i * 9.4, 40, 3, 8], [219 + i * 9.4, 100, 3, 6]].forEach(function(q){ KB(c, q[0], q[1], q[2], q[3], 0.5, '#E0B152'); }); } KB(c, 225, 57, 36, 36, 2, KG(c, 225, 57, 261, 93, ['#4A5868', '#1E2833']), '#14181C', 1); KB(c, 233, 65, 20, 20, 1, '#8FA0B2', '#C3CED9', 0.8); for (i = 1; i < 4; i++){ seg(c, 233 + i * 5, 65, 233 + i * 5, 85, 'rgba(30,40,51,.5)', 0.8); seg(c, 233, 65 + i * 5, 253, 65 + i * 5, 'rgba(30,40,51,.5)', 0.8); } }
+  else if (j === 6){ KROOM(c, 340, 140, 116, '#FBF4E6', '#F3E8D2'); KS(c, 110, 134, 40, 4, 0.2); KB(c, 76, 14, 68, 120, 5, KG(c, 76, 0, 144, 0, ['#FFFFFF', '#E4EBF1', '#C3CFDA']), '#7F8FA1', 1.3); seg(c, 76, 52, 144, 52, '#7F8FA1', 1.4); KB(c, 81, 28, 4, 16, 1.5, '#8C99A8'); KB(c, 81, 60, 4, 26, 1.5, '#8C99A8'); KS(c, 236, 134, 44, 4, 0.2); KB(c, 212, 44, 48, 90, 8, KG(c, 212, 0, 260, 0, ['#8CC7DE', '#5DA3C4', '#3F86A8']), '#2B5F7A', 1.3); KB(c, 226, 30, 20, 15, 2, '#A9B6C4', '#5C6B7A', 1); KE(c, 236, 29, 11, 3.6, '#C8463D', '#7E2A22', 1); KB(c, 214, 72, 44, 34, 1, '#FFFFFF'); KT(c, '냉매', 236, 87, 13, '#1E2833', 'center', true); KT(c, '프레온', 236, 102, 12, '#53617A', 'center', true); }
+  else { KROOM(c, 340, 140, 104, '#F1EEFA', '#E3DDF3'); KDESK(c, 30, 104, 280, 34); KLAP(c, 160, 104, 126, '#FFFFFF'); KB(c, 166, 36, 44, 13, 5, '#DCE8FD'); seg(c, 172, 42.5, 203, 42.5, '#2F6DF0', 2.4); KB(c, 113, 54, 78, 34, 5, '#EFE9FA'); [0, 1, 2].forEach(function(q){ seg(c, 120, 62 + q * 9, 120 + [60, 48, 34][q], 62 + q * 9, '#8A69CC', 2.4); }); KROBO(c, 56, 104, 58, {col:'#8A69CC'}); } }
+/* k: null = 누르기 전, 0~1 = 진행, 1 = 결과 */
+function draw(k){KFRM(cvv,c,598,function(){
+var on = k != null, dn = k >= 1, E = on ? KEZ(k) : 0, i, j, Lg = LAG[fix.selectedIndex], Rr = RT[rate.selectedIndex], none = fix.selectedIndex === 5, mid = 280, gone = {}, cx = [62, 170, 278];
+  KCLIP(c, 0, 0, 340, 140, function(){ techPic(Math.max(0, tech.selectedIndex)); }); KTAG(c, tech.value, 332, 20, 13, '#4A5868', 'right');
+  KCARD(c, 6, 148, 328, 268); KT(c, '▲ 얻는 것', 16, 167, 13, '#2F7D56', 'left', true); KT(c, '▼ 잃는 것', 16, 408, 13, '#B3384A', 'left', true);
+  KB(c, 118, 156, 15, 11, 3, null, '#2F6DF0', 2); KT(c, '대응 함께', 138, 166.5, 12.5, '#53617A'); c.setLineDash([3.4, 2.6]); KB(c, 206, 156, 15, 11, 3, null, '#D9761A', 1.8); c.setLineDash([]); KT(c, '대응은 나중에', 226, 166.5, 12.5, '#53617A');
+  [0, 1, 2].forEach(function(q){ KB(c, cx[q] - 52, 174, 104, 88, 6, '#F4FAF6'); KB(c, cx[q] - 52, 304, 104, 88, 6, '#FDF4F5'); }); KARW(c, 12, mid + 2, 330, mid + 2, 5, '#A9BAD0'); [0, 1, 2].forEach(function(q){ var w = KW(c, WS[q], 13, true) + 16; KB(c, cx[q] - w / 2, mid - 9, w, 22, 11, '#FFFFFF', '#7A8897', 1.2); KT(c, WS[q], cx[q], mid + 6.6, 13, '#1E2833', 'center', true); });
+  function slot(q, up, n, e, fi, st){ var y = up ? 233 - n * 29 : 307 + n * 29, x = cx[q] - 50, T = KWRAP(c, e, 12.5, true, 92); KB(c, x, y, 100, 26, 5, st === 'g' ? '#FFFFFF' : up ? (st === 'f' ? '#2F7D56' : '#4C9F70') : (st === 'f' ? '#A02C3E' : '#D2506A')); if (st === 'g'){ c.setLineDash([4, 3]); KB(c, x, y, 100, 26, 5, null, up ? '#2F7D56' : '#B3384A', 1.6); c.setLineDash([]); } if (st !== 'g' && fi < 5){ if (fi) c.setLineDash([4, 3]); KB(c, x + 1, y + 1, 98, 24, 5, null, fi ? '#FFB45E' : '#2F6DF0', 2.6); c.setLineDash([]); } var s = e; while (KW(c, s, 12.5, true) > 90) s = s.slice(0, -1); if (s !== e) s = s.slice(0, -1) + '…'; KT(c, s, cx[q], y + 17.6, 12.5, st === 'g' ? (up ? '#2F7D56' : '#B3384A') : '#FFFFFF', 'center', true); }
+  for (i = 0; i < 6; i++){ var q = i % 3, up = i < 3, own = []; items.forEach(function(o, n){ if (WS.indexOf(o.w) === q && (o.d === '얻는 것') === up) own.push(n); }); var gh = !on && when.selectedIndex === q && (dir.selectedIndex === 0) === up, cap = gh ? 2 : 3, hid = Math.max(0, own.length - cap); own.slice(hid).forEach(function(n, z){ slot(q, up, z, items[n].e, items[n].fi, flash === n ? 'f' : ''); }); if (gh) slot(q, up, own.length - hid, eff.value || '영향', 0, 'g'); if (hid) KT(c, '+ ' + hid + '개', up ? cx[q] + 50 : cx[q] + 50, up ? 171.5 : 405, 12.5, '#53617A', 'right', true); }
+  /* 대응까지 걸린 햇수 × 해마다 쌓이는 크기 = 넓이 */
+  KCARD(c, 6, 424, 328, 98); var x0 = 26, w = 288, B = 500, X = function(v){ return x0 + v / 70 * w; }, U = 5.2, sc = dir.selectedIndex === 0 ? '#5AAB7C' : '#E05C6E'; KT(c, '해마다 ' + Rr + '씩', 18, 443, 13, '#1E2833', 'left', true); KT(c, none ? '대응은 아직 없음(60년째)' : Lg ? '대응은 ' + Lg + '년 뒤' : '대응이 함께 나옴', 324, 443, 13, '#1D55CC', 'right', true);
+  if (on){ var t = 70 * E; c.fillStyle = sc; c.fillRect(X(0), B - Rr * U, X(Math.min(t, Lg)) - X(0), Rr * U); if (!none && t > Lg){ c.globalAlpha = 0.55; c.fillRect(X(Lg), B - Rr * U / 4, X(Math.min(t, Lg + 10)) - X(Lg), Rr * U / 4); c.globalAlpha = 1; } }
+  seg(c, x0, B, x0 + w + 6, B, '#7A8897', 1.4); KARR(c, x0 - 7, B, x0 - 7, B - Rr * U - 4, sc, 2.2); for (i = 0; i <= 70; i += 10) KT(c, i + (i === 70 ? '년' : ''), X(i), B + 15, 12.5, '#53617A', 'center'); if (!none){ c.setLineDash([4, 3]); seg(c, X(Lg), B, X(Lg), 450, '#1D55CC', 1.8); c.setLineDash([]); } if (!on) KT(c, '?', X(Lg > 40 ? 30 : Lg + 14), 485, 24, '#A9B6C4', 'center', true);
+  KCAP(c, 6, 530, 328, 60, dn && last ? [[(last.up ? '놓친 이익 ' : '쌓인 피해 ') + last.total + ' 모형 단위', last.up ? '#2F7D56' : '#B3384A', true, 14.5], ['대응 전 ' + last.during + ' + 대응 뒤 ' + last.tail + ' · 배치한 영향 ' + items.length + '개', '#53617A', false, 13]] : [['대응이 나올 때까지 ' + (dir.selectedIndex ? '피해가' : '놓친 이익이') + ' 얼마나 쌓일까요?', '#1E2833', true, 14]], dn ? sc : null);
+});}
 return {
   columns:['기술','영향','방향','시점','대응까지','쌓인 양'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(-1);
-    out.innerHTML='기술의 영향을 하나씩 적어 <b>타임라인에 놓기</b>를 눌러 보세요.';},
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;
+    msg0='기술의 영향을 하나씩 적어 <b>타임라인에 놓기</b>를 눌러 보세요.';redo();},
   run:function(done){
     last=amountOf();
     items.push({t:tech.value,e:eff.value||'영향',d:dir.value,w:when.value,f:fix.value,fi:fix.selectedIndex});
     var idx=items.length-1,t=0,a=last;
-    var iv=setInterval(function(){t++;draw(t%2?idx:-1);
-      if(t>=6){clearInterval(iv);draw(-1);
+    var iv=setInterval(function(){t++;flash=t%2?idx:-1;draw(t/6);
+      if(t>=6){clearInterval(iv);flash=-1;draw(6/6);
         out.innerHTML='대응이 '+a.lag+'년 뒤에 나오면 그 사이에 '+a.rate+'씩 '+a.lag+'년 = <b>'+a.during+'</b>, '+
           '나온 뒤에도 남는 몫 <b>'+a.tail+'</b> — 합쳐 <b style="color:'+(a.up?'#3f8a63':'#b3384a')+'">'+a.total+' 모형 단위</b>의 '+
-          (a.up?'놓친 이익':'피해')+'가 쌓입니다. 대응 시점을 당기거나 늦춰 숫자가 어떻게 달라지는지 보세요. (교육용 모형) '+
+          (a.up?'놓친 이익이':'피해가')+' 쌓입니다. 대응 시점을 당기거나 늦춰 숫자가 어떻게 달라지는지 보세요. (교육용 모형) '+
           '지금까지 '+items.length+'개를 배치했습니다.';
         done();}},110);
   },

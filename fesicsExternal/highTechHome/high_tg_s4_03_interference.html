@@ -37,6 +37,7 @@ header.lab p{margin:0;font-size:1rem;color:#53617a;line-height:1.55}
 .card{background:#fff;border:2px solid #e2e9f4;border-radius:1rem;padding:1.1rem;box-shadow:0 2px 10px rgba(30,50,90,.05)}
 .card h2{font-size:1.15rem;margin:0 0 .8rem}
 canvas{width:100%;height:auto;display:block;border-radius:.7rem;background:#fbfdff;border:1px solid #e6edf7}
+#cv{max-width:470px;margin:0 auto}
 .ctrl{margin:.9rem 0 0}
 .ctrl label{display:block;font-size:1rem;font-weight:700;margin-bottom:.3rem}
 .ctrl .val{color:#2f6df0}
@@ -104,7 +105,7 @@ tbody tr:nth-child(even){background:#fafcff}
     <div class="grid">
       <div class="card">
         <h2>소음 · 상쇄음 · 합성파</h2>
-        <canvas id="cv" width="460" height="380"></canvas>
+        <canvas id="cv" width="680" height="1160"></canvas>
         <div id="readout" class="readout"></div>
       </div>
       <div class="card">
@@ -143,10 +144,106 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ================= 그림 도구 (교과서 그림) ================= */
+var FONT = "Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KS(c, x, y, rx, ry, a){ KE(c, x, y, rx, ry, 'rgba(40,50,65,' + (a || 0.16) + ')'); }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 매끈한 닫힌 곡선(점을 지나감) */
+function KSM(c, P, open){ var n = P.length, g = function(i){ return open ? P[Math.max(0, Math.min(n - 1, i))] : P[(i + n) % n]; }, m = open ? n - 1 : n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+  for (var i = 0; i < m; i++){ var a = g(i - 1), b = g(i), d = g(i + 1), e = g(i + 2); c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); } if (!open) c.closePath(); }
+/* 둥근 끝 굵은 선(팔·다리·손가락): 테두리 + 속 */
+function KL(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; KSM(c, P, true); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.8; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+var KSKIN = ['#F7D6B8', '#F2CBA6', '#E9BC94', '#F9DCC4', '#DDAA80'], KHAIR = ['#3A2E28', '#5B4030', '#2B2B33', '#6B4A32', '#40322B'];
+/* 얼굴 (x, y) = 얼굴 가운데, r = 얼굴 반지름. o = {i 머리·피부, hs 머리 모양, mood 표정, look 보는 쪽 -1~1, glass 안경} */
+function KHEAD(c, x, y, r, o){ var i = o.i || 0, HR = o.hair || KHAIR[i % 5], SK = o.mood === 'sick' ? '#EBD9B4' : KSKIN[i % 5], hs = o.hs == null ? i % 5 : o.hs, m = o.mood || 'smile', dx = (o.look || 0) * 2.6, ink = '#2B2F38', q; c.save(); c.translate(x, y); c.scale(r / 14, r / 14); c.lineCap = 'round';
+  if (hs === 1){ KB(c, -17.5, -14, 11, 31, 5.5, HR); KB(c, 6.5, -14, 11, 31, 5.5, HR); } if (hs === 2){ KE(c, -16, 0, 5, 10, HR, null, 0, 0.35); KE(c, 16, 0, 5, 10, HR, null, 0, -0.35); KE(c, -14.5, -8, 2.6, 2.6, '#E26B5B'); KE(c, 14.5, -8, 2.6, 2.6, '#E26B5B'); } if (hs === 3) [[-13, -7], [-9, -14], [0, -17], [9, -14], [13, -7], [-15, 1], [15, 1]].forEach(function(v){ KE(c, v[0], v[1], 6, 6, HR); });
+  KE(c, -14, 1.5, 3, 4, SK, 'rgba(140,85,50,.35)', 0.7); KE(c, 14, 1.5, 3, 4, SK, 'rgba(140,85,50,.35)', 0.7); KE(c, 0, 0, 14, 14.5, SK, 'rgba(140,85,50,.35)', 0.7);
+  c.beginPath(); c.moveTo(-15, 0); c.bezierCurveTo(-17, -21, 17, -21, 15, 0); if (hs === 4){ c.quadraticCurveTo(12, -8, 9, -8); c.quadraticCurveTo(0, -5, -7, -10); c.quadraticCurveTo(-12, -7, -15, 0); } else if (hs === 1){ c.quadraticCurveTo(13, -7, 10, -7); c.lineTo(-10, -7); c.quadraticCurveTo(-13, -7, -15, 0); } else { c.quadraticCurveTo(12, -8, 4, -9); c.quadraticCurveTo(-5, -9, -9, -6); c.quadraticCurveTo(-13, -5, -15, 0); } KP(c, HR);
+  c.strokeStyle = 'rgba(255,255,255,.22)'; c.lineWidth = 1.6; c.beginPath(); c.arc(0, -1, 13, Math.PI * 1.2, Math.PI * 1.42); c.stroke();
+  c.translate(dx, 0); function ln(P, w, col){ c.strokeStyle = col || ink; c.lineWidth = w || 1.2; c.beginPath(); c.moveTo(P[0], P[1]); if (P.length > 4) c.quadraticCurveTo(P[2], P[3], P[4], P[5]); else c.lineTo(P[2], P[3]); c.stroke(); }
+  function eye(ex, ey, k){ KE(c, ex, ey, 1.8 * (k || 1), 2.4 * (k || 1), ink); KE(c, ex + 0.6, ey - 0.8, 0.7, 0.7, '#fff'); }
+  var bl = m === 'shy' ? 0.75 : m === 'angry' ? 0.6 : m === 'sick' ? 0.15 : 0.34; c.save(); c.translate(-dx, 0); c.beginPath(); c.ellipse(0, 0, 13.6, 14.1, 0, 0, Math.PI * 2); c.clip(); [-8.6, 8.6].forEach(function(v){ KE(c, v + dx, 5.5, 2.8, 1.8, 'rgba(230,105,90,' + bl + ')'); }); c.restore(); ln([0, 2.4, 0.9, 3.6, -0.3, 3.9], 0.9, 'rgba(150,85,50,.6)');
+  if (m === 'happy'){ ln([-7.3, 0.6, -5, -2.6, -2.7, 0.6], 1.5); ln([2.7, 0.6, 5, -2.6, 7.3, 0.6], 1.5); c.beginPath(); c.moveTo(-4.6, 5.8); c.quadraticCurveTo(0, 12.6, 4.6, 5.8); c.closePath(); KP(c, '#A8403A'); KE(c, 0, 8.7, 2, 0.9, '#F08A80'); }
+  else if (m === 'sleepy'){ ln([-7.4, 0, -5, 1.6, -2.6, 0], 1.5); ln([2.6, 0, 5, 1.6, 7.4, 0], 1.5); ln([-7.4, -4.4, -2.8, -3.6], 1); ln([7.4, -4.4, 2.8, -3.6], 1); KE(c, 0, 7.4, 2.3, 2.9, '#A8403A'); }
+  else if (m === 'shut'){ ln([-7.6, 0, -5, 2.4, -2.4, 0], 1.6); ln([2.4, 0, 5, 2.4, 7.6, 0], 1.6); ln([-7.2, -4.4, -5, -5.2, -2.9, -4.4], 1); ln([7.2, -4.4, 5, -5.2, 2.9, -4.4], 1); ln([-2.8, 7, 2.8, 7], 1.3, '#A8503F'); }
+  else if (m === 'sick'){ ln([-7, -0.6, -3, 0.6], 1.5); ln([7, -0.6, 3, 0.6], 1.5); ln([-7.4, -2.8, -2.8, -5], 1.1); ln([7.4, -2.8, 2.8, -5], 1.1); ln([-3.4, 8.4, 0, 5.2, 3.4, 8.4], 1.3, '#8E4A40'); }
+  else { q = m === 'shy' || m === 'envy' ? 1.6 : 0; eye(-5 + q, 0.2 + (m === 'shy' ? 1.2 : 0), m === 'wow' ? 1.15 : 1); eye(5 + q, 0.2 + (m === 'shy' ? 1.2 : 0), m === 'wow' ? 1.15 : 1);
+    if (m === 'angry'){ ln([-7.8, -5, -2.6, -2.8], 1.5); ln([7.8, -5, 2.6, -2.8], 1.5); ln([-3.2, 8.2, 0, 5.8, 3.2, 8.2], 1.4, '#A8403A'); }
+    else if (m === 'sad' || m === 'hurt'){ ln([-7.6, -3, -2.8, -5], 1.1); ln([7.6, -3, 2.8, -5], 1.1); ln([-3, 8.4, 0, 6, 3, 8.4], 1.3, '#A8503F'); if (m === 'hurt'){ c.beginPath(); c.moveTo(6.6, 3); c.quadraticCurveTo(9.4, 7.4, 6.6, 7.8); c.quadraticCurveTo(4.2, 7.4, 6.6, 3); KP(c, '#7CC0EE', '#4C93C8', 0.5); } }
+    else if (m === 'worry'){ ln([-7.6, -3.2, -2.8, -5.2], 1.1); ln([7.6, -3.2, 2.8, -5.2], 1.1); ln([-3.4, 7.4, -1.6, 5.8, 0, 7.2], 1.2, '#A8503F'); ln([0, 7.2, 1.6, 8.6, 3.4, 7], 1.2, '#A8503F'); c.beginPath(); c.moveTo(11, -7); c.quadraticCurveTo(14, -2.4, 11, -2); c.quadraticCurveTo(8.4, -2.4, 11, -7); KP(c, '#9BD2F4', '#4C93C8', 0.5); }
+    else { ln([-7.2, -4.4, -5, -5.4, -2.9, -4.6], 1, 'rgba(60,45,40,.75)'); ln([7.2, -4.4, 5, -5.4, 2.9, -4.6], 1, 'rgba(60,45,40,.75)');
+      if (m === 'talk'){ KE(c, 0, 7.2, 3, 2.7, '#A8403A'); KE(c, 0, 8.5, 1.7, 0.9, '#F08A80'); } else if (m === 'wow') KE(c, 0, 7.6, 1.9, 2.5, '#A8403A'); else if (m === 'flat') ln([-2.8, 7, 2.8, 7], 1.3, '#A8503F'); else if (m === 'shy') ln([-2.4, 7, 0, 5.9, 2.4, 7.2], 1.2, '#A8503F'); else if (m === 'envy') ln([-2, 7.6, 1, 6, 3.6, 6.9], 1.3, '#A8503F'); else ln([-3.8, 6, 0, 9.6, 3.8, 6], 1.3, '#A8503F'); } }
+  if (o.glass){ c.strokeStyle = '#4A5868'; c.lineWidth = 1; [-5.2, 5.2].forEach(function(e){ c.beginPath(); c.arc(e, 0, 4.1, 0, Math.PI * 2); c.stroke(); }); ln([-1.1, 0, 1.1, 0], 1, '#4A5868'); }
+  c.restore(); }
+/* 손: a = 손끝이 향하는 쪽 */
+function KHAND(c, x, y, a, s, kind, SK){ c.save(); c.translate(x, y); c.rotate(a); c.scale(s, s); var L = 'rgba(140,85,50,.55)';
+  if (kind === 'point'){ KL(c, [[1, -0.6], [8.4, -0.8]], 2.2, SK, L); KE(c, 0.8, 0.4, 3.4, 3, SK, L, 0.7); KL(c, [[0, -2.4], [3.2, -3.6]], 1.7, SK, L); c.strokeStyle = L; c.lineWidth = 0.6; [0.4, 1.9].forEach(function(v){ c.beginPath(); c.moveTo(2.2, v); c.lineTo(4, v); c.stroke(); }); }
+  else if (kind === 'open'){ [-2.4, -0.8, 0.8, 2.4].forEach(function(v, k){ KL(c, [[1.5, v * 0.8], [k === 0 || k === 3 ? 5.8 : 6.8, v * 1.35]], 1.6, SK, L); }); KL(c, [[-0.5, -2], [1.6, -4.8]], 1.6, SK, L); KE(c, 0.6, 0, 3, 3, SK); }
+  else { KE(c, 1, 0, 3.4, 3, SK, L, 0.7); KL(c, [[-0.5, -1.6], [2.2, -2.6]], 1.5, SK, L); c.strokeStyle = L; c.lineWidth = 0.6; [-0.6, 0.9].forEach(function(v){ c.beginPath(); c.moveTo(2.4, v); c.lineTo(4.2, v); c.stroke(); }); }
+  c.restore(); }
+/* 등장인물 비율: adult 어른, child 어린이, 그 밖은 중학생. back = 뒷모습 */
+function KHB(c, x, y, r, o){ var i = o.i || 0, HR = o.hair || KHAIR[i % 5], SK = KSKIN[i % 5], hs = o.hs == null ? i % 5 : o.hs; c.save(); c.translate(x, y); c.scale(r / 14, r / 14);
+  if (hs === 2){ KE(c, -16, 1, 5, 10, HR, null, 0, 0.35); KE(c, 16, 1, 5, 10, HR, null, 0, -0.35); }
+  KE(c, -14, 2, 3, 4, SK, 'rgba(140,85,50,.35)', 0.7); KE(c, 14, 2, 3, 4, SK, 'rgba(140,85,50,.35)', 0.7); KE(c, 0, 0, 14, 14.5, SK, 'rgba(140,85,50,.35)', 0.7);
+  c.beginPath(); c.moveTo(-15, 1); c.bezierCurveTo(-17, -21, 17, -21, 15, 1); if (hs === 1){ c.lineTo(15, 16); c.quadraticCurveTo(0, 21, -15, 16); } else { c.bezierCurveTo(13, 13, -13, 13, -15, 1); } c.closePath(); KP(c, HR);
+  c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = 1.6; c.beginPath(); c.arc(0, -1, 13, Math.PI * 1.2, Math.PI * 1.42); c.stroke(); c.restore(); }
+function KPER(c, x, y, h, o){ var A = o.adult, C = o.child, s = h / 100, hip = A ? -46 : C ? -36 : -43, sh = A ? -74 : C ? -62 : -70.5, hy = A ? -87.5 : C ? -81 : -85.4, R = A ? 10.4 : C ? 14.6 : 12.2, sw = A ? 11 : C ? 10 : 10.4, SK = KSKIN[(o.i || 0) % 5], ln = 'rgba(120,75,45,.4)', st = o.step || 0, pt = o.pants || '#44597A', T = o.shirt || '#5B8FD0', SH = o.shoe || '#5A4B48'; c.save(); c.translate(x, y); c.scale(s, s);
+  if (!o.bust){ if (!o.nosh) KS(c, 0, 0, 20, 3, 0.18); [[-1, -st], [1, st]].forEach(function(q){ var fx = q[0] * 5.6 + q[1]; KL(c, [[q[0] * 5, hip + 2], [q[0] * 5.4 + q[1] * 0.5, hip * 0.5], [fx, -5]], o.skirt ? 5.6 : 8.2, o.skirt ? SK : pt, o.skirt ? ln : 'rgba(30,40,60,.25)'); var d = (o.look || 0) * 1.6; KB(c, fx - 5.6 + d, -6, 11.2, 6, 3, SH, 'rgba(40,25,25,.4)', 0.6); c.fillStyle = '#fff'; c.fillRect(fx - 5 + d, -1.7, 10, 1.4); });
+    if (o.skirt) KPOLY(c, [[-sw + 1, hip - 5], [sw - 1, hip - 5], [sw + 5, hip + 14], [-sw - 5, hip + 14]], pt, 'rgba(30,40,60,.3)', 0.8); else KB(c, -sw + 0.6, hip - 6, sw * 2 - 1.2, 12, 4, pt); }
+  c.fillStyle = SK; c.fillRect(-3.6, sh - 7, 7.2, 10);
+  c.beginPath(); c.moveTo(-4.5, sh - 1.6); c.quadraticCurveTo(-sw - 1, sh - 0.8, -sw - 2, sh + 6); c.lineTo(-sw + 0.4, hip + 1); c.quadraticCurveTo(0, hip + 3, sw - 0.4, hip + 1); c.lineTo(sw + 2, sh + 6); c.quadraticCurveTo(sw + 1, sh - 0.8, 4.5, sh - 1.6); c.closePath(); KP(c, T, 'rgba(40,50,70,.3)', 0.8); KB(c, -sw + 1.6, sh + 5, 3.4, hip - sh - 9, 2, 'rgba(255,255,255,.2)');
+  if (!o.back){ c.beginPath(); c.arc(0, sh - 1.8, 4.6, 0, Math.PI); KP(c, SK, 'rgba(255,255,255,.7)', 1.2); if ((A && !o.plain) || o.collar){ KPOLY(c, [[-5, sh - 2], [0, sh + 3.4], [-4.4, sh + 6.4]], '#fff', 'rgba(40,50,70,.3)', 0.5); KPOLY(c, [[5, sh - 2], [0, sh + 3.4], [4.4, sh + 6.4]], '#fff', 'rgba(40,50,70,.3)', 0.5); } if (o.tie) KPOLY(c, [[-1.4, sh + 3], [1.4, sh + 3], [2.2, sh + 14], [0, sh + 17], [-2.2, sh + 14]], o.tie); }
+  function arm(sd, tg, kind){ var ax = sd * (sw - 0.6), ay = sh + 4.4, t = tg || [sd * (sw + 5), A ? -39 : C ? -30 : -36], len = o.al || (A ? 33 : C ? 29 : 32), dx = t[0] - ax, dy = t[1] - ay, d = Math.hypot(dx, dy) || 1; if (d > len){ dx *= len / d; dy *= len / d; d = len; } var tx = ax + dx, ty = ay + dy, of = Math.sqrt(Math.max(0, len * len / 4 - d * d / 4)), nx = -dy / d, ny = dx / d; if (ny * 3 + nx * sd < 0){ nx = -nx; ny = -ny; }
+    var ex = ax + dx / 2 + nx * of, ey = ay + dy / 2 + ny * of; KL(c, [[ax, ay], [ex, ey], [tx, ty]], 4.8, SK, ln); KL(c, [[ax, ay], [ax + (ex - ax) * 0.85, ay + (ey - ay) * 0.85]], 7.4, T, 'rgba(40,50,70,.3)'); KHAND(c, tx, ty, Math.atan2(ty - ey, tx - ex), A ? 0.9 : 0.95, kind, SK); }
+  if (o.back) KHB(c, 0, hy, R, o);
+  if (!o.noL) arm(-1, o.L, o.hl); if (!o.noR) arm(1, o.R, o.hr);
+  if (!o.back){ c.save(); if (o.tilt){ c.translate(0, sh - 3); c.rotate(o.tilt); c.translate(0, 3 - sh); } KHEAD(c, 0, hy, R, o); c.restore(); } c.restore(); }
+/* 가슴 위만 보이는 사람: (x, y) 아래 가운데, h = 보이는 키 */
+function KBUST(c, x, y, h, o){ c.save(); c.beginPath(); c.rect(x - h * 1.3, y - h * 1.6, h * 2.6, h * 1.6); c.clip(); var k = h / 52, q = {}, a; for (a in o) q[a] = o[a]; q.bust = 1; KPER(c, x, y + 48 * k, 100 * k, q); c.restore(); }
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+/* 물음표 아니면 값 */
+function KBG(c, W, y, H){ c.fillStyle = '#EEF2F5'; c.fillRect(0, y, W, H); }
+/* 이름표 */
+function KTAG(c, s, x, y, sz, col, al){ var w = KW(c, s, sz, true) + 12, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz, w, sz + 7, 5, 'rgba(255,255,255,.93)', col, 1); KT(c, s, L + 6, y + 1, sz, col, 'left', true); return w; }
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KCLIP(c, x, y, w, h, fn){ c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); fn(); c.restore(); }
+/* 꺾은선: P = 점들 */
+function KPL(c, P, col, w, dash){ c.save(); c.strokeStyle = col; c.lineWidth = w; c.lineJoin = 'round'; c.setLineDash(dash || []); c.beginPath(); P.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.restore(); }
+/* 나무 */
+function KTREE(c, x, y, h){ KS(c, x, y, h * 0.24, 2, 0.16); KB(c, x - h * 0.045, y - h * 0.4, h * 0.09, h * 0.4, 1, '#8A6238'); [[0, 0.72, 0.27], [-0.17, 0.54, 0.2], [0.17, 0.54, 0.2]].forEach(function(q, i){ KE(c, x + h * q[0], y - h * q[1], h * q[2], h * q[2] * 0.95, i ? '#6FA35A' : '#86B86C'); }); }
+/* 장면은 340 너비로 그리고, 캔버스는 화면 폭에 맞춰 그림째 줄거나 커진다 */
+function KFRM(cv, c, H, fn){ var k = (window.devicePixelRatio || 1) > 1.4 ? 3 : 2; if (cv.width !== 340 * k || cv.height !== H * k){ cv.width = 340 * k; cv.height = H * k; } c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.setLineDash([]); c.clearRect(0, 0, cv.width, cv.height); c.setTransform(k, 0, 0, k, 0, 0); KBG(c, 340, 0, H); fn(); }
+function seg(c, x1, y1, x2, y2, col, w){ c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); }
+/* 카드 제목 */
+function KHD(c, s, x, y, r, rx, col){ KT(c, s, x, y, 13.5, '#1E2833', 'left', true); if (r) KT(c, r, rx || 324, y, 13, col || '#53617A', 'right', false); }
+
 var LAB=(function(){
 var out,c,cvv;
 var a1=document.getElementById('a1'),a2=document.getElementById('a2'),ph=document.getElementById('ph'),fr=document.getElementById('fr'),bl=document.getElementById('bl');
-function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(1);};}
+function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;redo();};}
 u('v1',a1,function(v){return Number(v).toFixed(1);});u('v2',a2,function(v){return Number(v).toFixed(1);});
 u('vP',ph);u('vF',fr,function(v){return Number(v).toFixed(1);});u('vB',bl);
 function calc(){
@@ -154,59 +251,44 @@ function calc(){
   var A1b=A1*(1-B);
   var R=Math.sqrt(A1b*A1b+A2*A2+2*A1b*A2*Math.cos(P));
   var red=A1>0?(1-R/A1):0;
-  var dB=(R>0&&A1>0)?20*Math.log10(R/A1):-60;
+  var dB=(R>0&&A1>0)?Math.max(-60,20*Math.log10(R/A1)):-60;
   return {A1:A1,A1b:A1b,A2:A2,P:P,R:R,red:red,dB:dB};
 }
-function draw(prog){
-  var r=calc();
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var L=24,W=cvv.width-48,F=Number(fr.value);
-  function wave(yc,amp,phase,col,lab,sc){
-    c.strokeStyle=col;c.lineWidth=2.6;c.beginPath();
-    for(var i=0;i<=W*prog;i++){
-      var x=L+i,t=(i/W)*Math.PI*2*F;
-      var y=yc-Math.sin(t+phase)*amp*sc;
-      if(i===0)c.moveTo(x,y);else c.lineTo(x,y);
-    }
-    c.stroke();
-    c.fillStyle=col;c.font='bold 11px sans-serif';c.textAlign='left';
-    c.fillText(lab,L,yc-30);
-    c.strokeStyle='#e5eaf2';c.lineWidth=1;
-    c.beginPath();c.moveTo(L,yc);c.lineTo(L+W,yc);c.stroke();
-  }
-  var sc=Math.min(26,28/Math.max(r.A1,r.A2,r.R,0.01)); /* 진폭이 크면 세 줄의 파형이 서로·이름표와 겹치므로 같은 비율로 줄임 (기본값 1.0에서는 그대로) */
-  wave(66,r.A1b,0,'#e05c6e','소음 (차음 후 진폭 '+r.A1b.toFixed(2)+')',sc);
-  wave(154,r.A2,r.P,'#2f6df0','상쇄음 (위상차 '+ph.value+'°)',sc);
-  c.strokeStyle='#cdd8ea';c.setLineDash([4,3]);c.lineWidth=1.5;
-  c.beginPath();c.moveTo(L,242-r.A1*sc);c.lineTo(L+W,242-r.A1*sc);c.stroke();
-  c.beginPath();c.moveTo(L,242+r.A1*sc);c.lineTo(L+W,242+r.A1*sc);c.stroke();c.setLineDash([]);
-  c.strokeStyle='#6ab98a';c.lineWidth=3;c.beginPath();
-  for(var i2=0;i2<=W*prog;i2++){
-    var x2=L+i2,t2=(i2/W)*Math.PI*2*F;
-    var y2=242-(Math.sin(t2)*r.A1b+Math.sin(t2+r.P)*r.A2)*sc;
-    if(i2===0)c.moveTo(x2,y2);else c.lineTo(x2,y2);
-  }
-  c.stroke();
-  c.fillStyle='#3f8a63';c.font='bold 11px sans-serif';c.textAlign='left';
-  c.fillText('합성파 (점선 = 원래 소음 크기)',L,212);
-  c.textAlign='center';c.fillStyle='#1d2433';c.font='bold 17px sans-serif';
-  c.fillText('합성 진폭 '+r.R.toFixed(3)+' · 소음 '+(r.red>=0?(r.red*100).toFixed(1)+'% 감소':(-r.red*100).toFixed(1)+'% 증가'),cvv.width/2,cvv.height-32);
-  c.font='13px sans-serif';c.fillStyle='#53617a';
-  c.fillText('소리 크기 변화 '+r.dB.toFixed(1)+' dB',cvv.width/2,cvv.height-12);
-}
+var msg0='';
+/* 조건이 바뀌면 결과를 지우고 '누르기 전' 그림으로 */
+function redo(){if(!c)return;out.innerHTML=msg0;draw(null);}
+/* k: null = 누르기 전, 0~1 = 진행, 1 = 결과 */
+function draw(k){KFRM(cvv,c,580,function(){
+var r = calc(), on = k != null, E = on ? k : 0, dn = k >= 1, i, F = Number(fr.value), Bl = Number(bl.value), P = Number(ph.value), U = 12, L = 18, W = 304;
+  /* 시끄러운 버스 안 */
+  c.fillStyle = KG(c, 0, 0, 0, 156, ['#E3EBF2', '#C9D6E2']); c.fillRect(0, 0, 340, 156); KB(c, 132, 14, 200, 82, 8, '#8FA6B8', '#66727F', 1.2); KCLIP(c, 138, 20, 188, 70, function(){ c.fillStyle = KG(c, 0, 20, 0, 90, ['#BFE0F4', '#EAF5FA']); c.fillRect(138, 20, 188, 70); [[150, 52, 30], [186, 40, 26], [286, 46, 36]].forEach(function(q){ c.fillStyle = '#A9BDD0'; c.fillRect(q[0], q[1], q[2], 60); }); KTREE(c, 238, 92, 40); KTREE(c, 268, 94, 34); }); seg(c, 232, 20, 232, 90, '#8FA6B8', 5);
+  KB(c, 126, 108, 210, 60, 14, KG(c, 0, 108, 0, 156, ['#5B7FA6', '#3F5F86']), '#2F4A6B', 1); KB(c, 210, 66, 74, 60, 14, KG(c, 0, 66, 0, 126, ['#6B8FB8', '#4A6E96']), '#2F4A6B', 1);
+  KBUST(c, 247, 154, 116, {i:0, hs:4, shirt:'#F2C14E', plain:1, mood:'shut'});
+  /* 귀덮개: 차음재가 많을수록 두꺼움 */
+  var hy = 154 + 48 * (116 / 52) - 85.4 * (116 / 52), hr = 12.2 * 116 / 52, cw = 9 + Bl * 0.15; c.strokeStyle = '#33404E'; c.lineWidth = 5; c.beginPath(); c.arc(247, hy, hr + 5, Math.PI * 1.04, Math.PI * 1.96); c.stroke(); [-1, 1].forEach(function(d){ var x = 247 + d * (hr + 1); KB(c, d < 0 ? x - cw : x, hy - 11, cw, 27, 4, '#E9A46A', '#8A4E16', 0.9); KB(c, d < 0 ? x - cw - 9 : x + cw, hy - 13, 9, 31, 4.5, KG(c, 0, hy - 13, 0, hy + 18, ['#5C6B7A', '#26313D']), '#1E2833', 1); }); KE(c, 247 - hr - cw - 5.6, hy + 9, 1.8, 1.8, '#F0C04E');
+  /* 엔진 소음 */
+  KB(c, 10, 66, 60, 54, 6, KG(c, 0, 66, 0, 120, ['#9FB0C2', '#66788B']), '#33404E', 1.2); KT(c, '엔진', 40, 98, 13, '#fff', 'center', true); for (i = 0; i < 3; i++) seg(c, 18, 106 + i * 4, 62, 106 + i * 4, 'rgba(30,40,51,.45)', 1.4); c.lineCap = 'round'; for (i = 0; i < 4; i++){ c.strokeStyle = 'rgba(200,60,80,' + (0.95 - i * 0.16) + ')'; c.lineWidth = 0.8 + r.A1 * 1.9; c.beginPath(); c.arc(62, 92, 22 + i * 17, -0.5, 0.5); c.stroke(); } c.lineCap = 'butt'; KTAG(c, '소음', 40, 54, 13, '#B3384A', 'center'); KTAG(c, '차음재 ' + Bl + '%', 332, 146, 13, '#8A4E16', 'right');
+  function wave(yc, amp, phase, col, e){ seg(c, L, yc, L + W, yc, '#C9D3DE', 1); var Q = [], n = Math.round(240 * e); for (var q = 0; q <= n; q++){ var z = q / 240; Q.push([L + z * W, yc - Math.sin(z * Math.PI * 2 * F + phase) * amp * U]); } if (Q.length > 1) KPL(c, Q, col, 2.6); }
+  KCARD(c, 6, 164, 328, 88); KHD(c, '소음', 18, 183, '진폭 ' + (Bl ? r.A1.toFixed(1) + ' → 차음 뒤 ' + r.A1b.toFixed(2) : r.A1.toFixed(1)), 324, '#B3384A'); wave(219, r.A1b, 0, '#E05C6E', 1);
+  KCARD(c, 6, 260, 328, 88); KHD(c, '상쇄음', 18, 279, '진폭 ' + r.A2.toFixed(1) + ' · 위상차 ' + P + '°', 324, '#1D55CC'); wave(315, r.A2, r.P, '#2F6DF0', 1);
+  KCARD(c, 6, 356, 328, 134); KHD(c, '합성파', 18, 375, '점선 = 원래 소음 크기'); var yc = 434; if (on){ wave(yc, 0, 0, 'rgba(0,0,0,0)', 0); var Q = [], n = Math.round(240 * E); for (i = 0; i <= n; i++){ var z = i / 240 * Math.PI * 2 * F; Q.push([L + i / 240 * W, yc - (Math.sin(z) * r.A1b + Math.sin(z + r.P) * r.A2) * U]); } if (Q.length > 1) KPL(c, Q, '#3F9A68', 3); } else { seg(c, L, yc, L + W, yc, '#C9D3DE', 1); }
+  c.setLineDash([5, 4]); [-1, 1].forEach(function(d){ seg(c, L, yc + d * r.A1 * U, L + W, yc + d * r.A1 * U, '#8C99A8', 1.4); }); c.setLineDash([]);
+  if (!on){ KB(c, 150, yc - 20, 40, 40, 8, '#FFFFFF'); KT(c, '?', 170, yc + 12, 34, '#C3CED9', 'center', true); }
+  KCAP(c, 6, 498, 328, 74, dn ? [['합성 진폭 ' + r.R.toFixed(3) + ' · 소음 ' + (r.red >= 0 ? (r.red * 100).toFixed(1) + '% 감소' : (-r.red * 100).toFixed(1) + '% 증가'), r.red >= 0 ? '#2F7D56' : '#B3384A', true, 14.5], ['소리 크기 변화 ' + r.dB.toFixed(1).replace('-', '−') + ' dB' + (r.dB <= -60 ? ' 이하' : ''), '#53617A', false, 13]] : [['두 파형을 더하면 소음은 줄어들까요, 커질까요?', '#1E2833', true, 14]], dn ? (r.red >= 0 ? '#5AAB7C' : '#E05C6E') : null);
+});}
 return {
   columns:['A₁','A₂','위상차','차음(%)','합성진폭','감소율','dB'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
-    out.innerHTML='진폭과 위상차를 정하고 <b>파형 겹치기</b>를 눌러 합성파를 보세요.';},
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;
+    msg0='진폭과 위상차를 정하고 <b>파형 겹치기</b>를 눌러 합성파를 보세요.';redo();},
   run:function(done){
     var t=0,iv=setInterval(function(){t++;draw(Math.min(t/30,1));
       if(t>=30){clearInterval(iv);var r=calc();
-        out.innerHTML='합성 진폭 <b>'+r.R.toFixed(3)+'</b> · 소음 '+(r.red>=0?(r.red*100).toFixed(1)+'% 감소':(-r.red*100).toFixed(1)+'% 증가')+' ('+r.dB.toFixed(1)+'dB)';
+        out.innerHTML='합성 진폭 <b>'+r.R.toFixed(3)+'</b> · 소음 '+(r.red>=0?(r.red*100).toFixed(1)+'% 감소':(-r.red*100).toFixed(1)+'% 증가')+' ('+r.dB.toFixed(1)+'dB'+(r.dB<=-60?' 이하':'')+')';
         done();}},28);
   },
   record:function(){
     var r=calc();
-    return {cells:[r.A1.toFixed(1),r.A2.toFixed(1),ph.value+'°',bl.value,r.R.toFixed(3),(r.red*100).toFixed(1)+'%',r.dB.toFixed(1)],
+    return {cells:[r.A1.toFixed(1),r.A2.toFixed(1),ph.value+'°',bl.value,r.R.toFixed(3),(r.red*100).toFixed(1)+'%',r.dB.toFixed(1)+(r.dB<=-60?' 이하':'')],
             raw:{A1:r.A1,A2:r.A2,P:Number(ph.value),B:Number(bl.value),R:r.R,red:r.red}};
   },
   verify:function(rs){
