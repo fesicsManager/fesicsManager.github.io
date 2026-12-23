@@ -186,7 +186,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="대기의 운동과 바람 실험 장면"></canvas>
-          <p class="note">그림의 빨간 화살표는 기압 경도력, 파란 화살표는 전향력, 초록 화살표는 실제 바람입니다.</p>
+          <p class="note">그림의 빨간 화살표는 기압 경도력, 파란 화살표는 전향력, 보라 화살표는 마찰력(지표에서만), 초록 화살표는 실제 바람입니다. 힘 화살표의 길이는 기압 경도력을 기준으로 한 비율이에요.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -245,7 +245,7 @@ function axisFrom(lo, hi){
   return {lo:Math.floor(lo / step + 1e-9) * step, hi:Math.ceil(hi / step - 1e-9) * step, step:step};
 }
 function txt(c, s, x, y, o){
-  o = o || {}; c.font = (o.bold ? '700 ' : '') + '18px ' + FONT; c.fillStyle = o.color || '#1E2833';
+  o = o || {}; c.font = (o.bold ? '700 ' : '') + (o.size || 18) + 'px ' + FONT; c.fillStyle = o.color || '#1E2833';
   c.textAlign = o.align || 'left'; c.textBaseline = o.base || 'alphabetic'; c.fillText(s, x, y);
 }
 function seg(c, x1, y1, x2, y2, color, w, dash){ c.strokeStyle = color || '#1E2833'; c.lineWidth = w || 1.5; c.setLineDash(dash || []); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]); }
@@ -365,6 +365,60 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 (교과서 그림) ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KS(c, x, y, rx, ry, a){ KE(c, x, y, rx, ry, 'rgba(40,50,65,' + (a || 0.16) + ')'); }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+/* 매끈한 닫힌 곡선(점을 지나감) */
+function KSM(c, P, open){ var n = P.length, g = function(i){ return open ? P[Math.max(0, Math.min(n - 1, i))] : P[(i + n) % n]; }, m = open ? n - 1 : n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+  for (var i = 0; i < m; i++){ var a = g(i - 1), b = g(i), d = g(i + 1), e = g(i + 2); c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); } if (!open) c.closePath(); }
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+/* 장면은 340 너비로 그리고 화면 너비에 맞춰 그림째 줄이거나 키운다 */
+function KH(h){ return function(w){ return Math.round(h * Math.min(1.26, w / 340)); }; }
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1.26, W / 340); c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p, r, tau);
+  c.translate((W - 340) / 2, 0); fn(c, 340, H, p, r, tau); c.restore();
+}; }
+function KEZ(t){ return t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t); }
+function KMX(a, b, t){ var q = [1, 3, 5].map(function(i){ var u = parseInt(a.substr(i, 2), 16), v = parseInt(b.substr(i, 2), 16); return Math.round(u + (v - u) * t); }); return 'rgb(' + q.join(',') + ')'; }
+/* 물음표 아니면 값 */
+function KBG(c, W, y, H){ c.fillStyle = '#EEF2F5'; c.fillRect(0, y, W, H); }
+/* 이름표 */
+function KTAG(c, s, x, y, sz, col, al){ var w = KW(c, s, sz, true) + 12, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz, w, sz + 7, 5, 'rgba(255,255,255,.93)', col, 1); KT(c, s, L + 6, y + 1, sz, col, 'left', true); return w; }
+/* 거래하는 물건: (x, y) = 바닥 가운데 */
+/* 굵은 화살표 */
+function KARW(c, x1, y1, x2, y2, w, col, ln){ var a = Math.atan2(y2 - y1, x2 - x1), d = Math.hypot(x2 - x1, y2 - y1), h = Math.min(d * 0.6, w * 0.9 + 6), b = w / 2 + 3.5 + w * 0.12; c.save(); c.translate(x1, y1); c.rotate(a); KPOLY(c, [[0, -w / 2], [d - h, -w / 2], [d - h, -b], [d, 0], [d - h, b], [d - h, w / 2], [0, w / 2]], col, ln, ln ? 1 : 0); c.restore(); }
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KARR(c, x1, y1, x2, y2, col, w){ var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + w * 1.6; c.lineCap = 'round'; seg(c, x1, y1, x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a), col, w); c.lineCap = 'butt'; KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)], [x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5)]], col); }
+/* 나무 */
+function KTREE(c, x, y, h){ KS(c, x, y, h * 0.24, 2, 0.16); KB(c, x - h * 0.045, y - h * 0.4, h * 0.09, h * 0.4, 1, '#8A6238'); [[0, 0.72, 0.27], [-0.17, 0.54, 0.2], [0.17, 0.54, 0.2]].forEach(function(q, i){ KE(c, x + h * q[0], y - h * q[1], h * q[2], h * q[2] * 0.95, i ? '#6FA35A' : '#86B86C'); }); }
+function KCLOUD(c, x, y, s, col){ c.fillStyle = col || 'rgba(255,255,255,.9)'; [[0, 0, 12], [-12, 3, 8], [12, 3, 9], [4, -6, 9]].forEach(function(q){ c.beginPath(); c.arc(x + q[0] * s, y + q[1] * s, q[2] * s, 0, 7); c.fill(); }); c.fillRect(x - 13 * s, y + 3 * s, 27 * s, 8 * s); }
+/* 집 */
+function KHOUSE(c, x, y, w, h, roof, wall){ KS(c, x + w / 2, y, w * 0.56, 3, 0.18); var t = y - h; c.fillStyle = KG(c, x, 0, x + w, 0, [wall || '#FFF6E2', '#EAD9B6']); c.fillRect(x, t + h * 0.38, w, h * 0.62); c.strokeStyle = 'rgba(90,65,40,.5)'; c.lineWidth = 0.9; c.strokeRect(x, t + h * 0.38, w, h * 0.62); KPOLY(c, [[x - w * 0.09, t + h * 0.4], [x + w / 2, t], [x + w * 1.09, t + h * 0.4]], KG(c, 0, t, 0, t + h * 0.4, [roof || '#D0705A', KMX(roof || '#D0705A', '#1E2833', 0.32)]), 'rgba(80,35,25,.6)', 1);
+  KB(c, x + w * 0.4, y - h * 0.34, w * 0.2, h * 0.34, 1, '#8A5A34', 'rgba(60,35,15,.6)', 0.7); KE(c, x + w * 0.56, y - h * 0.16, w * 0.014 + 0.3, w * 0.014 + 0.3, '#F0D070'); [0.1, 0.68].forEach(function(q){ KB(c, x + w * q, y - h * 0.44, w * 0.21, h * 0.2, 1, '#BFE0F0', '#7A6145', 0.9); seg(c, x + w * (q + 0.105), y - h * 0.44, x + w * (q + 0.105), y - h * 0.24, '#7A6145', 0.8); }); }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
 // 기압 경도력 = (1/ρ)(ΔP/Δn), 전향력 = 2Ωv sinφ, 마찰력 = k·v
@@ -380,7 +434,7 @@ function wind(dp, dn, lat, k){
   return {pgf:pgf, f:f, v:v, ang:ang, kind:'지상풍 (등압선을 가로지름)'};
 }
 return {
-  sceneHeight: 470,
+  sceneHeight: KH(520),
   idle: '기압 차이와 위도, 지표 조건을 정한 뒤 <b>바람 재기</b>를 누르세요.',
   shortHint: '자유 탐구 탭에서 기압 차이와 위도를 하나씩만 바꿔 가며 기록하세요.',
   params: [
@@ -394,39 +448,32 @@ return {
     var W = wind(GRAD[p.g], DIST[p.d], LATS[p.l], SURF[p.s].k);
     return {dp:GRAD[p.g], dn:DIST[p.d], lat:LATS[p.l], S:SURF[p.s], pgf:W.pgf, f:W.f, v:Math.round(W.v * 10) / 10, ang:Math.round(W.ang), kind:W.kind};
   },
-  draw: function(c, W2, H, p, r, tau){
-    var k = r ? Math.min(tau / 0.8, 1) : 0;
-    // 등압선
-    var gx = 30, gy = 60, gw = W2 - 60, gh = 190;
-    c.fillStyle = '#F7F9FC'; c.fillRect(gx, gy, gw, gh);
-    var nline = 4;
-    for (var i = 0; i <= nline; i++){
-      var y = gy + gh * i / nline;
-      c.strokeStyle = '#8C99A8'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(gx, y); c.lineTo(gx + gw, y); c.stroke();
-      txt(c, (1000 + i * GRAD[p.g]) + ' hPa', gx + gw - 6, y - 6, {color:'#4A5868', align:'right'});   /* 오른쪽 끝에 두어 '저기압 (위)'·'고기압 (아래)'와 안 겹치게 */
-    }
-    txt(c, '고기압 (아래)', gx + 6, gy + gh + 22, {color:'#C8463D'});
-    txt(c, '저기압 (위)', gx + 6, W2 < 560 ? gy - 30 : gy - 10, {color:'#2B5FA3'});
-    // 힘과 바람
-    var cx = gx + gw / 2, cy = gy + gh / 2;
-    if (r){
-      arrow(c, cx, cy, cx, cy - 60 * k, '#C8463D', 3);
-      txt(c, '기압 경도력', cx + 8, W2 < 560 ? cy - 30 : cy - 44, {color:'#C8463D', bold:true});
-      var wa = r.ang * Math.PI / 180;              // 북반구: 지균풍(ang=0)은 등압선과 나란(동쪽), 마찰이 있으면 ang만큼 저기압(위쪽)으로 기욺
-      var wx = cx + Math.cos(wa) * 90 * k, wy = cy - Math.sin(wa) * 90 * k;
-      arrow(c, cx, cy, wx, wy, '#2E9E78', 3.5);
-      c.font = '700 18px ' + FONT; var wOut = W2 < 560 && wx + 8 + c.measureText('바람').width > W2 - 2;   /* 좁은 화면: 오른쪽 끝을 넘으면 안쪽으로 */
-      txt(c, '바람', wOut ? W2 - 4 : wx + 8, wy + (Math.abs(wy - cy) < 12 ? 20 : -6), {color:'#2E9E78', bold:true, align:wOut ? 'right' : 'left'});
-      arrow(c, cx, cy, cx + Math.cos(wa - Math.PI / 2) * 60 * k, cy - Math.sin(wa - Math.PI / 2) * 60 * k, '#2B5FA3', 3);
-      txt(c, '전향력', cx + Math.cos(wa - Math.PI / 2) * 70, cy - Math.sin(wa - Math.PI / 2) * 70, {color:'#2B5FA3', bold:true});
-    }
-    var by = 290;
-    if (!r) return;
-    txt(c, '기압 경도력 ' + r.pgf.toExponential(3) + ' m/s²', 12, by, {});
-    txt(c, '전향력 계수 f = 2Ω sin' + r.lat + '° = ' + r.f.toExponential(3) + ' /s', 12, by + 30, {});
-    txt(c, '바람 속력 ' + f(r.v, 1) + ' m/s · ' + r.kind, 12, by + 62, {bold:true, color:'#2E9E78'});
-    if (r.ang) txt(c, '등압선과 이루는 각 ' + r.ang + '° (저기압 쪽으로 비스듬히)', 12, by + 92, {color:'#4A5868'});
-  },
+  draw: KDRAW(function(c, W, H){ KBG(c, W, 0, H); }, function(c, W, H, p, r, tau){
+  var up = p.s === 0, k = r ? KEZ(tau / 0.8) : 0, dn = r && tau >= 0.8, i, mx = 6, my = 6, mw = 328, mh = 290, cx = 150, cy = 158, S = DIST[p.d] * 0.21, G = GRAD[p.g];
+  /* 위에서 내려다본 지도: 상층은 구름 위, 지표는 땅 */
+  c.save(); KRR(c, mx, my, mw, mh, 10); c.clip();
+  if (up){ c.fillStyle = KG(c, 0, my, 0, my + mh, ['#BFDDF2', '#DCEDF8']); c.fillRect(mx, my, mw, mh); [[40, 60, 1.6], [230, 90, 1.9], [90, 230, 2], [290, 210, 1.5], [180, 280, 1.7], [300, 40, 1.1]].forEach(function(q){ KCLOUD(c, q[0], q[1], q[2], 'rgba(255,255,255,.62)'); }); }
+  else { c.fillStyle = '#CFE6F1'; c.fillRect(mx, my, mw, mh); KSM(c, [[-20, 60], [60, 40], [130, 66], [220, 40], [360, 80], [360, 320], [-20, 320]]); KP(c, KG(c, 0, 40, 0, 296, ['#D9E8BE', '#C2DBA4']), '#9DB97E', 1.6); [[36, 250], [52, 262], [70, 246], [282, 128], [300, 140], [40, 110], [292, 270], [270, 262]].forEach(function(q){ KE(c, q[0] + 1.5, q[1] + 2, 9, 8, 'rgba(60,90,40,.2)'); KE(c, q[0], q[1], 8, 7.4, '#8FBC74', '#6F9A58', 0.8); }); [[88, 262], [250, 240]].forEach(function(q){ KPOLY(c, [[q[0] - 8, q[1]], [q[0], q[1] - 7], [q[0] + 8, q[1]], [q[0] + 8, q[1] + 9], [q[0] - 8, q[1] + 9]], '#E3A48A', '#9A6350', 0.8); }); }
+  /* 등압선: 간격은 거리, 숫자는 기압 차이 */
+  for (i = -6; i <= 6; i++){ var y = cy + (i + 0.5) * S; if (y < my + 8 || y > my + mh - 8) continue; seg(c, mx, y, mx + mw, y, 'rgba(60,75,95,.75)', 1.6); }
+  var ly = -99; for (i = 6; i >= -6; i--){ y = cy + (i + 0.5) * S; if (y < my + 24 || y > my + mh - 24 || (ly > 0 && ly - y < 19)) continue; ly = y; KTAG(c, (1008 + i * G) + ' hPa', mx + mw - 6, y + 5, 12.5, '#4A5868', 'right'); }
+  c.restore(); KRR(c, mx, my, mw, mh, 10); KP(c, null, '#9AA8B6', 1.2);
+  KE(c, 28, 27, 14, 14, '#2B5FA3', '#fff', 1.6); KT(c, '저', 28, 32, 14, '#fff', 'center', true); KE(c, 28, 275, 14, 14, '#C8463D', '#fff', 1.6); KT(c, '고', 28, 280, 14, '#fff', 'center', true);
+  /* 등압선 사이 거리 */
+  var ax = 44; KARR(c, ax, cy, ax, cy - S / 2 + 1, '#33414F', 1.6); KARR(c, ax, cy, ax, cy + S / 2 - 1, '#33414F', 1.6); KTAG(c, DIST[p.d] + ' km', S > 60 ? ax : ax + 8, cy + 5, 13, '#33414F', S > 60 ? 'center' : 'left');
+  /* 공기 덩어리와 힘 */
+  var F = 78, a = r ? Math.atan(r.S.k / r.f) : 0;
+  if (r){ var sa = Math.sin(a), ca = Math.cos(a), wl = 96, w2 = [cx + ca * wl * k, cy - sa * wl * k]; KARW(c, cx, cy, w2[0], w2[1], 7, '#2E9E78', '#fff');
+    KARR(c, cx, cy, cx, cy - F * k, '#C8463D', 3.4); KARR(c, cx, cy, cx + sa * ca * F * k, cy + ca * ca * F * k, '#2B5FA3', 3.4); if (a) KARR(c, cx, cy, cx - ca * sa * F * k, cy + sa * sa * F * k, '#7657B3', 3.4);
+    if (dn){ KTAG(c, '기압 경도력', cx, cy - F - 9, 13, '#B0382F', 'center'); KTAG(c, '전향력', cx + sa * ca * F + (a ? 8 : 0), cy + ca * ca * F + 19, 13, '#2B5FA3', 'center'); KTAG(c, '바람', w2[0] + (a > 0.9 ? 9 : a ? -12 : 2), w2[1] + (a > 0.9 ? 6 : -9), 13, '#1E7A5A', a > 0.9 ? 'left' : a ? 'center' : 'right'); if (a) KTAG(c, '마찰력', cx - ca * sa * F - 6, cy + sa * sa * F + 14, 13, '#7657B3', 'right'); if (a){ c.strokeStyle = '#1E2833'; c.lineWidth = 1.4; c.beginPath(); c.arc(cx, cy, 34, -a, 0); c.stroke(); seg(c, cx, cy, cx + 46, cy, 'rgba(30,40,51,.6)', 1.2, [3, 3]); } } }
+  else { KT(c, '?', cx, cy - 26, 26, '#C8463D', 'center', true, true); KT(c, '어느 쪽으로 불까?', cx, cy + 38, 14, '#1E2833', 'center', true, true); }
+  KE(c, cx, cy, 10, 10, KG(c, cx - 8, cy - 8, cx + 8, cy + 8, ['#FFFFFF', '#A9C6DC']), '#33414F', 1.4);
+  /* 위도와 높이 */
+  KCARD(c, 6, 304, 120, 112); var gx = 48, gy = 366, gr = 34, la = LATS[p.l] * Math.PI / 180, yy = gy - Math.sin(la) * gr, hw = Math.cos(la) * gr; KE(c, gx, gy, gr, gr, KG(c, gx - 30, gy - 30, gx + 30, gy + 30, ['#A9D6F0', '#3F84B8']), '#2B5F88', 1.2); [0, 30, 60].forEach(function(v){ var q = Math.sin(v * Math.PI / 180) * gr, h2 = Math.cos(v * Math.PI / 180) * gr; seg(c, gx - h2, gy - q, gx + h2, gy - q, 'rgba(255,255,255,.5)', 1); }); seg(c, gx - hw, yy, gx + hw, yy, '#C8463D', 2.6); seg(c, gx, gy - gr - 7, gx, gy - gr, '#5C6B7A', 1.6); KT(c, '북위', 104, yy > 352 ? 348 : 360, 12.5, '#4A5868', 'center', true); KT(c, LATS[p.l] + '°', 104, yy > 352 ? 366 : 378, 16, '#B0382F', 'center', true); KT(c, '적도', 104, 399, 12, '#4A5868', 'center'); seg(c, gx + gr + 2, gy, 90, 392, 'rgba(74,88,104,.5)', 1); KT(c, '위도', 14, 320, 12.5, '#4A5868', 'left', true);
+  KCARD(c, 132, 304, 202, 112); c.save(); KRR(c, 138, 310, 190, 100, 6); c.clip(); c.fillStyle = KG(c, 0, 310, 0, 410, ['#8FC4E8', '#EAF5FB']); c.fillRect(138, 310, 190, 100); KCLOUD(c, 176, 356, 0.8, '#fff'); KCLOUD(c, 296, 350, 0.9, '#fff'); KPOLY(c, [[138, 398], [170, 374], [196, 392], [226, 366], [262, 396], [328, 386], [328, 412], [138, 412]], '#9CBF86', '#6F9A58', 1); KTREE(c, 300, 402, 26); KTREE(c, 282, 404, 20); KHOUSE(c, 146, 404, 20, 11, '#C8574A', '#F6E8C8'); c.restore();
+  var hy = up ? 326 : 390; KE(c, 232, hy, 7, 7, '#fff', '#C8463D', 2.4); KTAG(c, up ? '상층: 마찰 없음' : '지표: 마찰 있음', 233, up ? 350 : 377, 12.5, '#1E2833', 'center');
+  KCAP(c, 6, 424, 328, 90, dn ? [['바람 ' + f(r.v, 1) + ' m/s · ' + r.kind.split(' (')[0], '#1E7A5A', true, 16], [r.ang ? '등압선과 ' + r.ang + '°: 저기압 쪽으로 비스듬히' : '두 힘이 비겨 등압선과 나란히 분다', '#1E2833', true, 13.5], [r.v > 100 ? '실제 대기에서는 나오기 어려운 센 값이에요' : '기압 경도력 ' + f(r.pgf * 1000, 2) + ' × 10⁻³ m/s²', r.v > 100 ? '#B0382F' : '#4A5868', false, 13]] : [[r ? '힘이 균형을 이루는 중…' : G + ' hPa 차이, ' + DIST[p.d] + ' km 간격', '#1E2833', true, 15], [r ? '전향력은 바람의 오른쪽 90°로 작용' : '바람은 얼마나 세게, 어느 쪽으로 불까요?', '#4A5868', false, 13.5]], dn ? PAL[1] : null);
+}),
   stats: function(p, r){
     var a = [['기압 차이 · 거리', r.dp + ' hPa / ' + r.dn + ' km'], ['위도', r.lat + '° (북반구)'], ['조건', r.S.name],
       ['기압 경도력', r.pgf.toExponential(3) + ' m/s²', PAL[4]], ['전향력 계수 f', r.f.toExponential(3) + ' /s', PAL[0]],
