@@ -170,7 +170,7 @@ input[type=range]{width:100%;accent-color:var(--brass);height:9px;}
         <button class="act" id="btnReset" title="날짜·시각·위도를 처음 값으로 되돌려요.">처음으로</button>
       </div>
       <div class="exrow" id="examples"></div>
-      <div class="hint" id="hint">오른쪽 ‘언제, 어디서’ 칸에서 <b>날짜·시각·위도</b>를 바꿔 보세요. 휴대폰에서는 그림 아래에 있어요. 노란 길은 그날 해가 지나가는 길입니다.</div>
+      <div class="hint" id="hint">오른쪽 ‘언제, 어디서’ 칸에서 <b>날짜·시각·위도</b>를 바꿔 보세요. 휴대폰에서는 그림 아래에 있어요. 노란 실선은 그날 해가 지나가는 길이고, 가운데 사람 옆의 노란 부채꼴이 해의 고도예요.</div>
     </section>
 
     <aside>
@@ -320,8 +320,9 @@ function moonPos(jd){
   var Lp = wrap360(218.316 + 13.176396 * n);
   var M  = wrap360(134.963 + 13.064993 * n);
   var F  = wrap360(93.272 + 13.229350 * n);
-  var lam = Lp + 6.289 * sin(M);
-  var bet = 5.128 * sin(F);
+  var D = wrap360(297.850 + 12.190749 * n), Ms = wrap360(357.528 + 0.9856003 * n);
+  var lam = Lp + 6.289 * sin(M) + 1.274 * sin(2 * D - M) + 0.658 * sin(2 * D) + 0.214 * sin(2 * M) - 0.186 * sin(Ms) - 0.114 * sin(2 * F);
+  var bet = 5.128 * sin(F) + 0.281 * sin(M + F) + 0.278 * sin(M - F) + 0.173 * sin(2 * D - F);
   var eps = 23.439 - 0.0000004 * n;
   var x = cos(bet) * cos(lam);
   var y = cos(eps) * cos(bet) * sin(lam) - sin(eps) * sin(bet);
@@ -379,9 +380,9 @@ var STARS = [
   [10.140, 11.967, 1.4, '레굴루스'], [22.961, -29.622, 1.2, ''], [1.629, -57.237, 0.5, '']
 ];
 var LINES = [
-  {name:'북두칠성', idx:[1,2,3,4,5,6,7], color:'rgba(140,200,255,.55)'},
+  {name:'북두칠성', idx:[4,1,2,3,4,5,6,7], color:'rgba(140,200,255,.55)'},
   {name:'카시오페이아', idx:[9,8,10,11,12], color:'rgba(140,200,255,.55)'},
-  {name:'오리온', idx:[13,15,19,18,17,16,20,13], color:'rgba(255,190,150,.5)'},
+  {name:'오리온', idx:[17,18,19,15,13,17,16,14,19], color:'rgba(255,190,150,.5)'},
   {name:'삼태성', idx:[17,18,19], color:'rgba(255,220,180,.8)'},
   {name:'여름철 대삼각형', idx:[22,23,24,22], color:'rgba(170,255,210,.45)'},
   {name:'겨울철 대삼각형', idx:[20,21,13,20], color:'rgba(170,220,255,.4)'}
@@ -408,6 +409,9 @@ function fitAll(){
   cv.style.width = '0px';
   var avail = Math.max(260, (box.clientWidth || 700) - 32);
   var maxH = Math.max(240, window.innerHeight * 0.82);
+  /* 휴대폰에서는 양옆 빈 하늘을 줄여 반구를 크게 */
+  if (avail < 560){ W = 620; H = 450; cx = 310; cy = 282; R = 236; }
+  else { W = 900; H = 600; cx = 450; cy = 388; R = 332; }
   scale = Math.min(avail / W, maxH / H);
   var dpr = Math.min(2, window.devicePixelRatio || 1);
   cv.width = Math.round(W * scale * dpr); cv.height = Math.round(H * scale * dpr);
@@ -446,71 +450,226 @@ function skyColors(sunAlt){
   return ['#070c15', '#0d1522'];
 }
 
-/* ---------- 지평선과 방위 ---------- */
-function drawGround(){
+/* ---------- 글자 놓기 ----------
+   글자끼리, 글자와 해·달이 겹치지 않게 빈자리를 찾아 놓는다. 자리가 없으면 그리지 않는다. */
+var boxes = [];
+function block(x, y, r){ boxes.push([x - r, y - r, x + r, y + r]); }
+function putLabel(s, px, col, cands, force){
+  if (scale > 0.8) px *= 1.2;       /* 넓은 화면에서는 조금 크게 */
+  ctx.font = '700 ' + lw(px) + 'px "Noto Sans KR",sans-serif';
+  var w = ctx.measureText(s).width / 2 + lw(2), h = lw(px * 0.62), hit = -1, i, j, b;
+  for (i = 0; i < cands.length && hit < 0; i++){
+    var c = cands[i], x = c[0] + (c[2] || 0) * w;
+    b = [x - w, c[1] - h, x + w, c[1] + h];
+    if (b[0] < lw(3) || b[2] > W - lw(3) || b[1] < lw(3) || b[3] > H - lw(3)) continue;
+    for (j = 0; j < boxes.length; j++)
+      if (b[0] < boxes[j][2] && b[2] > boxes[j][0] && b[1] < boxes[j][3] && b[3] > boxes[j][1]) break;
+    if (j === boxes.length) hit = i;
+  }
+  if (hit < 0){ if (!force) return false; hit = 0; }
+  var q = cands[hit], qx = q[0] + (q[2] || 0) * w;
+  boxes.push([qx - w, q[1] - h, qx + w, q[1] + h]);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(16,28,46,.8)'; ctx.lineWidth = lw(3.2); ctx.strokeText(s, qx, q[1]);
+  ctx.fillStyle = col; ctx.fillText(s, qx, q[1]);
+  return true;
+}
+/* 점 (x,y) 둘레의 자리 — 오른쪽·왼쪽·위·아래 */
+function around(x, y, d){
+  d = lw(d);
+  return [[x + d, y - d * 0.5, 1], [x - d, y - d * 0.5, -1], [x, y - d * 1.35, 0], [x, y + d * 1.35, 0], [x + d, y + d, 1], [x - d, y + d, -1]];
+}
+
+/* ---------- 하늘 반구와 땅 ---------- */
+/* 땅 위의 자리(동쪽 e, 북쪽 n; 반지름을 1로) */
+function gp(e, n){ return [cx - R * e, cy + R * n * sin(ELEV)]; }
+function drawDome(sunAlt, sunAz){
   ctx.save();
-  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = lw(2);
+  ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI, 0); ctx.ellipse(cx, cy, R, R * sin(ELEV), 0, 0, Math.PI); ctx.closePath();
+  var g = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.6, R * 0.1, cx, cy - R * 0.2, R * 1.1);
+  if (sunAlt > 0){ g.addColorStop(0, 'rgba(255,255,255,.34)'); g.addColorStop(1, 'rgba(255,255,255,.05)'); }
+  else { g.addColorStop(0, 'rgba(120,150,210,.16)'); g.addColorStop(1, 'rgba(90,120,190,.04)'); }
+  ctx.fillStyle = g; ctx.fill();
+  /* 해가 지평선 가까이 있으면 그쪽 하늘이 붉다 */
+  if (sunAlt > -14 && sunAlt < 9){
+    ctx.clip();
+    var q = proj(0, sunAz), a = sunAlt < 0 ? (14 + sunAlt) / 14 : (9 - sunAlt) / 9;
+    g = ctx.createRadialGradient(q[0], q[1], 4, q[0], q[1], R * 0.8);
+    g.addColorStop(0, 'rgba(255,170,90,' + (0.75 * a).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,150,90,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+}
+/* 반구의 윤곽과 고도 30°·60° 둘레 */
+function drawDomeLines(){
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = lw(1.3);
+  ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI, 0); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.2)'; ctx.lineWidth = lw(1);
+  [30, 60].forEach(function(a){
+    ctx.beginPath(); ctx.ellipse(cx, cy - R * sin(a) * cos(ELEV), R * cos(a), R * cos(a) * sin(ELEV), 0, 0, 6.2832); ctx.stroke();
+  });
   ctx.beginPath();
-  for (var a = 0; a <= 360; a += 3){
-    var p = proj(0, a);
-    if (a === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
-  }
-  ctx.closePath();
-  var gg = ctx.createLinearGradient(0, cy - R*0.4, 0, cy + R*0.42);
-  gg.addColorStop(0, 'rgba(58,74,58,.82)'); gg.addColorStop(1, 'rgba(40,52,42,.9)');
-  ctx.fillStyle = gg; ctx.fill();
+  for (var t = 0; t <= 180; t += 4){ var p = proj(t <= 90 ? t : 180 - t, t <= 90 ? 180 : 0); if (t) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
   ctx.stroke();
-  var marks = [[0,'북'],[90,'동'],[180,'남'],[270,'서']];
-  ctx.font = '700 ' + lw(19) + 'px "Noto Sans KR",sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (var k = 0; k < marks.length; k++){
-    var q = proj(0, marks[k][0]);
-    ctx.fillStyle = '#ffe9b8';
-    ctx.beginPath(); ctx.arc(q[0], q[1], lw(4), 0, 6.2832); ctx.fill();
-    var off = marks[k][0] === 0 ? 22 : (marks[k][0] === 180 ? -20 : 0);
-    var dx = marks[k][0] === 90 ? -24 : (marks[k][0] === 270 ? 24 : 0);
-    ctx.fillStyle = '#fff3d6';
-    ctx.fillText(marks[k][1], q[0] + lw(dx), q[1] + lw(off));
+  ctx.restore();
+}
+function tree(x, y, s, kind){
+  ctx.fillStyle = 'rgba(10,20,14,.25)'; ctx.beginPath(); ctx.ellipse(x, y, s * 0.42, s * 0.12, 0, 0, 6.2832); ctx.fill();
+  if (kind === 'palm'){
+    ctx.strokeStyle = '#8d6a42'; ctx.lineWidth = s * 0.1; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + s * 0.12, y - s * 0.5, x + s * 0.02, y - s * 0.92); ctx.stroke();
+    ctx.strokeStyle = '#4f9a4b'; ctx.lineWidth = s * 0.09;
+    [[-0.5, -0.72], [-0.42, -1.08], [0.02, -1.25], [0.46, -1.08], [0.54, -0.72]].forEach(function(q){ ctx.beginPath(); ctx.moveTo(x + s * 0.02, y - s * 0.92); ctx.quadraticCurveTo(x + s * q[0] * 0.6, y - s * 1.16, x + s * q[0], y + s * q[1]); ctx.stroke(); });
+    return;
   }
+  ctx.fillStyle = '#7a5636'; ctx.fillRect(x - s * 0.06, y - s * 0.36, s * 0.12, s * 0.36);
+  [['#2f6b43', 0.40, 0], ['#3b7f50', 0.34, 1], ['#4c9460', 0.26, 2]].forEach(function(o){
+    var yb = y - s * (0.26 + 0.26 * o[2]); ctx.fillStyle = o[0]; ctx.beginPath(); ctx.moveTo(x - s * o[1], yb); ctx.lineTo(x, yb - s * 0.46); ctx.lineTo(x + s * o[1], yb); ctx.closePath(); ctx.fill();
+  });
+}
+function house(x, y, s){
+  ctx.fillStyle = 'rgba(10,20,14,.25)'; ctx.beginPath(); ctx.ellipse(x, y, s * 0.75, s * 0.16, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#efe2c8'; ctx.fillRect(x - s * 0.5, y - s * 0.52, s, s * 0.52);
+  ctx.fillStyle = '#b9634a'; ctx.beginPath(); ctx.moveTo(x - s * 0.64, y - s * 0.5); ctx.lineTo(x - s * 0.3, y - s * 0.92); ctx.lineTo(x + s * 0.3, y - s * 0.92); ctx.lineTo(x + s * 0.64, y - s * 0.5); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#7b5a3c'; ctx.fillRect(x - s * 0.1, y - s * 0.34, s * 0.2, s * 0.34);
+  ctx.fillStyle = '#ffe49a'; ctx.fillRect(x - s * 0.38, y - s * 0.36, s * 0.17, s * 0.17); ctx.fillRect(x + s * 0.21, y - s * 0.36, s * 0.17, s * 0.17);
+}
+function drawGround(sunAlt){
+  var a = Math.abs(lat), zone = a >= 66.5 ? 2 : a <= 23.5 ? 0 : 1, ry = R * sin(ELEV);
+  ctx.save();
+  var gg = ctx.createLinearGradient(0, cy - ry, 0, cy + ry), col = [['#5f9a55', '#8fbf6a'], ['#4d8052', '#7fae6b'], ['#c9dde8', '#f3f9fc']][zone];
+  gg.addColorStop(0, col[0]); gg.addColorStop(1, col[1]);
+  /* 땅의 두께 */
+  ctx.fillStyle = zone === 2 ? '#8fb0c4' : '#6b5138';
+  ctx.beginPath(); ctx.ellipse(cx, cy, R, ry, 0, 0, Math.PI); ctx.ellipse(cx, cy + R * 0.045, R, ry, 0, Math.PI, 0, true); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx, cy, R, ry, 0, 0, 6.2832); ctx.fillStyle = gg; ctx.fill();
+  ctx.save(); ctx.clip();
+  /* 풀결·눈결 */
+  ctx.strokeStyle = zone === 2 ? 'rgba(130,165,190,.35)' : 'rgba(40,80,45,.28)'; ctx.lineWidth = lw(1.2);
+  for (var i = 0; i < 26; i++){ var e = ((i * 37) % 100 / 50 - 1) * 0.92, n = ((i * 61) % 100 / 50 - 1) * 0.9, q = gp(e, n);
+    ctx.beginPath(); ctx.moveTo(q[0] - lw(4), q[1]); ctx.quadraticCurveTo(q[0], q[1] - lw(3), q[0] + lw(4), q[1]); ctx.stroke(); }
+  /* 남북·동서 줄 */
+  ctx.strokeStyle = zone === 2 ? 'rgba(60,95,120,.45)' : 'rgba(255,250,225,.5)'; ctx.lineWidth = lw(1.2);
+  ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - ry); ctx.lineTo(cx, cy + ry); ctx.stroke();
+  ctx.restore();
+  /* 나무와 집 — 먼 것부터 */
+  var s = R * 0.12, p1 = gp(0.66, -0.42), p2 = gp(-0.66, -0.42), p3 = gp(0.55, 0.5), p4 = gp(-0.52, 0.52), p5 = gp(-0.66, 0.36);
+  if (zone === 2){
+    [p1, p2, p5].forEach(function(p, j){ var z = s * (0.8 + 0.2 * j); ctx.fillStyle = '#dcebf3'; ctx.beginPath(); ctx.moveTo(p[0] - z, p[1]); ctx.lineTo(p[0] - z * 0.4, p[1] - z * 0.7); ctx.lineTo(p[0] + z * 0.1, p[1] - z * 0.45); ctx.lineTo(p[0] + z * 0.45, p[1] - z * 0.85); ctx.lineTo(p[0] + z, p[1]); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#a9c8da'; ctx.beginPath(); ctx.moveTo(p[0] + z * 0.45, p[1] - z * 0.85); ctx.lineTo(p[0] + z, p[1]); ctx.lineTo(p[0] + z * 0.3, p[1]); ctx.closePath(); ctx.fill(); });
+  } else {
+    var k = zone === 0 ? 'palm' : 'fir';
+    tree(p1[0], p1[1], s, k); tree(p2[0], p2[1], s * 0.9, k); tree(p5[0], p5[1], s, k); house(p3[0], p3[1], s); tree(p4[0], p4[1], s * 1.15, k);
+  }
+  /* 밤에는 땅도 어둡다 */
+  var nd = Math.max(0, Math.min(1, (6 - sunAlt) / 18)) * 0.62;
+  if (nd > 0){ ctx.fillStyle = 'rgba(8,16,34,' + nd.toFixed(3) + ')'; ctx.beginPath(); ctx.ellipse(cx, cy, R, ry, 0, 0, 6.2832); ctx.ellipse(cx, cy + R * 0.045, R, ry, 0, 0, Math.PI); ctx.fill(); }
+  ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = lw(2); ctx.beginPath(); ctx.ellipse(cx, cy, R, ry, 0, 0, 6.2832); ctx.stroke();
+  ctx.restore();
+}
+function drawCompass(){
+  var marks = [[0,'북',0,24],[90,'동',-22,0],[180,'남',0,-17],[270,'서',22,0]];
+  marks.forEach(function(m){
+    var q = proj(0, m[0]);
+    ctx.fillStyle = '#ffe9b8'; ctx.strokeStyle = 'rgba(16,28,46,.6)'; ctx.lineWidth = lw(1.2);
+    ctx.beginPath(); ctx.arc(q[0], q[1], lw(4), 0, 6.2832); ctx.fill(); ctx.stroke();
+    putLabel(m[1], 17, '#fff3d6', [[q[0] + lw(m[2]), q[1] + lw(m[3])], [q[0] + lw(m[0] === 180 ? -22 : m[2]), q[1] + lw(m[3])]], true);
+  });
+}
+/* 가운데에 서서 남쪽을 바라보는 사람(뒷모습)과 그림자 */
+var MAN = 0.17;                      /* 키 = 반구 반지름의 0.17배 */
+function drawMan(sa){
+  var h = R * MAN, x = cx, y = cy;
+  if (sa.alt > 1){
+    var L = Math.min(0.85, MAN / Math.tan(sa.alt * D2R)), tip = gp(L * sin(sa.az + 180), L * cos(sa.az + 180));
+    var dx = tip[0] - x, dy = tip[1] - y, ll = Math.hypot(dx, dy) || 1, ox = -dy / ll * h * 0.13, oy = dx / ll * h * 0.13;
+    ctx.fillStyle = 'rgba(14,26,20,.42)'; ctx.beginPath(); ctx.moveTo(x + ox, y + oy); ctx.lineTo(tip[0] + ox, tip[1] + oy);
+    ctx.quadraticCurveTo(tip[0] + dx / ll * h * 0.12, tip[1] + dy / ll * h * 0.12, tip[0] - ox, tip[1] - oy); ctx.lineTo(x - ox, y - oy); ctx.closePath(); ctx.fill();
+  }
+  ctx.save(); ctx.translate(x, y); ctx.scale(h / 100, h / 100); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.fillStyle = 'rgba(10,20,14,.35)'; ctx.beginPath(); ctx.ellipse(0, 1, 20, 5, 0, 0, 6.2832); ctx.fill();
+  /* 다리·신 */
+  ctx.strokeStyle = '#34507e'; ctx.lineWidth = 11; ctx.beginPath(); ctx.moveTo(-6, -46); ctx.lineTo(-7, -6); ctx.moveTo(6, -46); ctx.lineTo(7, -6); ctx.stroke();
+  ctx.fillStyle = '#f4f1ea'; ctx.beginPath(); ctx.ellipse(-8, -2, 7, 4, 0, 0, 6.2832); ctx.ellipse(8, -2, 7, 4, 0, 0, 6.2832); ctx.fill();
+  /* 팔·손 */
+  ctx.strokeStyle = '#c95f3c'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-15, -74); ctx.quadraticCurveTo(-22, -60, -20, -47); ctx.moveTo(15, -74); ctx.quadraticCurveTo(22, -60, 20, -47); ctx.stroke();
+  ctx.fillStyle = '#efc09a'; ctx.beginPath(); ctx.arc(-20, -41, 4.6, 0, 6.2832); ctx.arc(20, -41, 4.6, 0, 6.2832); ctx.fill();
+  /* 목·몸 */
+  ctx.fillStyle = '#dca67e'; ctx.fillRect(-4.5, -86, 9, 10);
+  ctx.fillStyle = '#e07a4e'; ctx.beginPath(); ctx.moveTo(-6, -81); ctx.quadraticCurveTo(-18, -80, -19, -70); ctx.lineTo(-14, -42); ctx.lineTo(14, -42); ctx.lineTo(19, -70); ctx.quadraticCurveTo(18, -80, 6, -81); ctx.closePath(); ctx.fill();
+  /* 가방 */
+  ctx.fillStyle = '#3f7f86'; ctx.beginPath(); ctx.moveTo(-10, -74); ctx.quadraticCurveTo(0, -80, 10, -74); ctx.lineTo(11, -50); ctx.quadraticCurveTo(0, -46, -11, -50); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(-8, -61); ctx.lineTo(8, -61); ctx.stroke();
+  /* 뒷머리와 귀 */
+  ctx.fillStyle = '#efc09a'; ctx.beginPath(); ctx.arc(-11, -94, 2.8, 0, 6.2832); ctx.arc(11, -94, 2.8, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#3a2a22'; ctx.beginPath(); ctx.ellipse(0, -95, 11, 12, 0, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.2)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(-1, -96, 7, 3.6, 4.7); ctx.stroke();
+  ctx.restore();
+}
+/* 해의 고도 — 서 있는 곳에서 해까지의 줄과 지평선 사이의 각 */
+function drawSunHeight(sa, sPos){
+  if (sa.alt < 3) return;
+  var f = proj(0, sa.az), i;
+  ctx.save(); ctx.lineWidth = lw(1.5); ctx.strokeStyle = 'rgba(255,240,180,.9)';
+  ctx.setLineDash([lw(5), lw(4)]); ctx.beginPath(); ctx.moveTo(f[0], f[1]); ctx.lineTo(cx, cy); ctx.lineTo(sPos[0], sPos[1]); ctx.stroke(); ctx.setLineDash([]);
+  /* 반지름의 0.34배 자리에 각을 부채꼴로 */
+  ctx.beginPath(); ctx.moveTo(cx, cy);
+  for (i = 0; i <= 12; i++){ var p = proj(sa.alt * i / 12, sa.az); ctx.lineTo(cx + (p[0] - cx) * 0.34, cy + (p[1] - cy) * 0.34); }
+  ctx.closePath(); ctx.fillStyle = 'rgba(255,224,120,.42)'; ctx.fill(); ctx.stroke();
   ctx.restore();
 }
 
 /* ---------- 해가 지나가는 길 ---------- */
 /* 하지·동지·춘분의 길이 셋 다 같은 점선이고 빛깔로만 달라, 색을 못 가리면
-   어느 것이 어느 계절인지 알 길이 없었다. 가장 높은 자리에 이름을 적고
-   점선 모양도 셋이 다르게 한다 (261124) */
-function drawSunPath(d, col, wid, dash, label, at){
+   어느 것이 어느 계절인지 알 길이 없었다. 이름을 적고 점선 모양도 셋이 다르게 한다 (261124) */
+function drawSunPath(d, col, wid, dash){
   ctx.save();
-  ctx.strokeStyle = col; ctx.lineWidth = lw(wid);
-  if (dash) ctx.setLineDash(dash);
-  var started = false, pts = [];
-  ctx.beginPath();
-  for (var m = 0; m <= 1440; m += 8){
+  var pts = [], pass, m;
+  for (m = 0; m <= 1440; m += 8){
     var jd = jdOf(d, m), sp = sunPos(jd);
     var aa = altAz(sp.ra, sp.dec, lstDeg(jd), lat);
-    if (aa.alt < -1){ started = false; continue; }
-    var p = proj(aa.alt, aa.az);
-    pts.push(p);
-    if (!started){ ctx.moveTo(p[0], p[1]); started = true; } else ctx.lineTo(p[0], p[1]);
+    pts.push(aa.alt < -1 ? null : proj(aa.alt, aa.az));
   }
-  ctx.stroke();
-  ctx.setLineDash([]);
-  /* 셋 다 꼭대기에 이름을 적었더니 글씨가 서로 겹쳤다 — 길마다 다른 자리에 적는다 */
-  if (label && pts.length){
-    var q = pts[Math.min(pts.length - 1, Math.round((at === undefined ? 0.5 : at) * (pts.length - 1)))];
-    ctx.fillStyle = col.replace(/[\d.]+\)$/, '.95)');
-    ctx.font = '700 ' + lw(13) + 'px "Noto Sans KR",sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    /* 어느 바탕에서나 읽히게 글씨 뒤를 어둡게 두른다 */
-    ctx.strokeStyle = 'rgba(20,30,45,.75)'; ctx.lineWidth = lw(3); ctx.lineJoin = 'round';
-    ctx.strokeText(label, q[0], q[1] - lw(6));
-    ctx.fillText(label, q[0], q[1] - lw(6));
+  /* 밝은 하늘에서도 보이게 어두운 테를 먼저 */
+  for (pass = 0; pass < 2; pass++){
+    ctx.strokeStyle = pass ? col : 'rgba(16,28,46,.32)'; ctx.lineWidth = lw(pass ? wid : wid + 2);
+    ctx.setLineDash(dash || []); ctx.lineJoin = 'round';
+    var on = false; ctx.beginPath();
+    pts.forEach(function(p){ if (!p){ on = false; return; } if (on) ctx.lineTo(p[0], p[1]); else { ctx.moveTo(p[0], p[1]); on = true; } });
+    ctx.stroke();
   }
   ctx.restore();
+  return pts.filter(function(p){ return p; });
+}
+function labelPath(pts, s, col, ats){
+  if (!pts.length) return;
+  var c = [];
+  ats.forEach(function(a){ var q = pts[Math.round(a * (pts.length - 1))], left = q[0] < cx ? -1 : 1;
+    c.push([q[0] + lw(7) * left, q[1] - lw(9), left], [q[0] - lw(7) * left, q[1] + lw(12), -left], [q[0], q[1] - lw(14), 0]); });
+  putLabel(s, 13, col, c);
 }
 
 /* ---------- 별 ---------- */
-function starSize(mag){ return Math.max(1.3, 4.6 - mag * 0.95); }
+function starSize(mag){ return Math.max(1.3, 4.6 - mag * 0.95) * (scale < 0.7 ? 0.72 : 1); }
+/* 은하수 — 은하면(은위 0°)을 적경·적위로 바꾸어 그 자리에 옅게 */
+var MILKY = (function(){
+  var a = [], l;
+  for (l = 0; l <= 360; l += 5){
+    var u = 122.932 - l, sd = cos(27.128) * cos(u);
+    a.push([wrap360(Math.atan2(sin(u), -sin(27.128) * cos(u)) * R2D + 192.859), Math.asin(sd) * R2D]);
+  }
+  return a;
+})();
+function drawMilky(lst, dim){
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  [0.20, 0.13, 0.06].forEach(function(w){
+    ctx.strokeStyle = 'rgba(190,205,245,' + (0.075 * dim).toFixed(3) + ')'; ctx.lineWidth = R * w; ctx.beginPath();
+    var on = false;
+    MILKY.forEach(function(q){ var aa = altAz(q[0], q[1], lst, lat); if (aa.alt < 3){ on = false; return; } var p = proj(aa.alt, aa.az); if (on) ctx.lineTo(p[0], p[1]); else { ctx.moveTo(p[0], p[1]); on = true; } });
+    ctx.stroke();
+  });
+  ctx.restore();
+}
 function drawStars(lst, dim){
   var pts = [];
   for (var i = 0; i < STARS.length; i++){
@@ -522,11 +681,8 @@ function drawStars(lst, dim){
   ctx.globalAlpha = dim;
   if (level >= 2){
     for (var L = 0; L < LINES.length; L++){
-      var ln = LINES[L], any = false;
-      for (var z = 0; z < ln.idx.length; z++) if (pts[ln.idx[z]].aa.alt > 0) any = true;
-      if (!any) continue;
-      /* 지평선 아래로 내려간 별은 이어지 않는다
-         — 그렇지 않으면 엉뚱한 줄이 땅 위로 나타난다 */
+      var ln = LINES[L];
+      /* 지평선 아래로 내려간 별은 잇지 않는다 — 그렇지 않으면 엉뚱한 줄이 땅 위로 나타난다 */
       ctx.strokeStyle = ln.color; ctx.lineWidth = lw(1.5);
       ctx.beginPath();
       var pen = false;
@@ -539,19 +695,23 @@ function drawStars(lst, dim){
       ctx.stroke();
     }
   }
-  ctx.font = '600 ' + lw(12) + 'px "Noto Sans KR",sans-serif';
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   for (var j = 0; j < pts.length; j++){
     var it = pts[j];
     if (it.aa.alt < 0) continue;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(it.p[0], it.p[1], lw(starSize(it.s[2])), 0, 6.2832); ctx.fill();
-    if (it.s[3] && level >= 2){
-      ctx.fillStyle = 'rgba(200,225,255,.8)';
-      ctx.fillText(it.s[3], it.p[0] + lw(7), it.p[1] - lw(8));
-    }
+    var r = lw(starSize(it.s[2]));
+    if (it.s[2] < 1.3){ ctx.fillStyle = 'rgba(200,220,255,.22)'; ctx.beginPath(); ctx.arc(it.p[0], it.p[1], r * 2.1, 0, 6.2832); ctx.fill(); }
+    ctx.fillStyle = it.s[3] === '베텔게우스' || it.s[3] === '안타레스' || it.s[3] === '알데바란' ? '#ffd0a8' : '#ffffff';
+    ctx.beginPath(); ctx.arc(it.p[0], it.p[1], r, 0, 6.2832); ctx.fill();
   }
   ctx.restore();
+  return pts;
+}
+/* 밝은 별부터 이름을 붙인다. 겹치면 그 이름은 뺀다 */
+function labelStars(pts){
+  if (level < 2) return;
+  pts.filter(function(o){ return o.s[3] && o.aa.alt > 1; })
+    .sort(function(a, b){ return a.s[2] - b.s[2]; })
+    .forEach(function(o){ putLabel(o.s[3], 12, '#d6e6ff', around(o.p[0], o.p[1], 9)); });
 }
 
 /* 별의 일주운동 — 적위가 같은 둘레를 한 바퀴 그린다 */
@@ -587,6 +747,8 @@ function drawMoonDiscOn(c, x, y, r, k, ang){
   c.beginPath(); c.moveTo(P[0][0], P[0][1]);
   for (var i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]);
   c.closePath(); c.fill();
+  c.clip(); c.fillStyle = 'rgba(150,140,120,.32)';
+  [[-0.32, -0.36, 0.27], [0.28, -0.3, 0.2], [0.12, 0.4, 0.2], [0.6, 0.12, 0.14], [-0.5, 0.22, 0.17]].forEach(function(q){ c.beginPath(); c.arc(q[0] * r, q[1] * r, q[2] * r, 0, 6.2832); c.fill(); });
   /* 흰 테두리를 한 바퀴 둘러 놓으니 '초승달도 둥근 테두리가 보인다'로 읽혔다.
      밤하늘에서는 안 보이는 쪽에 테두리가 없다 (261124) */
   c.restore();
@@ -621,68 +783,96 @@ function render(){
   g.addColorStop(0, col[0]); g.addColorStop(1, col[1]);
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
+  boxes = [];
+  var sPos = proj(sa.alt, sa.az), mPos = proj(ma.alt, ma.az);
+  drawDome(sa.alt, sa.az);
+  drawGround(sa.alt);
+  drawDomeLines();
+  if (sa.alt > -2) block(sPos[0], sPos[1], lw(13));
+  if (showMoon && ma.alt > -2) block(mPos[0], mPos[1], lw(13));
+  boxes.push([cx - R * 0.05, cy - R * 0.19, cx + R * 0.05, cy + R * 0.02]);      /* 가운데 사람 */
+  if (level >= 2){ var pl = proj(Math.abs(lat), lat >= 0 ? 0 : 180); block(pl[0], pl[1], lw(7)); }
+  drawCompass();
+
   /* 별은 어두울 때만 */
-  var dim = sa.alt > 0 ? 0 : Math.min(1, (-sa.alt) / 12);
+  var dim = sa.alt > 0 ? 0 : Math.min(1, (-sa.alt) / 12), starPts = null;
   if (showStars && dim > 0.02){
+    drawMilky(lst, dim);
     if (showTrail) drawTrails(lst);
-    drawStars(lst, dim);
+    starPts = drawStars(lst, dim);
   }
 
   /* 천구 북극과 천의 적도 */
-  if (level >= 2){
-    var np = proj(Math.abs(lat), lat >= 0 ? 0 : 180);
-    ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = lw(1.4);
-    ctx.beginPath(); ctx.arc(np[0], np[1], lw(7), 0, 6.2832); ctx.stroke();
-    ctx.font = '600 ' + lw(12) + 'px "Noto Sans KR",sans-serif';
-    /* 가운데 위에 두면 '남' 글자와 겹친다 — 오른쪽으로 비컰 놓는다 */
-    ctx.fillStyle = 'rgba(255,255,255,.65)'; ctx.textAlign = 'left';
-    ctx.fillText(lat >= 0 ? '천구 북극' : '천구 남극', np[0] + lw(11), np[1] + lw(3));
-  }
   if (level >= 3){
-    ctx.strokeStyle = 'rgba(160,255,220,.4)'; ctx.lineWidth = lw(1.2); ctx.setLineDash([lw(5), lw(5)]);
-    var on = false; ctx.beginPath();
+    ctx.strokeStyle = 'rgba(160,255,220,.6)'; ctx.lineWidth = lw(1.4); ctx.setLineDash([lw(5), lw(5)]);
+    var on = false, eq = []; ctx.beginPath();
     for (var h = 0; h <= 360; h += 3){
-      var aa = altAz(0, 0, h, lat);
+      var aa = altAz(0, 0, h + 90, lat);
       if (aa.alt < 0){ on = false; continue; }
-      var p = proj(aa.alt, aa.az);
+      var p = proj(aa.alt, aa.az); eq.push(p);
       if (!on){ ctx.moveTo(p[0], p[1]); on = true; } else ctx.lineTo(p[0], p[1]);
     }
     ctx.stroke(); ctx.setLineDash([]);
   }
 
-  drawGround();
+  drawMan(sa);
 
   /* 계절 비교 */
+  var P1, P2, P3;
   if (showSeason){
-    drawSunPath(172, 'rgba(255,190,90,.6)',  2, [lw(10), lw(5)],               '하지', 0.2);
-    drawSunPath(356, 'rgba(150,200,255,.6)', 2, [lw(3), lw(5)],                '동지', 0.5);
-    drawSunPath(80,  'rgba(225,225,225,.55)', 2, [lw(9), lw(4), lw(2), lw(4)], '춘분', 0.8);
+    P1 = drawSunPath(172, 'rgba(255,176,84,.95)', 2, [lw(10), lw(5)]);
+    P2 = drawSunPath(356, 'rgba(150,205,255,.95)', 2, [lw(3), lw(5)]);
+    P3 = drawSunPath(80,  'rgba(238,238,238,.9)', 2, [lw(9), lw(4), lw(2), lw(4)]);
   }
   /* 오늘 길은 굵은 실선이고 아래 안내 글이 따로 짚어 주니 이름표를 붙이지 않는다 */
-  drawSunPath(day, 'rgba(255,214,102,.95)', 3, null);
+  drawSunPath(day, 'rgba(255,220,92,1)', 3, null);
 
   /* 천정 */
   var zp = proj(90, 0);
-  ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = lw(1.4);
-  ctx.beginPath(); ctx.moveTo(zp[0] - lw(8), zp[1]); ctx.lineTo(zp[0] + lw(8), zp[1]);
-  ctx.moveTo(zp[0], zp[1] - lw(8)); ctx.lineTo(zp[0], zp[1] + lw(8)); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = lw(1.4);
+  ctx.beginPath(); ctx.moveTo(zp[0] - lw(6), zp[1]); ctx.lineTo(zp[0] + lw(6), zp[1]);
+  ctx.moveTo(zp[0], zp[1] - lw(6)); ctx.lineTo(zp[0], zp[1] + lw(6)); ctx.stroke();
+
+  drawSunHeight(sa, sPos);
 
   /* 해 */
-  var sPos = proj(sa.alt, sa.az);
   if (sa.alt > -2){
-    var gl = ctx.createRadialGradient(sPos[0], sPos[1], 2, sPos[0], sPos[1], lw(46));
-    gl.addColorStop(0, 'rgba(255,230,140,.95)'); gl.addColorStop(1, 'rgba(255,210,90,0)');
-    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(sPos[0], sPos[1], lw(46), 0, 6.2832); ctx.fill();
-    ctx.fillStyle = '#fff3c4';
-    ctx.beginPath(); ctx.arc(sPos[0], sPos[1], lw(13), 0, 6.2832); ctx.fill();
+    var gl = ctx.createRadialGradient(sPos[0], sPos[1], 2, sPos[0], sPos[1], lw(34));
+    gl.addColorStop(0, 'rgba(255,236,150,.95)'); gl.addColorStop(1, 'rgba(255,214,100,0)');
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(sPos[0], sPos[1], lw(34), 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,226,120,.95)'; ctx.lineWidth = lw(2);
+    for (var ry = 0; ry < 12; ry++){ var ra = ry * 30; ctx.beginPath(); ctx.moveTo(sPos[0] + lw(13) * cos(ra), sPos[1] + lw(13) * sin(ra)); ctx.lineTo(sPos[0] + lw(17) * cos(ra), sPos[1] + lw(17) * sin(ra)); ctx.stroke(); }
+    gl = ctx.createRadialGradient(sPos[0] - lw(3), sPos[1] - lw(3), 1, sPos[0], sPos[1], lw(10.5));
+    gl.addColorStop(0, '#fffbe2'); gl.addColorStop(1, '#ffc93c');
+    ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(sPos[0], sPos[1], lw(10.5), 0, 6.2832); ctx.fill();
   }
 
   /* 달 */
   if (showMoon && ma.alt > -2){
-    var mPos = proj(ma.alt, ma.az);
     var ang = Math.atan2(sPos[1] - mPos[1], sPos[0] - mPos[0]);
-    drawMoonDisc(mPos[0], mPos[1], lw(13), k, ang);
+    drawMoonDisc(mPos[0], mPos[1], lw(11), k, ang);
   }
+
+  /* 이름표 — 겹치지 않게, 중요한 것부터 */
+  if (sa.alt > -2) putLabel('해', 13, '#ffe9a0', around(sPos[0], sPos[1], 17));
+  if (showMoon && ma.alt > -2) putLabel('달', 13, '#fff6d8', around(mPos[0], mPos[1], 16));
+  if (level >= 2){
+    var np = proj(Math.abs(lat), lat >= 0 ? 0 : 180);
+    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = lw(1.5);
+    ctx.beginPath(); ctx.arc(np[0], np[1], lw(6), 0, 6.2832); ctx.stroke();
+    putLabel(lat >= 0 ? '천구 북극' : '천구 남극', 12, '#ffffff', around(np[0], np[1], 11));
+  }
+  [30, 60].forEach(function(a){ var yy = cy - R * sin(a) * cos(ELEV), xx = Math.sqrt(R * R - (cy - yy) * (cy - yy));
+    putLabel(a + '°', 12, 'rgba(255,255,255,.9)', [[cx + xx + lw(5), yy - lw(3), 1]]); });
+  if (showSeason){
+    labelPath(P1, '하지', '#ffc27a', [0.2, 0.12, 0.28, 0.35, 0.8, 0.65]);
+    labelPath(P3, '춘분·추분', '#f2f2f2', [0.84, 0.92, 0.74, 0.64, 0.2, 0.35]);
+    labelPath(P2, '동지', '#b4dbff', [0.5, 0.62, 0.38, 0.72, 0.28, 0.86, 0.15]);
+  }
+  if (sa.alt >= 3){ var hm = proj(sa.alt * 0.5, sa.az), hx = cx + (hm[0] - cx) * 0.34, hy = cy + (hm[1] - cy) * 0.34, hd = sa.az < 180 ? -1 : 1;
+    putLabel('고도', 12, '#ffe9a0', [[hx + lw(5) * hd, hy, hd], [hx - lw(5) * hd, hy, -hd], [hx + lw(14) * hd, hy - lw(12), hd], [hx - lw(14) * hd, hy - lw(12), -hd]]); }
+  if (level >= 3 && eq.length) labelPath(eq, '천의 적도', '#b0ffe0', [0.9, 0.1, 0.75, 0.25, 0.5]);
+  if (starPts) labelStars(starPts);
 
   updateReadouts();
   drawGraph();
@@ -692,65 +882,81 @@ function render(){
 /* ---------- 달 위상이 왜 생기는지 — 위에서 내려다본 그림 ----------
    달 모양이 바뀌는 '결과'만 보여 주니, 학생이 그 까닭을 '지구 그림자'로
    메웠다. 해 쪽·지구·달의 자리를 함께 보여 준다 (261124) */
-function litCircle(c, x, y, r, faceRight, dark, light){
+function litCircle(c, x, y, r, faceRight, dark, light, deco){
   c.save();
-  c.fillStyle = dark;
-  c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
   c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.clip();
-  c.fillStyle = light;
-  c.fillRect(faceRight ? x : x - r, y - r, r, 2 * r);
+  c.fillStyle = light; c.fillRect(x - r, y - r, 2 * r, 2 * r);
+  if (deco) deco(c, x, y, r);
+  c.fillStyle = dark; c.fillRect(faceRight ? x - r : x, y - r, r, 2 * r);
   c.restore();
+}
+/* 북극 위에서 본 지구 — 바다·땅·흰 북극 */
+function earthDeco(c, x, y, r){
+  c.fillStyle = '#7fb66e';
+  [[-0.55, -0.35, 0.42, 0.3, 0.5], [0.5, 0.42, 0.44, 0.26, -0.5], [0.42, -0.55, 0.34, 0.24, 0.8], [-0.4, 0.6, 0.26, 0.2, 0.3]].forEach(function(q){ c.beginPath(); c.ellipse(x + q[0] * r, y + q[1] * r, q[2] * r, q[3] * r, q[4], 0, 6.2832); c.fill(); });
+  c.fillStyle = '#ffffff'; c.beginPath(); c.arc(x, y, r * 0.26, 0, 6.2832); c.fill();
+}
+function moonDeco(c, x, y, r){
+  c.fillStyle = 'rgba(150,140,120,.5)';
+  [[-0.3, -0.35, 0.26], [0.3, -0.15, 0.2], [0.1, 0.45, 0.22], [0.62, 0.3, 0.13], [-0.55, 0.3, 0.16]].forEach(function(q){ c.beginPath(); c.arc(x + q[0] * r, y + q[1] * r, q[2] * r, 0, 6.2832); c.fill(); });
 }
 function drawMoonModel(){
   if (!showMoon || !mm.clientWidth) return;
-  var w = mmW, h = mmH;
+  var w = mmW, h = mmH, F = '600 12px "Noto Sans KR", sans-serif';
   mx.clearRect(0, 0, w, h);
-  mx.fillStyle = '#121a2b'; mx.fillRect(0, 0, w, h);
+  var g = mx.createLinearGradient(0, 0, w, 0); g.addColorStop(0, '#0d1424'); g.addColorStop(1, '#22304f');
+  mx.fillStyle = g; mx.fillRect(0, 0, w, h);
+  mx.fillStyle = 'rgba(255,255,255,.45)';
+  for (var t = 0; t < 26; t++) mx.fillRect((t * 73) % w, (t * 47 + 9) % h, t % 5 ? 1 : 1.8, t % 5 ? 1 : 1.8);
 
-  var ex = w * 0.44, ey = h * 0.52;
-  var orb = Math.min(h * 0.33, w * 0.19);
-  var rE = Math.max(7, orb * 0.30), rM = Math.max(5, orb * 0.19);
+  var ex = w * 0.47, ey = h * 0.51;
+  var orb = Math.min(h * 0.35, w * 0.2);
+  var rE = Math.max(9, orb * 0.32), rM = Math.max(6, orb * 0.2);
 
+  /* 해 — 오른쪽 멀리(크기와 거리는 실제 비율이 아니다) */
+  var sx = w + h * 0.30, sr = h * 0.42;
+  g = mx.createRadialGradient(sx, ey, sr * 0.6, sx, ey, sr * 1.5); g.addColorStop(0, 'rgba(255,214,102,.95)'); g.addColorStop(0.6, 'rgba(255,190,80,.35)'); g.addColorStop(1, 'rgba(255,190,80,0)');
+  mx.fillStyle = g; mx.fillRect(0, 0, w, h);
+  mx.fillStyle = '#ffd45e'; mx.beginPath(); mx.arc(sx, ey, sr, 0, 6.2832); mx.fill();
   /* 해에서 오는 빛 — 오른쪽에서 왼쪽으로 나란히 */
-  mx.strokeStyle = 'rgba(255,214,102,.5)'; mx.lineWidth = 1.4;
+  mx.strokeStyle = 'rgba(255,214,102,.7)'; mx.lineWidth = 1.4;
   for (var i = 0; i < 5; i++){
-    var yy = h * (0.17 + 0.165 * i), x0 = w - 8, x1 = ex + orb + rM + 14;
+    var yy = h * (0.18 + 0.165 * i), x0 = w - h * 0.17, x1 = ex + orb + rM + 12;
     mx.beginPath(); mx.moveTo(x0, yy); mx.lineTo(x1, yy); mx.stroke();
-    mx.beginPath(); mx.moveTo(x1, yy); mx.lineTo(x1 + 6, yy - 4); mx.lineTo(x1 + 6, yy + 4); mx.closePath();
-    mx.fillStyle = 'rgba(255,214,102,.7)'; mx.fill();
+    mx.beginPath(); mx.moveTo(x1, yy); mx.lineTo(x1 + 7, yy - 4); mx.lineTo(x1 + 7, yy + 4); mx.closePath();
+    mx.fillStyle = 'rgba(255,214,102,.85)'; mx.fill();
   }
-  mx.fillStyle = 'rgba(255,214,102,.85)';
-  mx.font = '600 11px "Noto Sans KR", sans-serif'; mx.textAlign = 'right'; mx.textBaseline = 'top';
-  mx.fillText('해 쪽', w - 8, 5);
+  mx.fillStyle = '#ffe08a';
+  mx.font = F; mx.textAlign = 'right'; mx.textBaseline = 'top';
+  mx.fillText('해 쪽', w - 8, 7);
 
   /* 달이 도는 길 */
-  mx.strokeStyle = 'rgba(160,180,220,.35)'; mx.lineWidth = 1; mx.setLineDash([4, 4]);
+  mx.strokeStyle = 'rgba(170,190,230,.5)'; mx.lineWidth = 1; mx.setLineDash([4, 4]);
   mx.beginPath(); mx.arc(ex, ey, orb, 0, 6.2832); mx.stroke();
   mx.setLineDash([]);
-
-  /* 지구 — 해 쪽 반만 밝다 */
-  litCircle(mx, ex, ey, rE, true, '#20365c', '#6fa8e6');
-  mx.fillStyle = 'rgba(220,232,255,.85)';
-  mx.font = '600 11px "Noto Sans KR", sans-serif'; mx.textAlign = 'center'; mx.textBaseline = 'top';
-  mx.fillText('지구', ex, ey + rE + 4);
 
   /* 달 — 이각만큼 돌아간 자리, 해 쪽 반만 밝다 */
   var e = cur.elong || 0;
   var mxp = ex + orb * cos(e), myp = ey - orb * sin(e);
-  mx.strokeStyle = 'rgba(200,215,245,.45)'; mx.lineWidth = 1; mx.setLineDash([3, 3]);
+  mx.strokeStyle = 'rgba(200,215,245,.6)'; mx.lineWidth = 1; mx.setLineDash([3, 3]);
   mx.beginPath(); mx.moveTo(ex, ey); mx.lineTo(mxp, myp); mx.stroke();
   mx.setLineDash([]);
-  litCircle(mx, mxp, myp, rM, true, '#464e5c', '#f5f0e0');
-  mx.strokeStyle = 'rgba(255,255,255,.5)'; mx.lineWidth = 1.4;
+  litCircle(mx, mxp, myp, rM, true, '#3f4757', '#f5f0e0', moonDeco);
+  mx.strokeStyle = 'rgba(255,255,255,.6)'; mx.lineWidth = 1.4;
   mx.beginPath(); mx.arc(mxp, myp, rM + 4, 0, 6.2832); mx.stroke();
+  /* 지구 — 해 쪽 반만 밝다 */
+  litCircle(mx, ex, ey, rE, true, 'rgba(12,24,52,.82)', '#4f93dc', earthDeco);
+  /* 이름은 달과 반대쪽에 — 이음줄과 겹치지 않게 */
+  mx.fillStyle = 'rgba(230,238,255,.95)'; mx.font = F; mx.textAlign = 'center';
+  mx.textBaseline = 'middle'; mx.fillText('지구', ex, ey + (sin(e) >= 0 ? 1 : -1) * (rE + 10));
 
-  /* 지구에서 보면 이렇게 보인다 */
-  var vr = Math.max(12, Math.min(h * 0.15, w * 0.075));
-  var vx = vr + 10, vy = h - vr - 10;
-  drawMoonDiscOn(mx, vx, vy, vr, cur.k || 0, e < 180 ? 0 : Math.PI);
-  mx.fillStyle = 'rgba(220,232,255,.8)';
-  mx.font = '600 11px "Noto Sans KR", sans-serif'; mx.textAlign = 'left'; mx.textBaseline = 'bottom';
-  mx.fillText('지구에서 보면', 6, vy - vr - 5);
+  /* 땅에서 보면 이렇게 보인다 — 남반구에서는 좌우가 뒤집힌다 */
+  var vr = Math.max(14, Math.min(h * 0.16, w * 0.08));
+  var vx = vr + 10, vy = h - vr - 9;
+  drawMoonDiscOn(mx, vx, vy, vr, cur.k || 0, (e < 180) === (lat >= 0) ? 0 : Math.PI);
+  mx.fillStyle = 'rgba(230,238,255,.95)';
+  mx.font = F; mx.textAlign = 'left'; mx.textBaseline = 'bottom';
+  mx.fillText(lat >= 0 ? '북반구에서' : '남반구에서', 7, vy - vr - 18); mx.fillText('보면', 7, vy - vr - 4);
 }
 
 /* ---------- 해 뜨고 지는 때는 날짜·위도가 바뀔 때만 다시 센다 ---------- */
@@ -782,11 +988,11 @@ function figureText(info, sa){
             '도. 날짜는 ' + monthDay(day)[0] + '월 ' + monthDay(day)[1] + '일, 시각은 ' +
             hhmm(minute) + ' 입니다.');
   /* 그리는 자리를 그대로 적는다 — proj() 를 재어 보면 남이 위, 동이 왼쪽이다.
-     별자리 그림과 같은 방식(남쪽을 보고 서서 올려다본 모습)이라 동서가 뒤집힌다 */
+     북쪽에서 남쪽을 바라본 모습이라, 북쪽이 위인 지도를 반 바퀴 돌린 것과 같다(거울처럼 뒤집힌 것이 아니다) */
   bits.push('그림은 하늘을 둥근 지붕처럼 펴 놓은 것이고, 둘레의 원이 지평선, ' +
             '가운데 위쪽이 머리 위입니다. 위쪽이 남, 아래쪽이 북, 왼쪽이 동, 오른쪽이 서입니다. ' +
-            '땅을 내려다본 지도가 아니라 하늘을 올려다본 모습이라, ' +
-            '지도와 견주면 동쪽과 서쪽이 뒤바뀐 것처럼 보입니다.');
+            '땅 한가운데에 사람이 남쪽을 보고 서 있습니다. ' +
+            '북쪽에서 남쪽을 바라본 모습이라, 북쪽이 위인 지도를 반 바퀴 돌린 것과 같습니다.');
   if (sa.alt > 0)
     bits.push('해는 지금 ' + azName(sa.az) + '쪽 하늘, 지평선에서 ' + sa.alt.toFixed(1) +
               '도 높이에 떠 있습니다.');
@@ -809,7 +1015,7 @@ function figureText(info, sa){
                 ? ' 하늘, 지평선에서 ' + cur.ma.alt.toFixed(1) + '도 높이에 떠 있습니다.'
                 : ' 지평선 아래 ' + Math.abs(cur.ma.alt).toFixed(1) + '도에 있어 보이지 않습니다.'));
   var extra = [];
-  if (showSeason) extra.push('봄·여름·가을·겨울에 해가 지나는 길 네 개');
+  if (showSeason) extra.push('하지·동지·춘분(추분과 거의 같음)에 해가 지나는 길 세 개');
   if (showStars)  extra.push('별');
   if (showTrail)  extra.push('별이 지나간 자리');
   if (extra.length) bits.push('그림에는 ' + extra.join(', ') + '도 함께 그려져 있습니다.');
@@ -945,21 +1151,24 @@ function altCurve(d){
 function drawGraph(){
   var w = gc.clientWidth || 300, h = gc.clientHeight || 160;
   gx2.clearRect(0, 0, w, h);
-  var pad = 26, iw = w - pad - 8, ih = h - pad - 6;
+  var pad = 30, iw = w - pad - 8, ih = h - pad - 6;
   function X(m){ return pad + iw * m / 1440; }
   function Y(a){ return 6 + ih * (90 - a) / 120; }        /* -30 ~ 90도 */
-  gx2.strokeStyle = '#dce8e5'; gx2.lineWidth = 1;
+  /* 지평선 위는 하늘빛, 아래는 땅빛 */
+  gx2.fillStyle = '#e6f2f9'; gx2.fillRect(pad, 6, iw, Y(0) - 6);
+  gx2.fillStyle = '#ece6da'; gx2.fillRect(pad, Y(0), iw, 6 + ih - Y(0));
+  gx2.strokeStyle = '#8fa5a8'; gx2.lineWidth = 1.2;
   gx2.beginPath(); gx2.moveTo(pad, Y(0)); gx2.lineTo(w - 8, Y(0)); gx2.stroke();
-  gx2.strokeStyle = '#eef2f0';
+  gx2.lineWidth = 1; gx2.strokeStyle = 'rgba(120,150,155,.28)';
   for (var hh = 0; hh <= 24; hh += 6){
     gx2.beginPath(); gx2.moveTo(X(hh*60), 6); gx2.lineTo(X(hh*60), 6 + ih); gx2.stroke();
   }
-  gx2.fillStyle = '#9bb0b4'; gx2.font = '500 10px "IBM Plex Mono",monospace';
+  gx2.fillStyle = '#4a636a'; gx2.font = '500 12px "Noto Sans KR",sans-serif';
   gx2.textAlign = 'center';
   for (var h2 = 0; h2 <= 24; h2 += 6){ gx2.textAlign = h2 === 24 ? 'right' : 'center'; gx2.fillText(h2 + '시', X(h2*60), h - 4); }
   gx2.textAlign = 'center';
   gx2.textAlign = 'right';
-  gx2.fillText('90°', pad - 4, Y(90) + 4);
+  gx2.fillText('90°', pad - 4, Y(90) + 8);
   gx2.fillText('0°', pad - 4, Y(0) + 4);
   function curve(d, col, wid){
     var arr = altCurve(d);
@@ -1626,7 +1835,7 @@ applyLesson();
 requestAnimationFrame(loop);
 </script>
 <script src="/fesicsExternal/labQuest.js?v=3b03997284c2"></script>
-<script src="sky_quests.js?v=1ebcded383ac"></script>
+<script src="sky_quests.js?v=98955ddc057f"></script>
 <script src="/fesicsExternal/embed-resize.js?v=9bbcf3721089"></script>
 <script>
 /* 화 안에 끼워 넣은 때는 나가는 문을 감춘다 — 학습 쪽을 떠나게 되니까 (261122) */

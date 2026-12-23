@@ -71,7 +71,7 @@ select{width:100%;padding:8px 10px;border-radius:9px;border:1.5px solid #cddad6;
         <button class="act" id="btnReset">물결 지우기</button>
       </div>
       <div class="exrow" id="examples"></div>
-      <div class="hint" id="hint">파원(동그라미)을 <b>끌어서</b> 옮겨 보세요. 아래에서 파장과 장치를 바꿀 수 있어요.</div>
+      <div class="hint" id="hint">파원(동그라미)을 <b>끌어서</b> 옮겨 보세요. 흰 마루와 짙은 골이 번갈아 퍼져요. 파장과 장치도 바꿀 수 있어요.</div>
     </section>
 
     <aside>
@@ -139,14 +139,18 @@ var C0 = 0.5;                    /* 기본 매질의 v·dt/dx — 0.707 보다 �
 var lam = 16, nSrc = 1, sep = 70, phase = 0;
 var dev = 'none', slitW = 10, slit2 = 56, medV = 0.6, dopV = 0;
 var running = true, patternMode = false, level = 2;
+var sub = 1;                     /* 아래쪽이 아주 빠르면 한 걸음을 둘로 나눠 푼다(0.707 을 넘으면 터진다) */
 var step = 0, srcX = 95, srcY = 120, dopPos = 0;
 
 /* ---------- 바탕 만들기 ---------- */
+/* 틈이 고른 칸 수와 꼭 같게 열리도록 — 양 끝을 다 넣으면 한 칸 더 넓어진다 */
+function inGap(d){ return d >= -slitW/2 && d < slitW/2; }
 function buildField(){
   var x, y, i;
+  sub = (dev === 'medium' && C0 * medV > 0.68) ? 2 : 1;
   for (i = 0; i < N; i++){ kk[i] = C0 * C0; wall[i] = 0; damp[i] = 1; }
   /* 가장자리 흡수층 */
-  /* 흡수층이 약하면 가장자리에서 물결이 되돌아와 간섭 무늘를 어지럽힌다.
+  /* 흡수층이 약하면 가장자리에서 물결이 되돌아와 간섭 무늬를 어지럽힌다.
      세제곱으로 서서히 세게 죽여야 되돌아오는 게 거의 없다 (261121) */
   var PML = 60;
   for (y = 0; y < NY; y++) for (x = 0; x < NX; x++){
@@ -157,14 +161,15 @@ function buildField(){
   if (dev === 'medium'){
     var yb = Math.round(NY * 0.60);
     for (y = yb; y < NY; y++) for (x = 0; x < NX; x++) kk[y*NX+x] = (C0*medV) * (C0*medV);
+    if (sub > 1) for (i = 0; i < N; i++){ kk[i] /= sub * sub; damp[i] = Math.pow(damp[i], 1 / sub); }
   } else if (dev === 'slit1' || dev === 'slit2'){
     var wx = Math.round(NX * 0.52);
     for (y = 0; y < NY; y++){
       var open = false;
       if (dev === 'slit1'){
-        open = Math.abs(y - NY/2) <= slitW/2;
+        open = inGap(y - NY/2);
       } else {
-        open = Math.abs(Math.abs(y - NY/2) - slit2/2) <= slitW/2;
+        open = inGap(y - NY/2 - slit2/2) || inGap(y - NY/2 + slit2/2);
       }
       if (!open) for (var w = 0; w < 3; w++) wall[y*NX + wx + w] = 1;
     }
@@ -190,6 +195,7 @@ function sources(){
 /* ---------- 한 걸음 ---------- */
 function stepOnce(){
   var x, y, i;
+  for (var q = 0; q < sub; q++){
   var f = C0 / lam;                    /* 한 걸음에 나아가는 위상 */
   var w = 2 * Math.PI * f;
   for (y = 1; y < NY-1; y++){
@@ -204,17 +210,20 @@ function stepOnce(){
   var S = sources();
   for (var s = 0; s < S.length; s++){
     var cxp = Math.round(S[s].x), cyp = Math.round(S[s].y);
-    var val = Math.sin(w*step + S[s].ph * Math.PI/180);
+    var val = Math.sin(w*(step + q/sub) + S[s].ph * Math.PI/180);
     for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++){
       var j = (cyp+dy)*NX + (cxp+dx);
-      if (j > 0 && j < N) u2[j] += val * 0.3 * Math.exp(-(dx*dx+dy*dy)/2.2);
+      if (j > 0 && j < N) u2[j] += val * 0.3 / (sub * sub) * Math.exp(-(dx*dx+dy*dy)/2.2);
     }
   }
   var tmp = u0; u0 = u1; u1 = u2; u2 = tmp;
+  }
   step++;
   if (dopV > 0){
     dopPos += dopV * C0;
-    if (srcX + dopPos > NX - 75) dopPos = 0;
+    /* 벽이 있으면 벽 앞에서 처음 자리로 — 파원이 벽을 뚫고 지나가지 않게 */
+    var lim = (dev === 'slit1' || dev === 'slit2') && srcX < NX * 0.52 ? Math.round(NX * 0.52) - 14 : NX - 75;
+    if (srcX + dopPos > lim) dopPos = 0;
   }
   /* 무늬 쌓기 — 세기(u²)를 더해 둔다 */
   if (patternMode && step > lam * 6){
@@ -229,62 +238,160 @@ var off = document.createElement('canvas');
 off.width = NX; off.height = NY;
 var octx = off.getContext('2d');
 var img = octx.createImageData(NX, NY);
+/* 물 빛깔 — 골은 짙은 남색, 잔잔한 물은 청록, 마루는 흰빛. 약한 물결도 보이게 작은 값을 조금 키운다 */
 var LUT = new Uint8Array(512 * 3);
 (function(){
+  var T = [[-1, 6, 36, 78], [-0.5, 14, 72, 124], [0, 40, 124, 168], [0.5, 142, 206, 228], [1, 250, 254, 255]];
   for (var i = 0; i < 512; i++){
-    var t = (i - 256) / 256;                  /* -1 ~ 1 */
-    var r, g, b;
-    if (t >= 0){ r = 20 + 235*t; g = 70 + 185*t; b = 110 + 145*t; }
-    else { var a = -t; r = 20 + 10*a; g = 70 - 50*a; b = 110 - 10*a + 60*a; }
-    LUT[i*3] = Math.max(0, Math.min(255, r));
-    LUT[i*3+1] = Math.max(0, Math.min(255, g));
-    LUT[i*3+2] = Math.max(0, Math.min(255, b));
+    var t = (i - 256) / 256, a = Math.pow(Math.abs(t), 0.62) * (t < 0 ? -1 : 1), k = 0;
+    while (k < 3 && a > T[k+1][0]) k++;
+    var f = (a - T[k][0]) / (T[k+1][0] - T[k][0]);
+    for (var c = 0; c < 3; c++) LUT[i*3+c] = Math.round(T[k][c+1] + (T[k+1][c+1] - T[k][c+1]) * f);
   }
 })();
+var WX = Math.round(NX * 0.52), YB = Math.round(NY * 0.60);
+/* 무늬의 밝기 기준 — 파원 바로 옆 몇 칸이 너무 세서, 상위 3% 는 가장 밝은 것으로 본다 */
+function accTop(x0, x1){
+  var a = [];
+  for (var y = 30; y < NY - 30; y += 5) for (var x = x0; x < x1; x += 4) a.push(acc[y*NX + x]);
+  a.sort(function(p, q){ return p - q; });
+  return Math.max(1e-9, a[Math.floor(a.length * 0.97)]);
+}
+function hasWall(){ return dev === 'slit1' || dev === 'slit2'; }
 
 function draw(){
-  var d = img.data, i, v, idx;
+  var d = img.data, i, v, idx, x, y;
   if (patternMode && accN > 0){
-    var mx = 1e-9;
-    for (i = 0; i < N; i++) if (acc[i] > mx) mx = acc[i];
-    for (i = 0; i < N; i++){
-      var p = Math.sqrt(acc[i] / mx);
-      var c = Math.max(0, Math.min(255, Math.round(p * 300)));
-      d[i*4] = c; d[i*4+1] = Math.round(c*0.92); d[i*4+2] = Math.round(c*0.7); d[i*4+3] = 255;
+    var tl = hasWall() ? accTop(30, WX - 2) : accTop(30, NX - 30), tr = hasWall() ? accTop(WX + 12, NX - 30) : tl;
+    for (y = 0; y < NY; y++) for (x = 0; x < NX; x++){
+      i = y*NX + x;
+      var p = Math.min(1, Math.sqrt(acc[i] / (hasWall() && x > WX + 1 ? tr : tl)));
+      d[i*4] = 12 + 243*p; d[i*4+1] = 20 + 214*Math.pow(p, 1.15); d[i*4+2] = 38 + 122*Math.pow(p, 1.7); d[i*4+3] = 255;
     }
   } else {
-    for (i = 0; i < N; i++){
-      v = u1[i] * 2.2;
+    var med = dev === 'medium', tint = med ? Math.max(-1, Math.min(1, (1 - medV) / 0.7)) : 0;
+    for (y = 0; y < NY; y++) for (x = 0; x < NX; x++){
+      i = y*NX + x;
+      v = u1[i] * 1.9;
       if (v > 1) v = 1; else if (v < -1) v = -1;
-      idx = ((v * 256) | 0) + 256;
-      if (idx < 0) idx = 0; else if (idx > 511) idx = 511;
-      d[i*4] = LUT[idx*3]; d[i*4+1] = LUT[idx*3+1]; d[i*4+2] = LUT[idx*3+2]; d[i*4+3] = 255;
-    }
-  }
-  /* 벽과 매질 경계 */
-  for (i = 0; i < N; i++){
-    if (wall[i]){ d[i*4] = 220; d[i*4+1] = 214; d[i*4+2] = 198; d[i*4+3] = 255; }
-  }
-  if (dev === 'medium'){
-    var yb = Math.round(NY * 0.60);
-    for (var x2 = 0; x2 < NX; x2++){
-      var j = yb*NX + x2;
-      d[j*4] = 255; d[j*4+1] = 240; d[j*4+2] = 190; d[j*4+3] = 255;
+      idx = ((v * 255) | 0) + 256;
+      /* 왼쪽 위에서 비추는 빛 — 물결의 비탈이 도드라진다 */
+      var sh = 0;
+      if (x > 0 && y > 0 && x < NX-1 && y < NY-1){
+        sh = (u1[i+1] - u1[i-1] + u1[i+NX] - u1[i-NX]) * 70;
+        if (sh > 34) sh = 34; else if (sh < -34) sh = -34;
+      }
+      var r = LUT[idx*3] + sh, g = LUT[idx*3+1] + sh, b = LUT[idx*3+2] + sh;
+      if (med && y >= YB){
+        /* 얕으면(느리면) 밝은 모래 바닥이 비치고, 깊으면(빠르면) 더 짙다 */
+        if (tint > 0){ var q = tint * 0.42; r += (214 - r) * q; g += (202 - g) * q; b += (160 - b) * q; }
+        else { var q2 = 1 + tint * 0.4; r *= q2; g *= q2; b *= q2; }
+      }
+      d[i*4] = r; d[i*4+1] = g; d[i*4+2] = b; d[i*4+3] = 255;      /* Uint8Clamped 라 넘치지 않는다 */
     }
   }
   octx.putImageData(img, 0, 0);
+  var sc = cv.clientWidth / NX, W = cv.clientWidth, H = W * NY / NX;
+  ctx.clearRect(0, 0, W, H);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(off, 0, 0, cv.clientWidth, cv.clientWidth * NY / NX);
-
-  /* 파원 표시 */
-  var sc = cv.clientWidth / NX;
+  ctx.drawImage(off, 0, 0, W, H);
+  if (dev === 'medium') drawBoundary(sc, W);
+  if (hasWall()) drawWall(sc, H);
+  drawTankEdge(W, H);
+  drawMarks(sc, W, H);
+  drawSources(sc);
+}
+function tagPx(){ return Math.round(13 * Math.max(1, Math.min(1.45, cv.clientWidth / 560))); }
+function tag(s, x, y, al){
+  ctx.font = '700 ' + tagPx() + 'px "Noto Sans KR",sans-serif'; ctx.textAlign = al || 'left'; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(6,28,48,.85)'; ctx.strokeText(s, x, y);
+  ctx.fillStyle = '#fff6d8'; ctx.fillText(s, x, y);
+}
+function ln(x1, y1, x2, y2){ ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+/* 길이 재는 줄: 양 끝에 짧은 금 */
+function span(x1, y1, x2, y2){
+  var vx = x1 === x2;
+  [['rgba(6,28,48,.8)', 4.5], ['#ffe08a', 2]].forEach(function(o){
+    ctx.strokeStyle = o[0]; ctx.lineWidth = o[1]; ln(x1, y1, x2, y2);
+    if (vx){ ln(x1 - 4, y1, x1 + 4, y1); ln(x2 - 4, y2, x2 + 4, y2); } else { ln(x1, y1 - 4, x1, y1 + 4); ln(x2, y2 - 4, x2, y2 + 4); }
+  });
+}
+/* 물결통의 테두리 */
+function drawTankEdge(W, H){
+  var g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, '#e6edf2'); g.addColorStop(0.45, '#9fb1bf'); g.addColorStop(1, '#6d8090');
+  ctx.strokeStyle = 'rgba(4,20,36,.35)'; ctx.lineWidth = 14; ctx.strokeRect(0, 0, W, H);
+  ctx.strokeStyle = g; ctx.lineWidth = 9; ctx.strokeRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; ctx.strokeRect(1.5, 1.5, W - 3, H - 3);
+}
+/* 물막이 벽 — 계산에 쓰는 칸과 똑같은 자리에 그린다 */
+function drawWall(sc, H){
+  var x = WX * sc, w = 3 * sc, y = 0;
+  while (y < NY){
+    if (!wall[y*NX + WX]){ y++; continue; }
+    var y0 = y; while (y < NY && wall[y*NX + WX]) y++;
+    var a = y0 * sc, h = (y - y0) * sc;
+    ctx.fillStyle = 'rgba(4,20,36,.35)'; ctx.fillRect(x + w, a, Math.max(3, w * 0.8), h);
+    var g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, '#f3dcae'); g.addColorStop(0.45, '#d3a868'); g.addColorStop(1, '#96683a');
+    ctx.fillStyle = g; ctx.fillRect(x, a, w, h);
+    ctx.fillStyle = '#7a5230';
+    if (y0 > 0) ctx.fillRect(x, a, w, 1.5);
+    if (y < NY) ctx.fillRect(x, a + h - 1.5, w, 1.5);
+  }
+}
+/* 깊이가 바뀌는 턱 */
+function drawBoundary(sc, W){
+  var y = YB * sc;
+  ctx.fillStyle = 'rgba(4,20,36,.28)'; ctx.fillRect(0, y, W, 4);
+  ctx.strokeStyle = '#ffe9b0'; ctx.lineWidth = 2; ctx.setLineDash([9, 5]); ln(0, y, W, y); ctx.setLineDash([]);
+}
+function drawMarks(sc, W, H){
+  if (patternMode){
+    tag(hasWall() ? '밝을수록 센 곳 · 벽 오른쪽은 더 밝게 그림' : '밝을수록 물결이 센 곳', 14, H - 20);
+  }
+  /* 파장 자 */
+  span(16, 18, 16 + lam * sc, 18);
+  tag('파장 ' + lam + '칸', 16 + lam * sc + 9, 18);
   var S = sources();
-  ctx.lineWidth = 2;
+  if (nSrc === 2){
+    var x = S[0].x * sc, left = x > 84, bx = left ? x - 20 : x + 20;
+    span(bx, S[0].y * sc, bx, S[1].y * sc);
+    tag(sep + '칸', left ? bx - 9 : bx + 9, (S[0].y + S[1].y) / 2 * sc, left ? 'right' : 'left');
+  }
+  if (hasWall()){
+    var wx = (WX + 3) * sc + 12, c = NY / 2 * sc, h = slitW * sc / 2;
+    if (dev === 'slit1'){ span(wx, c - h, wx, c + h); tag('틈 ' + slitW + '칸', wx + 10, c); }
+    else {
+      var q = slit2 * sc / 2;
+      span(wx, c - q, wx, c + q); tag('두 틈 사이 ' + slit2 + '칸', wx + 10, c);
+      if (slitW < slit2) tag('틈 ' + slitW + '칸', wx + 10, Math.max(40, c - q - h - 12));
+    }
+  }
+  if (dev === 'medium'){
+    var y = YB * sc;
+    tag('빠르기 1.00배', W - 14, y - 15, 'right');
+    tag('빠르기 ' + medV.toFixed(2) + '배' + (medV < 0.999 ? ' · 얕은 물' : medV > 1.001 ? ' · 더 깊은 물' : ' · 같은 깊이'), W - 14, y + 19, 'right');
+  }
+}
+/* 물결을 만드는 공 — 위아래로 출렁이는 박자에 맞춰 크기가 조금 바뀐다 */
+function drawSources(sc){
+  var S = sources(), w = 2 * Math.PI * C0 / lam;
   for (var s = 0; s < S.length; s++){
-    ctx.strokeStyle = 'rgba(255,255,255,.85)';
-    ctx.beginPath(); ctx.arc(S[s].x*sc, S[s].y*sc, 7, 0, 6.2832); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.35)';
-    ctx.beginPath(); ctx.arc(S[s].x*sc, S[s].y*sc, 3, 0, 6.2832); ctx.fill();
+    var x = S[s].x * sc, y = S[s].y * sc, rr = 8 * tagPx() / 13, up = Math.sin(w * step + S[s].ph * Math.PI / 180), r = (S.length > 1 ? Math.min(rr, sep * sc * 0.4) : rr) * (1 + 0.18 * up);
+    if (dopV > 0 && nSrc === 1){
+      var L = 16 + 44 * dopV;
+      [['rgba(6,28,48,.8)', 6], ['#ffe08a', 3]].forEach(function(o){
+        ctx.strokeStyle = o[0]; ctx.fillStyle = o[0]; ctx.lineWidth = o[1]; ln(x + r, y, x + r + L - 6, y);
+        ctx.beginPath(); ctx.moveTo(x + r + L + o[1] * 0.4, y); ctx.lineTo(x + r + L - 9, y - 4 - o[1] * 0.6); ctx.lineTo(x + r + L - 9, y + 4 + o[1] * 0.6); ctx.closePath(); ctx.fill();
+      });
+      tag('물결 빠르기의 ' + dopV.toFixed(2) + '배', x, y + 26, 'center');
+    }
+    ctx.fillStyle = 'rgba(4,20,36,.4)'; ctx.beginPath(); ctx.ellipse(x + 3 + up, y + 4 + up, r, r * 0.9, 0, 0, 6.2832); ctx.fill();
+    var g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, 1, x, y, r);
+    g.addColorStop(0, '#ffd2b8'); g.addColorStop(0.45, '#e8734a'); g.addColorStop(1, '#a83c26');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 1.5; ctx.stroke();
   }
 }
 
@@ -335,18 +442,27 @@ function updateReadouts(){
   $('roT').textContent = step + '';
   var n = '';
   if (nSrc === 2){
-    n = '두 파원에서 온 길이 차가 <b>파장의 정수배</b>면 세게(보강), <b>반파장 홀수배</b>면 약하게(상쇄) 됩니다. ' +
+    var ph0 = phase % 360;
+    n = (ph0 === 0
+          ? '두 파원에서 온 길이 차가 <b>파장의 정수배</b>면 세게(보강), <b>반파장 홀수배</b>면 약하게(상쇄) 됩니다. '
+          : ph0 === 180
+          ? '두 파원이 반대 박자(위상차 180°)라, 길이 차가 <b>파장의 정수배</b>면 약하게(상쇄), <b>반파장 홀수배</b>면 세게(보강) 됩니다. '
+          : '두 파원의 박자가 <b>' + ph0 + '°</b> 어긋나서, 센 줄이 가운데에서 한쪽으로 옮겨 갑니다. ') +
         '지금 파장 ' + lam + '칸, 두 파원 사이 ' + sep + '칸.';
-    if (sep > lam){
+    if (sep > lam && ph0 === 0){
       var th = Math.asin(Math.min(1, lam / sep)) * 180 / Math.PI;
       n += ' 첫 보강 방향 ≈ <b>' + th.toFixed(0) + '°</b>.';
     }
   } else if (dev === 'slit1'){
     n = '틈이 파장보다 <b>좁을수록</b> 더 많이 퍼집니다(회절). 지금 파장 ' + lam + '칸, 틈 ' + slitW + '칸 — ' +
-        (slitW <= lam ? '잘 퍼집니다.' : '거의 곧게 지나갑니다.');
+        (slitW <= lam ? '넓게 퍼집니다.' : slitW <= 3*lam ? '조금 퍼집니다.' : '거의 곧게 지나갑니다.');
   } else if (dev === 'slit2'){
     var th2 = Math.asin(Math.min(1, lam / slit2)) * 180 / Math.PI;
-    n = '두 틈이 새 파원이 되어 간섭합니다. 첫 번째 밝은 줄 방향 sinθ = λ/d = ' +
+    n = slitW >= slit2
+      ? '틈 너비가 두 틈 사이만큼 넓어서 두 틈이 <b>하나로 이어졌어요</b>. 틈 너비를 줄이거나 두 틈 사이를 넓혀 보세요.'
+      : lam > slit2
+      ? '두 틈이 새 파원이 되어 간섭합니다. 지금은 파장이 두 틈 사이보다 길어서 첫 번째 센 줄이 생기지 않아요.'
+      : '두 틈이 새 파원이 되어 간섭합니다. 첫 번째 센 줄 방향 sinθ = λ/d = ' +
         lam + '/' + slit2 + ' → θ ≈ <b>' + th2.toFixed(0) + '°</b>.';
   } else if (dev === 'medium'){
     n = '아래쪽은 빠르기가 <b>' + medV.toFixed(2) + '배</b>라 파장도 ' + medV.toFixed(2) +
