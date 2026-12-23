@@ -257,7 +257,7 @@ tbody tr:hover{background:#F5F8FB}
       <div>
         <div class="card">
           <canvas id="scene" aria-label="댐 수면 높이 차를 그대로 넣으면 수력 발전 출력이 나오나 실험 장면"></canvas>
-          <p class="note">왼쪽은 발전소 단면이에요. 저수지 물이 수압관(회색 관)을 따라 내려가 수차(파란 원)를 돌리고 방수로로 나가요. 오른쪽 세로 막대에서 빨간 부분이 손실낙차, 파란 부분이 수차에 실제로 닿는 유효낙차예요. 오른쪽 막대 그림은 댐 눈금 그대로 → 손실낙차를 뺀 값 → 효율까지 곱한 실제 출력 순으로 줄어드는 모습이에요.</p>
+          <p class="note">발전소 단면이에요. 저수지 물이 댐 아래 수압관을 따라 내려가 발전소의 수차를 돌리고 방수로로 나가요. 빨간 점선은 물이 관을 지나며 잃는 높이를 나타낸 선이고, 오른쪽 세로 막대에서 빨간 부분이 손실낙차, 파란 부분이 유효낙차예요(높이는 모두 같은 비율). 아래 막대는 댐 눈금 그대로 계산한 값, 손실낙차를 뺀 값, 효율까지 곱한 출력이에요.</p>
         </div>
         <div class="card">
           <div id="controls"></div>
@@ -434,19 +434,66 @@ function hbars(items, max){
   }).join('') + '</div>';
 }
 
+/* ================= 그림 도구 ================= */
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KH(h){ return function(w){ return Math.round(h * Math.min(1.8, w / 340)); }; }
+/* 장면은 340 너비로 그리고 화면 폭에 맞춰 그림째 줄이거나 키운다 */
+function KDRAW(bg, fn){ return function(c, W, H, p, r, tau){
+  var z = Math.min(1.8, W / 340); c.save(); c.scale(z, z); W /= z; H /= z; bg(c, W, H, p, r);
+  c.translate((W - 340) / 2, 0); fn(c, 340, H, p, r, tau); c.restore();
+}; }
+/* 글이 들어가는 흰 칸 */
+function KINFO(c, x, y, w, h){ KB(c, x + 1, y + 3, w, h, 12, 'rgba(60,60,80,.14)'); KB(c, x, y, w, h, 12, 'rgba(255,255,255,.97)', '#C7D8EE', 1.6); }
+/* 이어지는 빠르기 */
+function KEASE(t){ t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
+/* 칸 너비를 넘으면 글씨를 줄여 쓴다 */
+function KFIT(c, s, x, y, sz, col, al, b, mw, halo){ var w = KW(c, s, sz, b); KT(c, s, x, y, w > mw ? sz * mw / w : sz, col, al, b, halo); }
+function KMIX(a, b, t){ return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+/* 숫자 표시창 */
+function KLCD(c, x, y, w, h, s, sz, col){ KB(c, x, y, w, h, 4, '#22303A', '#0F1A22', 1); KFIT(c, s, x + w / 2, y + h / 2 + (sz || 13) * 0.36, sz || 13, col || '#8DF2B8', 'center', true, w - 8); }
+/* 하늘과 구름 */
+function KSKY(c, W, y, cols){ c.fillStyle = KG(c, 0, 0, 0, y, cols || ['#D3E6F6', '#F3F9FD']); c.fillRect(0, 0, W, y); }
+function KCLOUD(c, x, y, s, col){ [[0, 0, 13, 8], [-13, 4, 11, 6], [13, 4, 12, 6], [5, -5, 9, 7]].forEach(function(q){ KE(c, x + q[0] * s, y + q[1] * s, q[2] * s, q[3] * s, col || 'rgba(255,255,255,.9)'); }); }
+/* 빈 바탕 */
+function KPLAIN(c, W, H){ c.fillStyle = '#EEF3F8'; c.fillRect(0, 0, W, H); }
+/* 아래·위 첨자가 있는 글: 'I_{a}', 'x^{2}' */
+function KMP(s){ var A = [], m, re = /([_^])\{([^}]*)\}/g, i = 0; while ((m = re.exec(s))){ if (m.index > i) A.push([s.slice(i, m.index), 0]); A.push([m[2], m[1] === '_' ? 1 : 2]); i = m.index + m[0].length; } if (i < s.length) A.push([s.slice(i), 0]); return A; }
+function KMW(c, s, sz, b){ return KMP(s).reduce(function(w, q){ return w + KW(c, q[0], q[1] ? sz * 0.72 : sz, b) + (q[1] ? 0.8 : 0); }, 0); }
+function KM(c, s, x, y, sz, col, al, b, halo, mw){ var w = KMW(c, s, sz, b); if (mw && w > mw){ sz *= mw / w; w = mw; } if (al === 'center') x -= w / 2; else if (al === 'right') x -= w; KMP(s).forEach(function(q){ var z = q[1] ? sz * 0.72 : sz; KT(c, q[0], x, y + (q[1] === 1 ? sz * 0.2 : q[1] ? -sz * 0.36 : 0), z, col, 'left', b, halo); x += KW(c, q[0], z, b) + (q[1] ? 0.8 : 0); }); return w; }
+/* 결과 칸(첨자 글) */
+function KRM(c, y, L){ KINFO(c, 8, y, 324, 14 + L.length * 21); L.forEach(function(q, i){ KM(c, q[0], 20, y + 21.5 + i * 21, 13.5, q[1] || '#1E2833', 'left', q[2] !== 0, null, 302); }); }
+/* 그림 칸: 둥근 네모 안에 fn 을 그린다 */
+function KPIC(c, y, h, fn){ KB(c, 7, y + 3, 326, h, 12, 'rgba(60,60,80,.14)'); c.save(); KRR(c, 7, y, 326, h, 12); c.clip(); fn(); c.restore(); KB(c, 7, y, 326, h, 12, null, '#C7D8EE', 1.4); }
+/* 점선 */
+function KDASH(c, x1, y1, x2, y2, col, lw){ c.save(); c.strokeStyle = col; c.lineWidth = lw || 1.5; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore(); }
+function KLINE(c, P, col, lw){ c.strokeStyle = col; c.lineWidth = lw || 1.5; c.lineJoin = 'round'; c.beginPath(); P.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); }
+/* 먼 산 */
+function KHILL(c, y, h, col, ph){ c.beginPath(); c.moveTo(0, y); for (var x = 0; x <= 340; x += 10) c.lineTo(x, y - h * (0.55 + 0.3 * Math.sin(x / 47 + ph) + 0.15 * Math.sin(x / 19 + ph * 2))); c.lineTo(340, y); c.closePath(); c.fillStyle = col; c.fill(); }
+/* 결과 문장: [글, 빛] 넷까지 */
+function KOUT(c, y, L){ KRM(c, y, L.map(function(q){ return [q[0].replace(/([A-Za-z])_(\w+)/g, '$1_{$2}'), q[1], q[2]]; })); }
+/* 전류 줄기: 점 목록 P 를 따라 n 개가 q(0~1)만큼 나아간다 */
+function KRUN(c, P, n, q, col, r){ var L = [0], i, k; for (i = 1; i < P.length; i++) L.push(L[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); for (k = 0; k < n; k++){ var d = ((q + k / n) % 1) * L[L.length - 1]; for (i = 1; i < P.length - 1 && L[i] < d; i++); var a = KMIX(P[i - 1], P[i], (d - L[i - 1]) / Math.max(0.01, L[i] - L[i - 1])); KE(c, a[0], a[1], r || 3, r || 3, col, 'rgba(255,255,255,.9)', 0.9); } }
+
 /* ================= 실험별 설정 ================= */
 var LAB = (function(){
       var HL = [0, 4, 8, 12], QF = 20, ETA = 0.9 * 0.95;
       var PG = ['① 19600 kW', '② 18032 kW', '③ 16758 kW', '④ 약 15417 kW'];
-      function T(c, s, x, y, sz, col, al, b){ c.font = (b ? '700 ' : '') + sz + 'px ' + FONT; c.fillStyle = col || '#1E2833'; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic'; c.fillText(s, x, y); }
-      var CW = 900;
-      function TL(c, s, x, y, sz, col, al, b){ c.font = (b ? '700 ' : '') + sz + 'px ' + FONT; var maxw = CW - x - 10, ws = String(s).split(' '), line = '', out = []; ws.forEach(function(w){ var t = line ? line + ' ' + w : w; if (line && c.measureText(t).width > maxw){ out.push(line); line = w; } else line = t; }); out.push(line); out.forEach(function(ln, i){ T(c, ln, x, y + i * (sz + 5), sz, col, al, b); }); return y + out.length * (sz + 5) + 2; }
       function nm(x, d){ d = d == null ? 2 : d; var m = Math.pow(10, d), r = Math.round(x * m + (x >= 0 ? 1e-7 : -1e-7)) / m, ap = Math.abs(r - x) > 1e-9 * Math.max(1, Math.abs(x)); return (ap ? '약 ' : '') + (ap ? r.toFixed(d) : String(r)).replace('-', '−'); }
-      function DOT(c, x, y, col, rr){ c.fillStyle = col; c.beginPath(); c.arc(x, y, rr || 6, 0, Math.PI * 2); c.fill(); }
       function solve(k){ var hl = HL[k], H = 100 - hl, P0 = 9.8 * QF * H, P = P0 * ETA; return {k:k, hl:hl, H:H, P0:P0, P:P, P20:P * Math.pow(0.8, 1.5)}; }
       function kw(x){ return nm(x, 0) + ' kW'; }
       return {
-        sceneHeight: function(w){ return w < 560 ? 460 : 340; },
+        sceneHeight: KH(446),
         minRec: 4,
         idle: '손실낙차와 예측을 고른 뒤 <b>측정하기</b>를 누르세요.',
         shortHint: '손실낙차를 0·4·8·12 m로 바꿔 가며 유효낙차와 출력을 재 보세요.',
@@ -456,48 +503,28 @@ var LAB = (function(){
             note:'뭉치는 "9.8 × 20 × 100이니까! ①"이라고 했어요.'}
         ],
         compute: function(p){ var S = solve(p.k); S.ok = p.g === 3; return S; },
-        draw: function(c, W, H, p, r, tau){
-          var nar = W < 560, S = solve(p.k), fs = nar ? 12 : 14, f2 = nar ? 13 : 15, show = r && tau >= 0.9, e = r ? Math.min(1, tau * 1.3) : 0, i;
-          var top = 44, bot = 184, km = (bot - top) / 100, ax = 272, cut = top + S.hl * km;
-          // 저수지와 댐
-          c.fillStyle = '#CFE3F5'; c.fillRect(16, top, 76, 86); seg(c, 16, top, 92, top, PAL[5], 2);
-          T(c, '저수지', 54, 36, 12, PAL[5], 'center', true);
-          c.fillStyle = '#A9B4C0'; c.beginPath(); c.moveTo(92, top - 6); c.lineTo(104, top - 6); c.lineTo(118, 132); c.lineTo(92, 132); c.closePath(); c.fill();
-          // 수압관 · 수차 · 발전기 · 방수로
-          seg(c, 104, 118, 196, 172, '#8C99A8', 7); seg(c, 104, 118, 196, 172, '#DDE6EF', 3);
-          T(c, '수압관', 150, 128, 12, '#5C6B7A', 'center', true);
-          if (r){ for (i = 0; i < 5; i++){ var f = (e * 2 + i / 5) % 1; DOT(c, 104 + 92 * f, 118 + 54 * f, PAL[5], 3); } }
-          c.fillStyle = '#CFE3F5'; c.fillRect(190, bot, 90, 12); seg(c, 190, bot, 280, bot, PAL[5], 2);
-          c.fillStyle = '#E8EDF3'; c.beginPath(); c.arc(206, 172, 11, 0, Math.PI * 2); c.fill(); c.strokeStyle = PAL[0]; c.lineWidth = 2; c.stroke();
-          var rot = r ? tau * 14 : 0;
-          for (i = 0; i < 4; i++){ var aa = rot + i * Math.PI / 2; seg(c, 206, 172, 206 + Math.cos(aa) * 9, 172 + Math.sin(aa) * 9, PAL[0], 2); }
-          seg(c, 217, 172, 224, 172, '#5C6B7A', 3);
-          c.fillStyle = '#5C6B7A'; c.fillRect(224, 160, 30, 24); T(c, 'G', 239, 177, 12, '#FFFFFF', 'center', true);
-          T(c, show ? '출력 ' + kw(S.P) : '출력 ? kW', 239, 150, 12, PAL[1], 'center', true);
-          // 낙차 막대
-          seg(c, 92, top, ax, top, '#C9D3DF', 1, [4, 4]);
-          seg(c, ax, top, ax, cut, PAL[4], 6); seg(c, ax, cut, ax, bot, PAL[0], 6);
-          T(c, '총낙차 100 m', ax, 36, 12, '#1E2833', 'center', true);
-          T(c, '손실 ' + S.hl + ' m', ax + 8, top + 14, 12, PAL[4], 'left', true);
-          T(c, '유효 ' + S.H + ' m', ax + 8, (cut + bot) / 2 + 8, 12, PAL[0], 'left', true);
-          if (!nar){
-            var gx = W * 0.46, gw = W * 0.5, L = gw * 0.7;
-            var rows = [['댐 눈금 그대로 9.8 × Q × 100', 19600, '#AEB9C6', true], ['손실낙차를 뺀 9.8 × Q × H', S.P0, PAL[5], true], ['효율까지 곱한 9.8 × Q × H × η', S.P, PAL[0], false]];
-            rows.forEach(function(rw, j){
-              var y0 = 46 + j * 52, v = rw[3] ? rw[1] : rw[1] * e, len = v / 19600 * L;
-              T(c, rw[0], gx, y0 - 6, 12, j === 2 ? PAL[0] : '#1E2833', 'left', true);
-              c.fillStyle = '#EEF2F6'; c.fillRect(gx, y0, L, 20); c.fillStyle = rw[2]; c.fillRect(gx, y0, len, 20);
-              T(c, rw[3] || show ? kw(rw[1]) : '? kW', gx + L + 8, y0 + 15, 12, j === 2 ? PAL[0] : '#4A5868', 'left', true);
-            });
-          }
-          var yy = 222; CW = W;
-          yy = TL(c, '손실낙차 ' + S.hl + ' m → 유효낙차 H = 100 − ' + S.hl + ' = ' + S.H + ' m (댐 눈금 100 m가 아니에요)', 20, yy, f2, '#1E2833', 'left', true);
-          if (show){
-            yy = TL(c, 'P = 9.8 × 20 × ' + S.H + ' × 0.855 = ' + kw(S.P) + ' (효율을 빼면 ' + kw(S.P0) + ')', 20, yy, f2, PAL[0], 'left', true);
-            yy = TL(c, '높이에서 한 번(손실낙차), 효율에서 또 한 번(0.9 × 0.95 = 0.855) 깎여 19600 kW보다 ' + nm(19600 - S.P, 0) + ' kW 적어요', 20, yy, fs, '#5C6B7A');
-            yy = TL(c, r.ok ? '○ 맞았어요 — 9.8 × 20 × 92 × 0.855 ≈ 15417 kW예요' : '✕ 달라요 — 유효낙차 92 m에 효율 0.855를 곱하면 약 15417 kW예요', 20, yy + 6, nar ? 12 : 15, r.ok ? PAL[1] : PAL[4], 'left', true);
-          }
-        },
+        draw: KDRAW(KPLAIN, function(c, W, H, p, r, tau){
+          var S = solve(p.k), show = r && tau >= 0.9, e = r ? KEASE(tau * 1.15) : 0, i, km = 1.3, top = 66, bot = top + 100 * km, cut = top + S.hl * km, tx = 205;
+          KT(c, '유량 20 m³/s · 수차 0.9 · 발전기 0.95', 12, 20, 13, '#5C6B7A', 'left', true);
+          KPIC(c, 30, 188, function(){
+            KSKY(c, 340, 200); KCLOUD(c, 160, 50, 0.6); KHILL(c, 200, 96, '#D5E4DA', 1.9); KHILL(c, 200, 62, '#BCD5B9', 0.1);
+            c.fillStyle = KG(c, 0, top, 0, 168, ['#8CC4E6', '#4F93C4']); c.beginPath(); c.moveTo(0, top); c.lineTo(94, top); c.lineTo(94, 168); c.lineTo(60, 160); c.lineTo(0, 130); c.closePath(); c.fill(); c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 1.6; c.beginPath(); for (i = 0; i < 6; i++){ c.moveTo(10 + i * 14, top + 5 + i % 3 * 7); c.quadraticCurveTo(14 + i * 14, top + 2 + i % 3 * 7, 19 + i * 14, top + 5 + i % 3 * 7); } c.stroke();
+            KPOLY(c, [[0, 130], [60, 160], [94, 168], [128, 164], [168, 190], [226, 206], [226, 224], [0, 224]], KG(c, 0, 130, 0, 220, ['#B99A6E', '#8F6F48']), '#6E5636', 1); KPOLY(c, [[226, 206], [300, 206], [340, 200], [340, 224], [226, 224]], '#8F6F48');
+            KPOLY(c, [[90, top - 8], [102, top - 8], [102, 90], [132, 170], [90, 172]], KG(c, 90, 0, 132, 0, ['#D9DDE0', '#A3ABB2']), '#66717A', 1.2); c.strokeStyle = 'rgba(80,90,100,.35)'; c.lineWidth = 1; c.beginPath(); for (i = 0; i < 4; i++){ c.moveTo(90, 90 + i * 20); c.lineTo(102 + i * 7.4, 90 + i * 20); } c.stroke();
+            KLINE(c, [[88, 134], [128, 142], [tx, bot - 8]], '#4E5B66', 11); KLINE(c, [[88, 134], [128, 142], [tx, bot - 8]], '#A9B8C4', 8); KLINE(c, [[88, 134], [128, 142], [tx, bot - 8]], '#6FB4DE', 4.6);
+            KB(c, 186, 142, 56, 46, 1, 'rgba(250,246,236,.94)', '#8C7A5E', 1.2); KPOLY(c, [[182, 143], [188, 134], [240, 134], [246, 143]], '#6E8294', '#46555F', 1); KB(c, 186, 174, 56, 3, 0, '#8C97A3');
+            c.fillStyle = KG(c, 0, bot, 0, 208, ['#8CC4E6', '#5B9CCA']); c.fillRect(198, bot, 142, 12); KLINE(c, [[242, bot], [340, bot]], '#3A8FB7', 1.6);
+            KE(c, tx + 9, bot - 9, 9.5, 9.5, '#E8F2F9', PAL[0], 2); for (i = 0; i < 6; i++){ var a = (r ? tau * 16 : 0) + i * Math.PI / 3; KLINE(c, [[tx + 9, bot - 9], [tx + 9 + 8 * Math.cos(a), bot - 9 + 8 * Math.sin(a)]], PAL[0], 1.8); } KLINE(c, [[tx + 9, bot - 18], [tx + 9, 171]], '#46525E', 3.4); KB(c, tx - 4, 154, 26, 18, 3, KG(c, 0, 154, 0, 172, ['#8FB2CF', '#41698A']), '#2C4A62', 1.1); KT(c, 'G', tx + 9, 167.5, 12.5, '#FFFFFF', 'center', true);
+            if (r) KRUN(c, [[90, 134], [128, 142], [tx, bot - 8]], 7, tau * 2, '#EAF6FF', 2.4);
+            KDASH(c, 102, top, 252, top, '#5C6B7A', 1.4); c.save(); c.setLineDash([6, 4]); KLINE(c, [[94, top], [tx + 6, cut], [252, cut]], PAL[4], 1.8); c.restore();
+            KB(c, 252, top, 9, S.hl * km, 0, PAL[4]); KB(c, 252, cut, 9, bot - cut, 0, KG(c, 252, 0, 261, 0, ['#6E9BD3', PAL[0]])); KLINE(c, [[248, top], [265, top]], '#1E2833', 1.6); KLINE(c, [[248, bot], [265, bot]], '#1E2833', 1.6);
+            KT(c, '저수지', 48, 58, 12.5, '#1F5F86', 'center', true, true); KT(c, '수압관', 144, 184, 12, '#FFFFFF', 'center', true, '#6E5636'); KT(c, '총낙차 100 m', 284, 56, 12.5, '#1E2833', 'center', true, true); KT(c, '손실 ' + S.hl + ' m', 266, 80, 12.5, PAL[4], 'left', true, true); KT(c, '유효 ' + S.H + ' m', 266, 138, 12.5, PAL[0], 'left', true, true); KT(c, '방수로', 292, 214, 12, '#FFFFFF', 'center', true, '#6E5636');
+            KLINE(c, [[tx + 9, 134], [tx + 9, 124]], '#46525E', 1.6); KLCD(c, 146, 104, 106, 20, show ? '출력 ' + kw(S.P) : '출력 ? kW', 12.5);
+          });
+          KINFO(c, 8, 226, 324, 106); [['댐 눈금 그대로 9.8 × 20 × 100', 19600, '#9AA7B5', 1], ['손실낙차를 뺀 9.8 × 20 × ' + S.H, S.P0, PAL[5], 0], ['효율까지 곱한 × 0.9 × 0.95', S.P, PAL[0], 0]].forEach(function(q, j){ var y = 242 + j * 31; KT(c, q[0], 18, y, 12.5, j === 2 ? PAL[0] : '#3B4652', 'left', true); KB(c, 18, y + 5, 224, 11, 1, '#EEF2F6'); if (q[3] || r) KB(c, 18, y + 5, 224 * q[1] / 19600 * (q[3] ? 1 : e), 11, 1, q[2]); KT(c, q[3] || show ? kw(q[1]) : '? kW', 324, y + 15, 12.5, j === 2 ? PAL[0] : '#4A5868', 'right', true); });
+          KOUT(c, 340, show ? [['유효낙차 H = 100 − ' + S.hl + ' = ' + S.H + ' m'], ['P = 9.8 × 20 × ' + S.H + ' × 0.855 = ' + kw(S.P), PAL[0]], ['19600 kW보다 ' + nm(19600 - S.P, 0) + ' kW 적어요', '#5C6B7A'], [r.ok ? '○ 맞았어요 — 유효낙차 92 m면 약 15417 kW예요' : '✕ 달라요 — 92 m에 0.855를 곱해 약 15417 kW예요', r.ok ? PAL[1] : PAL[4]]]
+            : [['유효낙차 H = 100 − ' + S.hl + ' = ' + S.H + ' m'], ['출력 P = 9.8QHη = ? kW', PAL[0]], ['효율 η = 0.9 × 0.95 = 0.855', '#5C6B7A'], ['내 예측 ' + PG[p.g], PAL[0]]]);
+        }),
         stats: function(p, r){
           return [['손실낙차 · 유효낙차', r.hl + ' m · ' + r.H + ' m'], ['효율 무시 9.8QH', kw(r.P0)], ['실제 출력 9.8QHη', kw(r.P), PAL[0]], ['종합 효율 η', '0.9 × 0.95 = 0.855'],
             ['유효낙차 20 % 줄면 (같은 수차)', kw(r.P20), PAL[4]], ['내 예측', PG[p.g] + (r.ok ? ' — ○' : ' — ✕'), r.ok ? PAL[1] : PAL[4]]];
