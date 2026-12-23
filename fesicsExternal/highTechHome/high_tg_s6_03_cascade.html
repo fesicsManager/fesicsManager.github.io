@@ -36,7 +36,7 @@ header.lab p{margin:0;font-size:1rem;color:#53617a;line-height:1.55}
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
 .card{background:#fff;border:2px solid #e2e9f4;border-radius:1rem;padding:1.1rem;box-shadow:0 2px 10px rgba(30,50,90,.05)}
 .card h2{font-size:1.15rem;margin:0 0 .8rem}
-canvas{width:100%;height:auto;display:block;border-radius:.7rem;background:#fbfdff;border:1px solid #e6edf7}
+canvas{width:100%;max-width:480px;height:auto;display:block;margin:0 auto;border-radius:.7rem;background:#fbfdff;border:1px solid #e6edf7}
 .ctrl{margin:.9rem 0 0}
 .ctrl label{display:block;font-size:1rem;font-weight:700;margin-bottom:.3rem}
 .ctrl .val{color:#2f6df0}
@@ -124,7 +124,7 @@ tbody tr:nth-child(even){background:#fafcff}
             <tbody id="tbody"></tbody>
           </table>
         </div>
-        <div class="note">계산식: 한 단계에서 영향받는 수 = (이전 단계 수) × (평균 의존 수) × (전파 확률). 전체 영향 = 각 단계의 합. 이중화를 적용하면 전파 확률이 (1−이중화 성공률)로 줄어듭니다.</div>
+        <div class="note">계산식: 한 단계에서 영향받는 수 = (이전 단계 수) × (평균 의존 수) × (전파 확률). 전체 영향 = 각 단계의 합(전체 서비스 수를 넘지 않음). 이중화를 적용하면 전파 확률이 (1−이중화 성공률)로 줄어듭니다.</div>
       </div>
     </div>
   </section>
@@ -142,10 +142,52 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ================= 그림 도구 (교과서 그림) ================= */
+var FONT="'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+function seg(c,x1,y1,x2,y2,col,w){c.strokeStyle=col;c.lineWidth=w||1;c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.stroke();}
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+function KEZ(t){ return t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t); }
+/* 자리표 숫자 */
+function KCM(v){ return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+function KARR(c, x1, y1, x2, y2, col, w){ var a = Math.atan2(y2 - y1, x2 - x1), h = 5 + w * 1.6; c.lineCap = 'round'; seg(c, x1, y1, x2 - h * 0.7 * Math.cos(a), y2 - h * 0.7 * Math.sin(a), col, w); c.lineCap = 'butt'; KPOLY(c, [[x2, y2], [x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)], [x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5)]], col); }
+/* 화면 맞춤: 장면은 가로 340 으로 그리고 캔버스 너비에 맞춰 통째로 키우거나 줄인다 */
+function KSCR(cv, c, H){ var w = cv.clientWidth || cv.fxw || 340, d = Math.min(3, window.devicePixelRatio || 1), W, h; cv.fxw = w; W = Math.round(w * d); h = Math.round(H * W / 340); if (cv.width !== W || cv.height !== h){ cv.width = W; cv.height = h; } c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, h); c.setTransform(W / 340, 0, 0, W / 340, 0, 0); c.setLineDash([]); c.globalAlpha = 1; }
+/* 아직 모르는 결과 자리 */
+function KWAIT(c, x, y, w, h, s, sz){ c.save(); c.setLineDash([4, 3]); KB(c, x, y, w, h, 8, 'rgba(255,255,255,.82)', '#A9B6C4', 1.2); c.restore(); KT(c, s, x + w / 2, y + h / 2 + 4.6, sz || 13, '#5C6B7A', 'center'); }
+/* 가로 막대: 끝을 넘으면 화살촉 */
+function KHB2(c, x, y, w, h, u, col, bg){ KB(c, x, y, w, h, 3, bg || '#EDF1F6', '#CBD5DF', 1); var L = Math.max(0, Math.min(1, u)) * w; if (L > 0.3){ c.save(); KRR(c, x, y, w, h, 3); c.clip(); c.fillStyle = KG(c, 0, y, 0, y + h, ['rgba(255,255,255,.35)', 'rgba(255,255,255,0)']); var g = c.fillStyle; c.fillStyle = col; c.fillRect(x, y, L, h); c.fillStyle = g; c.fillRect(x, y, L, h); c.restore(); } if (u > 1.0001) KPOLY(c, [[x + w - 1, y - 3], [x + w + 9, y + h / 2], [x + w - 1, y + h + 3]], col); }
+/* 결과 칸 */
+function KRES(c, y, h, L, col){ KCAP(c, 8, y, 324, h, L, col); }
+
 var LAB=(function(){
 var out,c,cvv;
 var n=document.getElementById('n'),d=document.getElementById('d'),L=document.getElementById('L'),r=document.getElementById('r'),t=document.getElementById('t');
-function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;draw(1);};}
+function u(id,el,f){el.oninput=function(){document.getElementById(id).textContent=f?f(el.value):el.value;chg();};}
 u('vN',n);u('vD',d,function(v){return Number(v).toFixed(1);});u('vL',L);u('vR',r);u('vT',t);
 function calc(){
   var N=Number(n.value),D=Number(d.value),LV=Number(L.value),R=Number(r.value)/100,T=Number(t.value);
@@ -159,49 +201,50 @@ function calc(){
   tot=Math.min(tot,N);
   return {N:N,arr:arr,tot:tot,share:tot/N,downtime:tot*T,p:p};
 }
-function draw(prog){
-  var v=calc();
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var cx=cvv.width/2,top=46,gap=Math.min(46,(cvv.height-160)/(v.arr.length));
-  for(var i=0;i<v.arr.length;i++){
-    var cnt=Math.min(Math.round(v.arr[i]),20);
-    var y=top+i*gap;
-    var shown=(prog*v.arr.length>i);
-    var w=Math.max(1,cnt),none=(i>0&&cnt===0); /* 0개로 반올림되는 단계는 멈춘 서비스(주황)로 그리지 않음 */
-    for(var k=0;k<w;k++){
-      var x=cx-(w-1)*11+k*22;
-      c.fillStyle=shown&&!none?(i===0?'#e05c6e':'#f0903a'):'#eef1f6';
-      c.beginPath();c.arc(x,y,7.5,0,Math.PI*2);c.fill();
-      if(i>0&&shown&&!none){
-        c.strokeStyle='rgba(224,92,110,.35)';c.lineWidth=1.2;
-        c.beginPath();c.moveTo(cx,y-gap+8);c.lineTo(x,y-8);c.stroke();
-      }
-    }
-    c.fillStyle='#53617a';c.font='11px sans-serif';c.textAlign='left';
-    c.fillText(i===0?'시작 장애':(i+'단계 '+v.arr[i].toFixed(1)+'개'),16,y+4);
-  }
-  var by=cvv.height-86;
-  c.fillStyle='#eef3fb';c.fillRect(30,by,cvv.width-60,22);
-  c.fillStyle=v.share>0.3?'#e05c6e':'#2f6df0';
-  c.fillRect(30,by,(cvv.width-60)*Math.min(v.share,1)*prog,22);
-  c.fillStyle='#1d2433';c.font='bold 11px sans-serif';c.textAlign='left';
-  c.fillText('전체의 '+(v.share*100).toFixed(1)+'% 영향',34,by+16);
-  c.textAlign='center';c.font='bold 16px sans-serif';
-  c.fillText('멈춘 서비스 '+v.tot.toFixed(1)+'개 / '+v.N+'개',cvv.width/2,by+48);
-  c.font='13px sans-serif';c.fillStyle='#53617a';
-  c.fillText('서비스·분 손실 '+Math.round(v.downtime).toLocaleString()+' (전파 확률 '+(v.p*100).toFixed(0)+'%)',cvv.width/2,by+70);
+/* 장면: p = 0 은 실행 전, 1 은 결과가 나온 뒤 */
+var P=0,INTRO='',SH=440;
+function draw(p){P=p;KSCR(cvv,c,SH);scene(c,SH,p,calc());}
+function chg(){out.innerHTML=INTRO;draw(0);}
+function scene(c,H,p,r){
+  var i,N=r.N,D=Number(d.value),LV=Number(L.value),R=Number(document.getElementById('r').value),T=Number(t.value),k=KEZ(p),CL=['#B3263E','#D9503F','#E9803A','#F0A840','#F4C95A','#F3DC8A','#EFE7B8'];
+  /* 단계마다 멈춘 수(전체 N 을 넘지 않게 자름) */
+  var cum=[],lv=[],s=0;for(i=0;i<r.arr.length;i++){var a=Math.min(r.arr[i],Math.max(0,N-s));lv.push(a);s+=a;cum.push(s);}
+  c.fillStyle='#E6EDF2';c.fillRect(0,0,340,H);c.fillStyle=KG(c,0,0,0,166,['#2B3B4D','#1D2937']);c.fillRect(0,0,340,166);
+  KT(c,'이어진 서비스 '+N+'개',14,20,14,'#fff','left',true);KE(c,212,15,4.4,4.4,'#5FD39A');KT(c,'작동',220,20,13,'#E6EDF2','left');KE(c,268,15,4.4,4.4,CL[1]);KT(c,'멈춤',276,20,13,'#E6EDF2','left');
+  /* 서비스 타일 */
+  var W=316,Hh=130,cs=36;while(Math.floor(W/cs)*Math.floor(Hh/cs)<N)cs-=.25;var cols=Math.min(N,Math.floor(W/cs)),rows=Math.ceil(N/cols),x0=170-cols*cs/2,y0=30+(Hh-rows*cs)/2,P2=[];
+  for(i=0;i<N;i++)P2.push([x0+(i%cols+.5)*cs,y0+(Math.floor(i/cols)+.5)*cs,i]);
+  var c0=P2[Math.floor(rows/2)*cols+Math.floor(cols/2)]||P2[0],or=P2.slice().sort(function(a,b){return Math.hypot(a[0]-c0[0],a[1]-c0[1])-Math.hypot(b[0]-c0[0],b[1]-c0[1])||a[2]-b[2];});
+  or.forEach(function(q,j){var g=-1;if(p>0)for(var m=0;m<cum.length;m++)if(j<Math.round(cum[m])){g=m;break;}if(j===0)g=0;var on=g>=0&&(j===0||p*(cum.length)>g),z=cs*.84,x=q[0]-z/2,y=q[1]-z/2;
+    if(j&&cs>12)seg(c,q[0],q[1],c0[0]+(q[0]-c0[0])*.5,c0[1]+(q[1]-c0[1])*.5,'rgba(150,175,200,.12)',1);
+    KB(c,x,y,z,z,z*.16,on?CL[g]:'#E3EBF2',on?'rgba(40,10,10,.55)':'#8FA1B3',.8);var lc=on?'rgba(60,15,15,.55)':'#6B7F93';KB(c,x+z*.16,y+z*.2,z*.68,z*.2,z*.05,lc);KB(c,x+z*.16,y+z*.54,z*.68,z*.2,z*.05,lc);if(!on){KE(c,x+z*.72,y+z*.3,z*.07,z*.07,'#7CF0B0');KE(c,x+z*.72,y+z*.64,z*.07,z*.07,'#7CF0B0');}});
+  c.strokeStyle='#fff';c.lineWidth=2;KRR(c,c0[0]-cs*.47,c0[1]-cs*.47,cs*.94,cs*.94,cs*.16);c.stroke();
+  /* 조건 */
+  KCARD(c,8,172,188,60);KT(c,'하나에 기대는 서비스',17,190,13,'#1E2833','left',true);
+  function box(x,y,z,col,f){c.save();c.beginPath();c.rect(x,y,z*f,z);c.clip();KB(c,x,y,z,z,3,col,'#5C6B7A',.8);KB(c,x+3,y+3.4,z-6,3.4,1,'rgba(30,40,60,.45)');KB(c,x+3,y+9,z-6,3.4,1,'rgba(30,40,60,.45)');c.restore();}
+  box(18,206,17,'#F2A6AF',1);KARR(c,38,214.5,50,214.5,'#5C6B7A',1.8);for(i=0;i<Math.ceil(D);i++){box(54+i*15.4,207.6,14,'#CFE0F0',Math.min(1,D-i));if(D-i<1){c.save();c.setLineDash([2,2]);KB(c,54+i*15.4,207.6,14,14,3,null,'#8C99A8',.8);c.restore();}}KT(c,D.toFixed(1)+'개',188,220,13.5,'#1E2833','right',true);
+  KCARD(c,202,172,130,60);KT(c,'이중화 '+R+'%',211,190,13,'#2E7A50','left',true);KHB2(c,211,195,112,7,R/100,'#4FA679');KE(c,219,217,8,8,'#fff','#4A5868',1.4);c.beginPath();c.moveTo(219,217);c.arc(219,217,6.4,-Math.PI/2,-Math.PI/2+T/240*Math.PI*2);c.closePath();KP(c,'#F0A23A');KT(c,'복구 '+T+'분',233,222,13,'#8A5A12','left',true);
+  /* 단계마다 */
+  KCARD(c,8,238,324,146);KT(c,'단계마다 멈춘 수',17,256,13,'#1E2833','left',true);var bx=66,bw=196,rh=17;
+  for(i=0;i<7;i++){var yy=263+i*rh,use=i<=LV;KT(c,i?i+'단계':'시작',17,yy+12,13,use?'#1E2833':'#A9B6C4','left',use);KB(c,bx,yy+1,bw,12,2.5,use?'#EDF1F6':'#F7F9FB',use?'#CBD5DF':'#E4EAF1',.8);if(!use)continue;
+    var sh=i===0||p*(LV+1)>i,w=sh&&(i===0||p>0)?Math.min(1,lv[i]/N)*bw:0;if(w>0){c.save();KRR(c,bx,yy+1,bw,12,2.5);c.clip();c.fillStyle=CL[i];c.fillRect(bx,yy+1,Math.max(.8,w),12);c.restore();}
+    KT(c,i===0?'1개':p>=1?lv[i].toFixed(lv[i]<.05&&lv[i]>0?3:1)+'개':'?',324,yy+12,13,'#1E2833','right',true);}
+  if(p>=1)KRES(c,390,46,[['멈춘 서비스 '+r.tot.toFixed(1)+'개 / '+N+'개 ('+(r.share*100).toFixed(1)+'%)',r.share>.3?'#B3384A':'#1E2833',true,15],['손실 '+KCM(Math.round(r.downtime))+' 서비스·분 · 전파 확률 '+(r.p*100).toFixed(0)+'%','#4A5868',false,13.5]],r.share>.3?'#B3384A':'#D9A33C');
+  else KWAIT(c,8,390,324,46,'하나가 멈추면 몇 개가 따라 멈출까?',14);
 }
 return {
   columns:['서비스','의존','단계','이중화','영향 수','비율','손실(서비스·분)'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
-    out.innerHTML='의존 구조를 정하고 <b>장애 일으키기</b>를 눌러 전파 범위를 확인해 보세요.';},
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
+    out.innerHTML='의존 구조를 정하고 <b>장애 일으키기</b>를 눌러 전파 범위를 확인해 보세요.';
+    INTRO=out.innerHTML;window.addEventListener('resize',function(){draw(P);});},
   run:function(done){
-    var t0=0,iv=setInterval(function(){t0++;draw(Math.min(t0/26,1));
-      if(t0>=26){clearInterval(iv);var v=calc();
+    var t0=0,iv=setInterval(function(){t0++;draw(Math.min(t0/60,1));
+      if(t0>=60){clearInterval(iv);var v=calc();
         out.innerHTML='멈춘 서비스 <b>'+v.tot.toFixed(1)+'개</b> (전체의 '+(v.share*100).toFixed(1)+'%)';
         done();}},30);
   },
   record:function(){
+    if(P<1){out.innerHTML='먼저 <b>장애 일으키기</b>를 눌러 결과를 확인한 뒤 기록해 보세요.';return null;}
     var v=calc();
     return {cells:[v.N,Number(d.value).toFixed(1),L.value,r.value+'%',v.tot.toFixed(1),(v.share*100).toFixed(1)+'%',Math.round(v.downtime).toLocaleString()],
             raw:{N:v.N,D:Number(d.value),L:Number(L.value),R:Number(r.value),tot:v.tot,share:v.share,dt:v.downtime}};

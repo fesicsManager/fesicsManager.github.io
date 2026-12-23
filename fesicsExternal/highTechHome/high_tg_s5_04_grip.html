@@ -36,7 +36,7 @@ header.lab p{margin:0;font-size:1rem;color:#53617a;line-height:1.55}
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
 .card{background:#fff;border:2px solid #e2e9f4;border-radius:1rem;padding:1.1rem;box-shadow:0 2px 10px rgba(30,50,90,.05)}
 .card h2{font-size:1.15rem;margin:0 0 .8rem}
-canvas{width:100%;height:auto;display:block;border-radius:.7rem;background:#fbfdff;border:1px solid #e6edf7}
+canvas{width:100%;max-width:480px;height:auto;display:block;margin:0 auto;border-radius:.7rem;background:#fbfdff;border:1px solid #e6edf7}
 .ctrl{margin:.9rem 0 0}
 .ctrl label{display:block;font-size:1rem;font-weight:700;margin-bottom:.3rem}
 .ctrl .val{color:#2f6df0}
@@ -108,7 +108,7 @@ tbody tr:nth-child(even){background:#fafcff}
       </div>
       <div class="card">
         <h2>조절하고 관찰하기</h2>
-        <div id="controls"><div class="ctrl"><label for="m">물체 무게 <span class="val" id="vM">60</span>g</label><input type="range" id="m" min="5" max="500" step="5" value="60"></div>
+        <div id="controls"><div class="ctrl"><label for="m">물체 질량 <span class="val" id="vM">60</span>g</label><input type="range" id="m" min="5" max="500" step="5" value="60"></div>
 <div class="ctrl"><label for="mu">손끝 마찰계수 <span class="val" id="vU">0.6</span></label><input type="range" id="mu" min="0.1" max="1.2" step="0.1" value="0.6"></div>
 <div class="ctrl"><label for="a">접촉 면적(한쪽) <span class="val" id="vA">150</span>mm²</label><input type="range" id="a" min="20" max="600" step="10" value="150"></div>
 <div class="ctrl"><label for="p">허용 압력 <span class="val" id="vP">30</span>kPa</label><input type="range" id="p" min="5" max="400" step="5" value="30"></div>
@@ -125,7 +125,7 @@ tbody tr:nth-child(even){background:#fafcff}
             <tbody id="tbody"></tbody>
           </table>
         </div>
-        <div class="note">계산식: 미끄러지지 않을 최소 힘 = 무게 × 9.8 ÷ (2 × 마찰계수). 깨지지 않을 최대 힘 = 허용 압력 × 접촉 면적. 두 값 사이가 성공 구간이고, 센서·구동 오차가 그 폭보다 크면 실패합니다.</div>
+        <div class="note">계산식: 미끄러지지 않을 최소 힘 = 질량(kg) × 9.8 ÷ (2 × 마찰계수). 깨지지 않을 최대 힘 = 허용 압력 × 접촉 면적. 두 값 사이가 성공 구간이고, 센서·구동 오차가 그 폭보다 크면 실패합니다.</div>
       </div>
     </div>
   </section>
@@ -143,10 +143,61 @@ tbody tr:nth-child(even){background:#fafcff}
 "use strict";
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var rows=[];
+/* ================= 그림 도구 (교과서 그림) ================= */
+var FONT="'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif";
+function seg(c,x1,y1,x2,y2,col,w){c.strokeStyle=col;c.lineWidth=w||1;c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.stroke();}
+function KT(c, s, x, y, sz, col, al, b, halo){
+  c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; c.textAlign = al || 'left'; c.textBaseline = 'alphabetic';
+  if (halo){ c.lineJoin = 'round'; c.strokeStyle = halo === true ? '#fff' : halo; c.lineWidth = sz * 0.3; c.strokeText(s, x, y); }
+  c.fillStyle = col || '#1E2833'; c.fillText(s, x, y);
+}
+function KW(c, s, sz, b){ c.font = (b ? '700 ' : '500 ') + sz + 'px ' + FONT; return c.measureText(s).width; }
+function KRR(c, x, y, w, h, r){ r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+function KP(c, fill, stroke, lw){ if (fill){ c.fillStyle = fill; c.fill(); } if (stroke){ c.strokeStyle = stroke; c.lineWidth = lw || 1.5; c.stroke(); } }
+function KB(c, x, y, w, h, r, fill, stroke, lw){ KRR(c, x, y, w, h, r); KP(c, fill, stroke, lw); }
+function KE(c, x, y, rx, ry, fill, stroke, lw, rot){ c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, Math.PI * 2); KP(c, fill, stroke, lw); }
+function KG(c, x1, y1, x2, y2, cols){ var g = c.createLinearGradient(x1, y1, x2, y2); cols.forEach(function(q, i){ g.addColorStop(i / (cols.length - 1), q); }); return g; }
+function KS(c, x, y, rx, ry, a){ KE(c, x, y, rx, ry, 'rgba(40,50,65,' + (a || 0.16) + ')'); }
+function KPOLY(c, P, fill, stroke, lw){ c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); c.closePath(); c.lineJoin = 'round'; KP(c, fill, stroke, lw); }
+function KWRAP(c, s, sz, b, w){
+  var out = [], line = ''; String(s).split(' ').forEach(function(t){ var n = line ? line + ' ' + t : t; if (line && KW(c, n, sz, b) > w){ out.push(line); line = t; } else line = n; });
+  if (line) out.push(line); return out;
+}
+function KCARD(c, x, y, w, h, fill, line){ KB(c, x + 1, y + 2, w, h, 9, 'rgba(40,50,65,.13)'); KB(c, x, y, w, h, 9, fill || '#FFFFFF', line || '#D5DEE7', 1); }
+function KEZ(t){ return t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t); }
+/* 이름표 */
+function KTAG(c, s, x, y, sz, col, al){ var w = KW(c, s, sz, true) + 12, L = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x; KB(c, L, y - sz, w, sz + 7, 5, 'rgba(255,255,255,.93)', col, 1); KT(c, s, L + 6, y + 1, sz, col, 'left', true); return w; }
+/* 굵은 화살표 */
+function KARW(c, x1, y1, x2, y2, w, col, ln){ var a = Math.atan2(y2 - y1, x2 - x1), d = Math.hypot(x2 - x1, y2 - y1), h = Math.min(d * 0.6, w * 0.9 + 6), b = w / 2 + 3.5 + w * 0.12; c.save(); c.translate(x1, y1); c.rotate(a); KPOLY(c, [[0, -w / 2], [d - h, -w / 2], [d - h, -b], [d, 0], [d - h, b], [d - h, w / 2], [0, w / 2]], col, ln, ln ? 1 : 0); c.restore(); }
+function KCAP(c, x, y, w, h, lines, accent){
+  KB(c, x + 1, y + 2, w, h, 10, 'rgba(40,50,65,.12)'); KB(c, x, y, w, h, 10, '#FFFFFF', '#D5DEE7', 1);
+  KB(c, x + 7, y + 9, 4, h - 18, 2, accent || '#A9B6C4');
+  for (var cut = 0; cut < 5; cut++){
+    var L = [], tot = 0; lines.forEach(function(q){ var sz = Math.max(12, (q[3] || 14) - cut); KWRAP(c, q[0], sz, q[2], w - 30).forEach(function(s){ L.push([s, q[1], q[2], sz]); tot += sz * 1.4; }); });
+    if (tot <= h - 8) break;
+  }
+  var yy = y + (h - tot) / 2; L.forEach(function(q){ yy += q[3] * 1.4; KT(c, q[0], x + 19, yy - q[3] * 0.34, q[3], q[1], 'left', q[2]); });
+}
+/* 꺾은선: P = 점들 */
+function KPL(c, P, col, w, dash){ c.save(); c.strokeStyle = col; c.lineWidth = w; c.lineJoin = 'round'; c.setLineDash(dash || []); c.beginPath(); P.forEach(function(q, i){ if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]); }); c.stroke(); c.restore(); }
+/* 꺾인 굵은 선(팔다리): 테두리 + 속 */
+function KLP(c, P, w, col, ln){ c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; c.beginPath(); P.forEach(function(v, i){ if (i) c.lineTo(v[0], v[1]); else c.moveTo(v[0], v[1]); }); if (ln){ c.strokeStyle = ln; c.lineWidth = w + 1.6; c.stroke(); } c.strokeStyle = col; c.lineWidth = w; c.stroke(); c.restore(); }
+/* 화면 맞춤: 장면은 가로 340 으로 그리고 캔버스 너비에 맞춰 통째로 키우거나 줄인다 */
+function KSCR(cv, c, H){ var w = cv.clientWidth || cv.fxw || 340, d = Math.min(3, window.devicePixelRatio || 1), W, h; cv.fxw = w; W = Math.round(w * d); h = Math.round(H * W / 340); if (cv.width !== W || cv.height !== h){ cv.width = W; cv.height = h; } c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, h); c.setTransform(W / 340, 0, 0, W / 340, 0, 0); c.setLineDash([]); c.globalAlpha = 1; }
+/* 아직 모르는 결과 자리 */
+function KWAIT(c, x, y, w, h, s, sz){ c.save(); c.setLineDash([4, 3]); KB(c, x, y, w, h, 8, 'rgba(255,255,255,.82)', '#A9B6C4', 1.2); c.restore(); KT(c, s, x + w / 2, y + h / 2 + 4.6, sz || 13, '#5C6B7A', 'center'); }
+/* 결과 칸 */
+function KRES(c, y, h, L, col){ KCAP(c, 8, y, 324, h, L, col); }
+/* 이 실험에만 쓰는 그림 */
+/* 알: 견디는 압력이 클수록 껍데기 선이 굵다 */
+function KEGG(c,rx,ry,P){var g=c.createRadialGradient(-rx*.35,-ry*.35,rx*.1,0,0,ry*1.15);g.addColorStop(0,'#FFFDF6');g.addColorStop(.6,'#F3E2C8');g.addColorStop(1,'#D9B88E');c.beginPath();c.moveTo(0,-ry);c.bezierCurveTo(rx*.72,-ry,rx,-ry*.2,rx,ry*.22);c.bezierCurveTo(rx,ry*.78,rx*.5,ry,0,ry);c.bezierCurveTo(-rx*.5,ry,-rx,ry*.78,-rx,ry*.22);c.bezierCurveTo(-rx,-ry*.2,-rx*.72,-ry,0,-ry);c.closePath();KP(c,g,'#A9835A',.8+P/400*3);[[.3,.3],[-.2,.55],[.45,-.1],[-.5,.15],[.05,-.45]].forEach(function(q){KE(c,rx*q[0],ry*q[1],rx*.035+.3,rx*.03+.3,'rgba(150,100,55,.5)');});}
+/* 로봇 손가락 하나: (x, y) = 닿는 면의 가운데, d = 손이 있는 쪽 */
+function KRHAND(c,x,y,d,h,u){var L='#3E4C59';c.save();c.translate(x,y);c.scale(d,1);KB(c,46,-13,200,26,4,KG(c,0,-13,0,13,['#F4F7FA','#A9B8C6']),L,1);KB(c,40,-17,16,34,4,KG(c,0,-17,0,17,['#7F93A8','#4A5E72']),L,1);KLP(c,[[44,-8],[24,-15],[8,-3]],7,'#D5DEE7',L);KLP(c,[[44,8],[24,15],[8,3]],7,'#D5DEE7',L);[[24,-15],[24,15]].forEach(function(q){KE(c,q[0],q[1],4.4,4.4,'#5F7487',L,.9);KE(c,q[0],q[1],1.4,1.4,'#fff');});KB(c,4,-9,7,18,2,'#8FA1B3',L,.9);KB(c,0,-h/2,5,h,1.5,'#4F6478',L,.8);c.restore();}
+
 var LAB=(function(){
 var out,c,cvv;
 var m=document.getElementById('m'),mu=document.getElementById('mu'),a=document.getElementById('a'),p=document.getElementById('p'),e=document.getElementById('e'),f=document.getElementById('f');
-function u(id,el,fn){el.oninput=function(){document.getElementById(id).textContent=fn?fn(el.value):el.value;draw(1);};}
+function u(id,el,fn){el.oninput=function(){document.getElementById(id).textContent=fn?fn(el.value):el.value;chg();};}
 u('vM',m);u('vU',mu,function(v){return Number(v).toFixed(1);});u('vA',a);u('vP',p);
 u('vE',e,function(v){return Number(v).toFixed(2);});u('vF',f,function(v){return Number(v).toFixed(1);});
 function calc(){
@@ -158,62 +209,62 @@ function calc(){
   var state=(F<fmin)?'미끄러짐':((F>fmax)?'깨짐':(ok?'성공':'오차 위험'));   /* 중심값은 구간 안이어도 제어 오차 범위가 벗어나면 성공으로 기록하지 않음 */
   return {fmin:fmin,fmax:fmax,win:win,F:F,E:E,ok:ok,state:state,feasible:win>2*E};
 }
-function draw(prog){
-  var v=calc();
-  c.clearRect(0,0,cvv.width,cvv.height);
-  var L=40,W=cvv.width-80,y=196;
-  var mx=Math.max(v.fmax,v.F+v.E)*1.15;
-  function X(val){return L+Math.min(val/mx,1)*W;}
-  c.fillStyle='#fdecec';c.fillRect(L,y,X(v.fmin)-L,34);
-  c.fillStyle='#e9f6ee';c.fillRect(X(v.fmin),y,Math.max(X(v.fmax)-X(v.fmin),0),34);
-  c.fillStyle='#fdecec';c.fillRect(X(v.fmax),y,Math.max(L+W-X(v.fmax),0),34);
-  c.strokeStyle='#cdd8ea';c.lineWidth=1.5;c.strokeRect(L,y,W,34);
-  c.fillStyle='#b3384a';c.font='11px sans-serif';c.textAlign='center';
-  c.fillText('미끄러짐',(L+X(v.fmin))/2,y+21);
-  c.fillStyle='#3f8a63';
-  if(X(v.fmax)-X(v.fmin)>50)c.fillText('성공 구간',(X(v.fmin)+X(v.fmax))/2,y+21);
-  c.fillStyle='#b3384a';
-  if(L+W-X(v.fmax)>40)c.fillText('깨짐',(X(v.fmax)+L+W)/2,y+21);
-  var fx=X(v.F);
-  c.fillStyle='rgba(47,109,240,.25)';
-  c.fillRect(X(Math.max(v.F-v.E,0)),y-12,Math.max(X(v.F+v.E)-X(Math.max(v.F-v.E,0)),2),58);
-  c.strokeStyle='#2f6df0';c.lineWidth=3;
-  c.beginPath();c.moveTo(fx,y-16);c.lineTo(fx,y+50);c.stroke();
-  c.fillStyle='#2f6df0';c.font='bold 12px sans-serif';
-  c.fillText(v.F.toFixed(1)+'N ±'+v.E.toFixed(2),fx,y-22);
-  var ex=cvv.width/2,ey=98;
-  c.fillStyle=v.state==='깨짐'?'#e0b0b0':'#f2ead6';
-  c.beginPath();c.ellipse(ex,ey,30,40,0,0,Math.PI*2);c.fill();
-  c.strokeStyle='#c8bda6';c.lineWidth=2;c.stroke();
-  if(v.state==='깨짐'&&prog>0.6){
-    c.strokeStyle='#b3384a';c.lineWidth=2.5;
-    c.beginPath();c.moveTo(ex-12,ey-22);c.lineTo(ex+4,ey-2);c.lineTo(ex-8,ey+12);c.lineTo(ex+10,ey+30);c.stroke();
-  }
-  var gap=(v.state==='미끄러짐')?46:(v.state==='깨짐'?26:31); /* 집었을 때는 손끝이 달걀(반지름 30)에 닿게, 깨질 때는 파고들게 */
-  c.fillStyle='#8a93a5';
-  c.fillRect(ex-gap-14,ey-16,14,34);
-  c.fillRect(ex+gap,ey-16,14,34);
-  if(v.state==='미끄러짐'&&prog>0.6){
-    c.fillStyle='#b3384a';c.font='bold 12px sans-serif';c.textAlign='center';
-    c.fillText('↓',ex,ey+58);
-  }
-  c.textAlign='center';c.fillStyle='#1d2433';c.font='bold 16px sans-serif';
-  c.fillText('성공 구간 '+v.fmin.toFixed(2)+' ~ '+v.fmax.toFixed(2)+' N (폭 '+v.win.toFixed(2)+'N)',cvv.width/2,y+72);
-  c.font='bold 14px sans-serif';
-  c.fillStyle=v.ok?'#3f8a63':'#b3384a';
-  c.fillText(v.ok?'오차를 포함해도 안전합니다':(v.feasible?'제어 오차가 구간을 벗어납니다':'구간이 오차보다 좁아 어떤 값도 안전하지 않습니다'),cvv.width/2,y+94);
+/* 장면: p = 0 은 실행 전, 1 은 결과가 나온 뒤 */
+var P=0,INTRO='',SH=420;
+function draw(p){P=p;KSCR(cvv,c,SH);scene(c,SH,p,calc());}
+function chg(){out.innerHTML=INTRO;draw(0);}
+function scene(c,H,p,r){
+  var k=KEZ(p),M=Number(m.value),U=Number(mu.value),A=Number(a.value),Pk=Number(document.getElementById('p').value),i,st=r.state;
+  c.fillStyle=KG(c,0,0,0,170,['#EEF3F8','#DEE7EF']);c.fillRect(0,0,340,H);for(i=0;i<9;i++)seg(c,i*42,0,i*42,160,'rgba(120,140,160,.12)',1);
+  /* 작업대와 푹신한 받침 */
+  c.fillStyle=KG(c,0,160,0,186,['#C9D3DC','#9FAEBC']);c.fillRect(0,160,340,28);c.fillStyle='#7F8FA1';c.fillRect(0,186,340,3);
+  var S=.86,q=Math.pow(M/60,1/3),ex=22*q*S,ey=28.5*q*S,cx=170,lift=p<=0?0:(st==='미끄러짐'?5*Math.sin(Math.PI*Math.min(1,p*1.6)):st==='깨짐'?0:(16-7*Math.min(1,M/500))*k),top=150-lift,cy=top-ey;
+  KB(c,cx-40,146,80,15,7,KG(c,0,146,0,161,['#F6C9B8','#DC9A86']),'#A9664F',1);
+  KS(c,cx,148,ex*.8,2.4,.18);
+  /* 로봇 손 */
+  var ph=Math.sqrt(A)*S,open=p<=0?16:16*(1-KEZ(Math.min(1,p*2.4))),grip=st==='미끄러짐'?0:st==='깨짐'?-3:0,hy=p<=0||st==='미끄러짐'?150-ey-(st==='미끄러짐'&&p>.7?0:0):cy;
+  [-1,1].forEach(function(d){var fx=cx+d*(ex+open+grip);KRHAND(c,fx,hy,d,ph,U);});
+  /* 알 */
+  c.save();c.translate(cx,cy);if(p>=.7&&st==='오차 위험')c.rotate(.12);KEGG(c,ex,ey,Pk);
+  if(st==='깨짐'&&p>.45){c.lineCap='round';KPL(c,[[-ex*.95,-ey*.05],[-ex*.6,-ey*.2],[-ex*.45,ey*.05],[-ex*.1,-ey*.12],[ex*.1,ey*.1]],'#7A5236',1.8);KPL(c,[[ex*.95,0],[ex*.55,ey*.18],[ex*.38,-ey*.06],[ex*.1,ey*.1],[ex*.2,ey*.4]],'#7A5236',1.8);}
+  c.restore();
+  if(p>=1&&st==='미끄러짐')[-1,1].forEach(function(d){for(i=0;i<3;i++)seg(c,cx+d*(ex*.55+i*4),cy-ey*.75-10-i*2,cx+d*(ex*.55+i*4),cy-ey*.75-2-i*1,'#5E7FA8',1.6);});
+  if(p>=1&&st==='오차 위험')[-1,1].forEach(function(d){for(i=0;i<2;i++){c.strokeStyle='#D9822B';c.lineWidth=1.8;c.beginPath();c.arc(cx,cy-ey*.2,ey+6+i*5,-Math.PI/2+d*.35-.18,-Math.PI/2+d*.35+.18);c.stroke();}});
+  /* 가하는 힘 */
+  var al=10+r.F*1.3;[-1,1].forEach(function(d){var ay=Math.min(hy+26,151);KARW(c,cx+d*(166),ay,cx+d*(166-al),ay,7+r.F*.14,'#2f6df0','#1B4CB0');});
+  KTAG(c,M+' g',cx,180,14,'#5C4632','center');
+  /* 확대: 손끝과 껍데기 */
+  KE(c,38,40,30,30,'#fff','#4A5868',2);c.save();c.beginPath();c.arc(38,40,29,0,7);c.clip();c.fillStyle='#4F6478';c.fillRect(0,44,80,40);c.fillStyle='#4F6478';for(i=0;i<11;i++){var bh=U*13;c.beginPath();c.moveTo(6+i*6,45);c.lineTo(9+i*6,45-bh);c.lineTo(12+i*6,45);c.fill();}c.restore();
+  KT(c,'손끝 마찰 '+U.toFixed(1),74,18,13,'#1E2833','left',true);KT(c,'접촉 '+A+' mm²',74,35,13,'#1E2833','left');
+  KE(c,302,40,30,30,'#fff','#4A5868',2);c.save();c.beginPath();c.arc(302,40,29,0,7);c.clip();KE(c,302,96,62,62,'#F7D27A');KE(c,302,96,62,62,null,'#D8B48A',2+Pk/400*18);c.restore();
+  KT(c,'견디는 압력',268,18,13,'#1E2833','right',true);KT(c,Pk+' kPa',268,35,13,'#1E2833','right');
+  /* 힘 눈금 */
+  KCARD(c,8,196,324,164);KT(c,'손끝으로 누르는 힘',18,215,13.5,'#1E2833','left',true);
+  var hi=[2,5,10,20,40],n=0;while(hi[n]<(r.F+r.E)*1.05)n++;var mx=hi[n],L=80,W=236;function X(v){return L+Math.max(0,Math.min(1,v/mx))*W;}
+  [[244,'미끄러짐'],[268,'깨짐']].forEach(function(e){KT(c,e[1],18,e[0]+15,13,'#1E2833','left',true);KB(c,L,e[0],W,21,2,'#EEF2F7','#CBD5DF',1);});
+  if(p>0){c.save();c.globalAlpha=k;c.fillStyle='#CDEBD8';if(r.win>0)c.fillRect(X(r.fmin),244,X(r.fmax)-X(r.fmin),45);c.fillStyle='#EFA0A8';c.fillRect(L,244,X(r.fmin)-L,21);if(X(r.fmax)<L+W)c.fillRect(X(r.fmax),268,L+W-X(r.fmax),21);c.restore();
+    if(r.fmin<=mx)seg(c,X(r.fmin),242,X(r.fmin),292,'#B3384A',1.8);if(r.fmax<=mx)seg(c,X(r.fmax),242,X(r.fmax),292,'#B3384A',1.8);}
+  c.fillStyle='rgba(47,109,240,.24)';c.fillRect(X(r.F-r.E),238,Math.max(1.5,X(r.F+r.E)-X(r.F-r.E)),54);seg(c,X(r.F),236,X(r.F),294,'#1F56C8',3);
+  KTAG(c,r.F.toFixed(1)+' ±'+r.E.toFixed(2)+' N',Math.max(L+46,Math.min(L+W-46,X(r.F))),233,13,'#1F56C8','center');
+  (mx===2||mx===20||mx===40||mx===10&&0?[0,.25,.5,.75,1]:[0,.2,.4,.6,.8,1]).forEach(function(u){seg(c,L+u*W,289,L+u*W,294,'#5C6B7A',1);KT(c,String(+(u*mx).toFixed(2))+(u===1?' N':''),L+u*W-(u===1?4:0),308,12,'#4A5868','center');});
+  if(p>=1){KT(c,r.win>0?'성공 구간 '+r.fmin.toFixed(2)+' ~ '+r.fmax.toFixed(2)+' N':'성공 구간 없음',170,330,14,r.win>0?'#2E7A50':'#B3384A','center',true);KT(c,r.win>0?'폭 '+r.win.toFixed(2)+' N · 오차 폭 '+(2*r.E).toFixed(2)+' N':'최소 '+r.fmin.toFixed(2)+' N이 최대 '+r.fmax.toFixed(2)+' N보다 큼',170,349,13,'#4A5868','center');
+    var t2=st==='성공'?'오차가 있어도 안전하게 집었습니다':!r.feasible?'이 조건에서는 어떤 힘도 안전하지 않습니다':st==='미끄러짐'?'힘을 더 주어야 합니다':st==='깨짐'?'힘을 줄여야 합니다':'오차가 성공 구간을 벗어날 수 있습니다';
+    KRES(c,366,48,[['결과: '+st,'#1E2833',true,15],[t2,st==='성공'?'#2E7A50':st==='오차 위험'?'#96621A':'#B3384A',true,13.5]],st==='성공'?'#4FA679':st==='오차 위험'?'#D9A33C':'#B3384A');}
+  else{KT(c,'성공 구간은 어디일까?',170,338,14,'#5C6B7A','center');KWAIT(c,8,366,324,48,'미끄러질까, 깨질까, 잘 집을까?',14);}
 }
 return {
-  columns:['무게(g)','마찰','최소(N)','최대(N)','구간폭','가한 힘','결과'],
-  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(1);
-    out.innerHTML='조건을 정하고 <b>집어 보기</b>를 눌러 결과를 확인해 보세요.';},
+  columns:['질량(g)','마찰','최소(N)','최대(N)','구간폭','가한 힘','결과'],
+  init:function(ctx2,canvas,readout){c=ctx2;cvv=canvas;out=readout;draw(0);
+    out.innerHTML='조건을 정하고 <b>집어 보기</b>를 눌러 결과를 확인해 보세요.';
+    INTRO=out.innerHTML;window.addEventListener('resize',function(){draw(P);});},
   run:function(done){
-    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/22,1));
-      if(t>=22){clearInterval(iv);var v=calc();
+    var t=0,iv=setInterval(function(){t++;draw(Math.min(t/48,1));
+      if(t>=48){clearInterval(iv);var v=calc();
         out.innerHTML='결과 <b>'+v.state+'</b> · 성공 구간 폭 '+v.win.toFixed(2)+'N, 제어 오차 ±'+v.E.toFixed(2)+'N';
         done();}},30);
   },
   record:function(){
+    if(P<1){out.innerHTML='먼저 <b>집어 보기</b>를 눌러 결과를 확인한 뒤 기록해 보세요.';return null;}
     var v=calc();
     return {cells:[m.value,Number(mu.value).toFixed(1),v.fmin.toFixed(2),v.fmax.toFixed(2),v.win.toFixed(2),v.F.toFixed(1),v.state],
             raw:{m:Number(m.value),mu:Number(mu.value),fmin:v.fmin,fmax:v.fmax,win:v.win,E:v.E,ok:v.ok,state:v.state,feasible:v.feasible}};
