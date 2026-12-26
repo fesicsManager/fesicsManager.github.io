@@ -6,6 +6,8 @@
  *
  * 쓰는 법: <script src="/fesicsExternal/fxtry.js" data-hint="제작자가 쓴 추천 문장" defer></script>
  *   labkit.js·fxrun.js 다음에 둔다. data-hint 와 data-order(보여 줄 추천 이름을 | 로 이은 것)는 없어도 된다.
+ *   저절로 못 고르는 실험은 data-pairs='[["이름", 조작 칸 번호, ①보기 번호, ②보기 번호, "①이름", "②이름"], …]' 로 짝을 직접 적는다.
+ *   번호는 labKit.api.conditions() 와 그 보기의 차례(0부터), 슬라이더는 번호 대신 값. ①②이름은 없으면 실험에 적힌 글을 쓴다.
  *   실험이 직접 만든 추천 카드(id="tries")가 있으면 아무것도 하지 않는다.
  */
 (function () {
@@ -14,6 +16,7 @@
   var me = document.currentScript;
   var hint = (me && me.getAttribute('data-hint')) || '';
   var order = (me && me.getAttribute('data-order')) || '';      /* 보여 줄 추천의 이름 차례. 전수 검사(261226)에서 결과가 달라진 것부터 적고 실행되지 않은 것은 뺐다. '-' 는 추천 없음 */
+  var pairs = (me && me.getAttribute('data-pairs')) || '';
   var MAX = 4;
   /* 정답·예상을 고르는 칸이나 보기 설정은 '조건'이 아니다 */
   var NOT_COND = /나의|내가|내 |예상|예측|짐작|추측|진단|정답|답|생각|판단|문제|배속|속도 조절|(^|\s)보기|표시|차례|순서|소리 (켜|끄)|[?？…]$/;
@@ -87,6 +90,21 @@
         if (!an || !bn || an === bn || an.length > 30 || bn.length > 30 || /켜기|끄기/.test(an + bn)) return;
       }
       api.tries.push({ name: c.name, c: c, side: [{ v: a, n: an }, { v: b, n: bn }] });
+    });
+  }
+
+  /* 직접 적은 짝. 실험이 바뀌어 칸이나 보기가 없어졌으면 그 짝만 뺀다 */
+  function buildPairs() {
+    var all = kit.conditions();
+    base = all.filter(function (c) { return kit.visible(c.node); }).map(function (c) { return { c: c, v: read(c) }; });
+    JSON.parse(pairs).forEach(function (p) {
+      var c = all[p[1]];
+      if (!c || !kit.visible(c.node)) return;
+      var side = [0, 1].map(function (i) {
+        var v = p[2 + i], o = c.range ? null : options(c)[v];
+        return { v: c.range ? String(v) : v, n: p[4 + i] || (c.range ? String(v) : o ? optionName(o) : '') };
+      });
+      if (side[0].n && side[1].n) api.tries.push({ name: p[0], c: c, side: side });
     });
   }
 
@@ -240,9 +258,9 @@
   function init() {
     kit = window.labKit && window.labKit.api;
     if (!kit || kit.compact || !window.__fxRun || !window.__fxRun.findScene || document.getElementById('tries') || order === '-') return;
-    build();
+    if (pairs) buildPairs(); else build();
     if (!api.tries.length) return;
-    if (order) {
+    if (order && !pairs) {
       var picked = order.split('|').map(function (n) { return api.tries.filter(function (t) { return t.name === n; })[0]; }).filter(Boolean);
       if (picked.length) api.tries = picked;
     }
