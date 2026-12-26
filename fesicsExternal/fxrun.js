@@ -7,6 +7,7 @@
  *  3) 이미 해 본 조건으로 또 실행하면 '이미 해 본 조건이에요' 쪽지를 띄운다(실험은 그대로 실행된다).
  *     같은 조건이라도 매번 값이 달라지는 실험(무작위·측정 오차)은 script 태그에 data-repeat="ok" 를 붙인다.
  *     이때는 조건마다 한 번만, 앞 결과와 비교해 보라고 알린다.
+ *  4) 이미 해 본 조건으로 다시 실행하면 기록은 늘리지 않는다. 실험은 기록을 records.push(x) 대신 fxAdd(records, x) 로 넣는다.
  * 실험 HTML 에서는 <script src="/fesicsExternal/fxrun.js" defer></script> 한 줄로 불러온다.
  */
 (function () {
@@ -15,7 +16,7 @@
   var me = document.currentScript;
   var repeatOk = !!(me && me.getAttribute('data-repeat') === 'ok');
   var embedded = window.parent !== window && typeof IntersectionObserver === 'function';
-  var api = window.__fxRun = { last: null, dup: 0, runs: 0 };
+  var api = window.__fxRun = { last: null, dup: 0, runs: 0, again: false };
 
   /* ---------- 지금 화면에 보이는 실험 구간(실험 문서 기준 위·아래) ---------- */
   function visibleArea(cb) {
@@ -175,6 +176,7 @@
       var key = t.id + '/' + t.textContent.trim() + '/' + extra + '/' + state(), again = done[key] || /바꾸면 다시/.test(t.textContent);   /* '값을 바꾸면 다시 실행' 으로 멈춰 있는 단추 */
       done[key] = (done[key] || 0) + 1; api.runs++;
       if (repeatOk && done[key] > 2) again = false;
+      api.again = !!again && !repeatOk;
       setTimeout(function () {
         goTo(findScene(t));
         if (again && !ownNote()) showNote();
@@ -195,6 +197,25 @@
     if (d && Math.abs(e.clientX - d[0]) + Math.abs(e.clientY - d[1]) > 12) extra++;   /* 그림 속 물체를 끌어 옮김 */
     if (c) c.__fxDown = null;
   }, true);
+
+  /* ---------- 4) 기록 넣기: 다시 해 본 조건이고 내용도 똑같은 기록이 있으면 넣지 않는다(false) ---------- */
+  function plain(x, i) {     /* 줄 번호·점 색처럼 순서로 정해지는 값은 빼고, 숫자는 표에 보이는 만큼만 견준다 */
+    return JSON.stringify(x, function (k, v) {
+      if (k === '_no' || k === 'no' || k === 'seq' || k === 'color') return undefined;
+      if ((k === 'n' || k === 'id') && v === i + 1) return undefined;
+      return typeof v === 'number' && isFinite(v) ? +v.toPrecision(3) : v;
+    });
+  }
+  window.fxAdd = function (list, x) {
+    try {
+      if (api.again) {
+        var pos = plain(x, list.length), raw = plain(x, -9);
+        for (var i = 0; i < list.length; i++) if (plain(list[i], -9) === raw || plain(list[i], i) === pos) return false;
+      }
+    } catch (e) {}
+    list.push(x);
+    return true;
+  };
 
   function init() {
     if (!embedded) return;
