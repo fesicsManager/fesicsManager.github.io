@@ -40,8 +40,10 @@
   function build() {
     var s = document.createElement('style');
     s.textContent =
-      '.fxm{position:absolute;z-index:50;box-sizing:border-box;background:#fff;border:1px solid #c9d6d2;border-radius:14px;padding:8px;' +
+      '.fxm{position:absolute;left:0;top:0;z-index:50;box-sizing:border-box;background:#fff;border:1px solid #c9d6d2;border-radius:14px;padding:8px;' +
       'box-shadow:0 6px 20px rgba(23,50,56,.16);opacity:0;visibility:hidden;transition:opacity .2s}' +
+      /* 안 보일 때 자리를 남기면 실험 칸 높이보다 길어져 안쪽 스크롤이 생긴다(261227) */
+      '.fxm:not(.show){display:none!important}' +
       '.fxm.show{opacity:.78;visibility:visible}' +
       '.fxm.show.lit,.fxm.show.strip,.fxm.show.closed,.fxm.show:hover,.fxm.show:focus-within{opacity:1}' +
       '.fxm-top{display:flex;align-items:center;gap:8px;margin-bottom:6px}' +

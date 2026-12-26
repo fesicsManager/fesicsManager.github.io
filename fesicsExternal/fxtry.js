@@ -113,28 +113,41 @@
 
   /* ---------- 해 보기 ---------- */
   function tryIt(t, i) {
-    var s = t.side[i], began = Date.now(), wasBusy = false, saved = false, count, key;
+    var s = t.side[i], asked = Date.now(), key;
     api.busy = true; draw();
     base.forEach(function (x) { if (x.c !== t.c) write(x.c, x.v); });
     write(t.c, s.v);
-    setTimeout(function () {
+    setTimeout(function start() {
       watch();
-      count = lastCount; key = state();
-      if (run && !run.disabled) run.click(); else window.__fxRun.goTo(window.__fxRun.findScene());
-      var timer = setInterval(function () {
-        var spent = Date.now() - began;
-        if (run && run.disabled) wasBusy = true;
-        watch();
-        var idle = !run || !run.disabled;
-        /* 결과를 [기록하기] 로 따로 남기는 실험은 이어서 기록까지 한다 */
-        if (idle && !saved && lastCount === count && spent > 500 && (!run || wasBusy || spent > 2500) && rec && !rec.disabled && kit.visible(rec)) { saved = true; rec.click(); return; }
-        if (!(lastCount > count && idle) && !(wasBusy && idle && spent > 900) && !(!run && spent > 900) && spent < (wasBusy ? 30000 : 6000)) return;
-        clearInterval(timer);
-        var r = rows(table());
-        s.done = true; s.row = lastCount > count ? cells(r[r.length - 1]) : rowsByState[key] || null;
-        api.busy = false; draw();
-      }, 150);
+      key = state();
+      /* 앞 실험이 아직 움직이는 중이면 잠깐 기다린다. 이미 기록한 조건이라 꺼진 것이면 그 기록을 쓴다 */
+      if (run && run.disabled && !rowsByState[key] && Date.now() - asked < 5000) { setTimeout(start, 150); return; }
+      go(s, key, !!run && !run.disabled);
     }, 60);
+  }
+  /* 끝났는지는 실행 단추만 보고 정하지 않는다. 값을 바꿀 때까지 실행 단추를 꺼 두는 실험이 200개가 넘어,
+     단추가 켜지기만 기다리면 카드가 30초씩 잠겼다(261227). 기록이 남으면 끝난 것이다. */
+  function go(s, key, went) {
+    var began = Date.now(), count = lastCount, wasBusy = false, saved = 0, rose = 0;
+    if (went) run.click(); else window.__fxRun.goTo(window.__fxRun.findScene());
+    var timer = setInterval(function () {
+      var now = Date.now(), spent = now - began, over;
+      if (went && run.disabled) wasBusy = true;
+      try { watch(); } catch (e) {}
+      if (lastCount > count && !rose) rose = now;
+      var idle = !went || !run.disabled || !!rec && !rec.disabled;
+      /* 결과를 [기록하기] 로 따로 남기는 실험은 이어서 기록까지 한다 */
+      if (idle && !saved && !rose && spent > 500 && (!went || wasBusy || spent > 2500) && rec && !rec.disabled && kit.visible(rec)) { saved = now; rec.click(); return; }
+      if (rose) over = idle || now - rose > 1200;
+      else if (saved) over = now - saved > 700;
+      else if (!went) over = spent > 600;
+      else over = wasBusy && idle && spent > 900 || spent > (wasBusy ? 15000 : 4000);
+      if (!over) return;
+      clearInterval(timer);
+      var r = rows(table());
+      s.done = true; s.row = rose && r.length ? cells(r[r.length - 1]) : rowsByState[key] || null;
+      api.busy = false; draw();
+    }, 150);
   }
 
   /* 두 기록에서 달라진 칸. 줄 번호와 방금 바꾼 조건 자체는 뺀다 */
