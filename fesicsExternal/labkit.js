@@ -715,17 +715,49 @@
       for (i = 0; i < rows.length; i++) {
         var rng = rows[i].querySelector('input[type=range]'), sg = rows[i].querySelector('.seg');
         if (!rng && !sg) continue;
-        out.push({ name: ctrlLabel(rows[i]), range: !!rng, seg: sg });
+        out.push({ name: ctrlLabel(rows[i]), range: !!rng, seg: sg, node: rng || sg });
       }
       if (out.length) return out;
     }
     var rs = document.querySelectorAll('input[type=range]');
-    for (i = 0; i < rs.length; i++) { if (!isOurs(rs[i])) out.push({ name: sliderName(rs[i]), range: true, seg: null }); }
+    for (i = 0; i < rs.length; i++) { if (!isOurs(rs[i])) out.push({ name: sliderName(rs[i]), range: true, seg: null, node: rs[i] }); }
     var gs = document.querySelectorAll('.seg, [role=radiogroup]');
     for (i = 0; i < gs.length; i++) {
       if (isOurs(gs[i]) || gs[i].querySelectorAll('button, [role=radio]').length < 2) continue;
-      out.push({ name: segLabel(gs[i]), range: false, seg: gs[i] });
+      out.push({ name: segLabel(gs[i]), range: false, seg: gs[i], node: gs[i] });
     }
+    return out;
+  }
+  // 바꿀 수 있는 조건 전부 — controlList 에 동그라미 고르기(radio)와 펼침 목록(select)을 더하고, 기호가 섞여 비어 있던 이름도 채운다 (261226)
+  // 예측 문장은 이름을 까다롭게 골라야 해서 controlList 를 그대로 쓴다.
+  function conditions() {
+    var out = controlList(), names = {}, i;
+    function loose(node) { var t = nodeName(node); return t.length <= 24 && !ASK_LABEL.test(t) ? t : ''; }
+    out.forEach(function (c) {
+      // '<b>친구 의견</b>' 처럼 굵은 글이 빠져 '축구하는' 에서 끊긴 이름은 굵은 글까지 넣어 다시 읽는다
+      if (!c.range && /(는|은|을|를|의|에|한|할|던)$/.test(c.name)) {
+        var row = c.node.parentNode.querySelector('.row'), full = row ? tidyName(row.textContent) : '';
+        c.name = full && full !== c.name && full.length <= 24 ? full : '';
+      }
+      if (c.name || !c.range) return;
+      var lb = c.node.id && document.querySelector('label[for="' + c.node.id + '"]') || c.node.closest('label');
+      if (lb) c.name = loose(lb);
+      if (!c.name || /[$\\]/.test(c.name)) c.name = tidyName((c.node.getAttribute('aria-label') || '').replace(/\$[^$]*\$/g, ' '));   // '에너지 $E$' → '에너지'
+    });
+    var rd = document.querySelectorAll('input[type=radio]');
+    for (i = 0; i < rd.length; i++) {
+      var r = rd[i];
+      if (isOurs(r) || !r.name || names[r.name] || r.closest('.seg, [role=radiogroup]') && r.closest('.seg, [role=radiogroup]').querySelector('button')) continue;
+      var all = Array.prototype.filter.call(rd, function (x) { return x.name === r.name; });
+      names[r.name] = 1;
+      if (all.length < 2) continue;
+      var box = r.parentElement;
+      while (box.parentElement && !box.contains(all[all.length - 1])) box = box.parentElement;
+      var cap = box.querySelector('legend, :scope > span, :scope > b, :scope > .lbl');
+      out.push({ name: (cap && !cap.contains(r) && loose(cap)) || segLabel(box), range: false, radios: all, node: box });
+    }
+    var ss = document.querySelectorAll('select');
+    for (i = 0; i < ss.length; i++) if (!isOurs(ss[i]) && ss[i].options.length > 1) out.push({ name: sliderName(ss[i]), range: false, select: ss[i], node: ss[i] });
     return out;
   }
   // 기록표 머리글 — 실험을 돌리기 전에도 결과 이름을 알 수 있는 자리
@@ -1110,5 +1142,10 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-  window.labKit = { state: function () { return { st: st, act: snapshot(), tables: tables.length }; } };
+  window.labKit = {
+    state: function () { return { st: st, act: snapshot(), tables: tables.length }; },
+    // 추천 실험(fxtry.js)·따라오는 장면(fxmini.js)이 같은 이름 찾기를 쓴다
+    api: { compact: COMPACT, conditions: conditions, optText: optText, isName: isName, tidyName: tidyName, skipPick: SKIP_PICK, visible: visible,
+      tables: function () { return tables.map(function (t) { return t.table; }); } }
+  };
 })();

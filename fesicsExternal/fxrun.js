@@ -43,6 +43,7 @@
     io.observe(el);
   }
   api.goTo = goTo;
+  api.findScene = function () { return findScene(); };
 
   function findScene(btn) {
     var ids = ['scene', 'sim', 'stage', 'simCanvas', 'cv'], i, e;

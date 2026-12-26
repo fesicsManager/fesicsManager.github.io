@@ -67,6 +67,17 @@
     '기록이 쌓이면 [📊 그래프·CSV]로 규칙을 찾아보세요.': 'Once you have records, look for a pattern with [📊 Graph · CSV].',
     '바꾼 값과 결과 사이의 규칙을 한 문장으로 말해 보세요.': 'Describe the pattern between the value and the result in one sentence.',
     '어디요?': 'Where?', '찾기': 'Find',
+    // fxtry·fxmini: 추천 실험과 따라오는 실험 장면
+    '추천 실험': 'Suggested experiments', '👍 추천 실험': '👍 Suggested experiment', '👍 추천 실험 {0} / {1}': '👍 Suggested experiment {0} / {1}',
+    '추천 실험 {0}': 'Suggested experiment {0}', '추천 실험 {0} (마침)': 'Suggested experiment {0} (done)',
+    '‘{0}’만 바꾸면 무엇이 달라질까요?': 'What changes if you change only “{0}”?',
+    '눌러서 해 보기': 'Press to try', '✔ 해 봤어요': '✔ Done', '다음 추천 실험': 'Next suggestion',
+    '작은 값': 'Small value', '큰 값': 'Large value', '① {0}': '① {0}', '② {0}': '② {0}',
+    '①과 ②를 차례로 눌러 결과를 견줘 보세요. 다른 조건은 처음 값으로 맞춰져요.': 'Press ① and then ② to compare the results. The other settings go back to their starting values.',
+    '기록에서 달라진 것': 'What changed in the records',
+    '이번 두 기록에서는 결과가 똑같아요. 다른 값으로도 해 보세요.': 'The results are the same in these two records. Try other values too.',
+    '①과 ②의 실험 장면과 결과가 어떻게 달랐는지 말해 보세요.': 'Describe how the scene and the result differed between ① and ②.',
+    '더 해 보기': 'Try more', '접기': 'Hide', '실험 장면 보기': 'Show scene', '실험 장면': 'Experiment scene',
     // labkit: 그래프·CSV
     '📊 그래프·CSV': '📊 Graph · CSV', '⬇ CSV 저장': '⬇ Save CSV', '{0}번째 열': 'Column {0}',
     '기록이 2개 이상 모이면 그래프를 그릴 수 있어요.': 'Record at least 2 rows to draw a graph.',
