@@ -109,6 +109,13 @@
     <div class="btns" id="hidBar">
       <button type="button" id="bShowTable">표 보기</button>
     </div>
+    <!-- 수업이 끝나는 자리에서 한 줄만 받는다 — 다음 학기 준비를 지난 수업에서
+         배운 것부터 시작하게 (261227, 37차 ⑤) -->
+    <p class="hint" style="margin-top:10px"><label>이 반 수업에서 <b>다음 학기에 바꿀 한 가지</b>
+      <input type="text" id="nextTerm" style="width:100%;margin-top:4px;font-family:inherit;font-size:14px;
+        border:1.5px solid #cfe0dd;border-radius:7px;padding:5px 8px;"
+        placeholder="예) 다음에는 A·B 처음 값을 띄운 뒤, 무엇을 같게 둘지 먼저 쓰게 한다"></label>
+      <br>반마다 따로 남고, [파일로 내려받기] 에 함께 담깁니다.</p>
   </div>
 
   <div class="card hidden" id="outCard">
@@ -124,7 +131,15 @@
         placeholder="예) 2조·5조 저항 값 다시 재기"></label></p>
     <textarea id="cpOut" readonly hidden style="min-height:120px;margin-top:8px"></textarea>
     <details><summary>그 밖의 기능</summary>
-      <div class="btns"><button type="button" class="plain" id="bPrint">인쇄하기</button></div>
+      <div class="btns">
+        <button type="button" class="plain" id="bPrint">인쇄하기</button>
+        <button type="button" class="plain" id="bSave">파일로 내려받기</button>
+        <button type="button" class="plain" id="bLoad">파일에서 불러오기</button>
+        <input type="file" id="fileIn" accept=".json,application/json" hidden>
+      </div>
+      <p class="hint">모든 반의 붙여넣은 글·확인할 점·다음 학기에 바꿀 한 가지를 파일 하나로 내려받습니다.
+         다른 PC 에서 불러오면 그 반들이 그대로 열립니다. 불러온 자료는 <b>더해지고</b>,
+         이름이 겹치면 「(불러온 것)」을 붙여 따로 둡니다 — 지금 반을 덮지 않습니다.</p>
     </details>
     <p class="hint"><label>교실에 함께 띄울 토론 질문(없어도 됩니다)
       <input type="text" id="ask" style="width:100%;margin-top:4px;font-family:inherit;font-size:14px;
@@ -179,7 +194,7 @@ function saveStore(){
   try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {}
 }
 function slot(){
-  if (!store.data[store.cur]) store.data[store.cur] = {raw:'', note:''};
+  if (!store.data[store.cur]) store.data[store.cur] = {raw:'', note:'', next:''};
   return store.data[store.cur];
 }
 function drawCls(){
@@ -194,6 +209,7 @@ function openCls(quiet){
   drawCls();
   $('raw').value = slot().raw || '';
   $('note').value = slot().note || '';
+  $('nextTerm').value = slot().next || '';
   parsed = [];
   $('outCard').classList.add('hidden');
   $('hidCard').classList.add('hidden');
@@ -751,6 +767,60 @@ function run(){
 $('bRun').onclick = run;
 $('bPrint').onclick = function(){ window.print(); };
 $('cls').onchange = function(){ store.cur = this.value; saveStore(); openCls(); };
+$('nextTerm').oninput = function(){
+  slot().next = this.value;
+  saveStore();
+};
+/* ---------- 반 자료를 파일 하나로 (261227, 37차 ②) ----------
+   세 차시 기록이 그 브라우저의 칸 하나에만 있었다. 브라우저를 비우거나 PC 를
+   바꾸면 교사가 모아 둔 것이 사라지고, 동료에게 넘길 길도 없었다. */
+$('bSave').onclick = function(){
+  var d = new Date();
+  var two = function(n){ return ('0' + n).slice(-2); };
+  var name = 'fesics-모아보기-' + two(d.getFullYear() % 100) + two(d.getMonth() + 1) + two(d.getDate()) + '.json';
+  var body = JSON.stringify({what:'fesics-collect', v:1, at:d.toISOString(),
+                             list:store.list, data:store.data}, null, 1);
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], {type:'application/json'}));
+  a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
+  msg(store.list.length + '개 반을 ' + name + ' 로 내려받았어요.');
+};
+$('bLoad').onclick = function(){ $('fileIn').click(); };
+$('fileIn').onchange = function(){
+  var f = this.files && this.files[0];
+  this.value = '';
+  if (!f) return;
+  var rd = new FileReader();
+  rd.onload = function(){
+    var o = null;
+    try { o = JSON.parse(rd.result); } catch (e) {}
+    if (!o || o.what !== 'fesics-collect' || !o.list || !o.list.length || !o.data){
+      msg('이 파일은 모아 보기에서 내려받은 것이 아니에요. [파일로 내려받기] 로 만든 파일을 고르세요.');
+      return;
+    }
+    /* 덮어쓰지 않는다 — 같은 이름이면 따로 둔다 */
+    var added = 0, renamed = 0, first = '';
+    o.list.forEach(function(c){
+      var nm = c;
+      if (store.list.indexOf(nm) >= 0){ nm = c + ' (불러온 것)'; renamed++; }
+      var k = nm, i = 2;
+      while (store.list.indexOf(k) >= 0){ k = nm + ' ' + i; i++; }
+      var d = o.data[c] || {};
+      store.list.push(k);
+      store.data[k] = {raw:d.raw || '', note:d.note || '', next:d.next || ''};
+      if (!first) first = k;
+      added++;
+    });
+    saveStore();
+    if (first) store.cur = first;
+    openCls(true);
+    msg(added + '개 반을 불러왔어요' + (renamed ? ' (이름이 겹친 ' + renamed + '개는 「(불러온 것)」을 붙였어요)' : '')
+      + '. 지금 보는 반은 ' + store.cur + ' 이에요.');
+  };
+  rd.readAsText(f);
+};
 $('note').oninput = function(){ slot().note = this.value; saveStore(); };
 $('bNewCls').onclick = function(){
   var nm = ($('newCls').value || '').trim();
@@ -803,6 +873,8 @@ $('bCopy').onclick = function(){
   });
   var note = ($('note').value || '').trim();
   if (note) L.push('', '[다음에 확인할 점] ' + note);
+  var nx = ($('nextTerm').value || '').trim();
+  if (nx) L.push('[다음 학기에 바꿀 한 가지] ' + nx);
   var txt = L.join(String.fromCharCode(10));
   var ta = $('cpOut');
   ta.value = txt; ta.hidden = false;
