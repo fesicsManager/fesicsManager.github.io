@@ -154,7 +154,7 @@
 </div>
 
 <!-- 반 앞에 띄울 화면. 원본 표가 뒤에 비치면 실명이 보여 교실에서 못 썼다 (261127, 24차) -->
-<div id="show" class="hidden">
+<div id="show" class="hidden" role="dialog" aria-modal="true" aria-label="발표 화면">
   <div class="shBar">
     <button type="button" id="shPrev">◀ 앞 기록</button>
     <button type="button" id="shNext">다음 기록 ▶</button>
@@ -290,7 +290,12 @@ function parseBlock(b){
         {k:'f~2f a', u:'cm', v:pick(near, /a\s*=\s*([0-9.\-]+)/)},
         {k:'f~2f b', u:'cm', v:pick(near, /b\s*=\s*([0-9.\-]+)/)}
       ],
-      cond: pick(head, /f\s*=\s*([0-9.]+\s*cm)/),
+      /* 1차시 머리글에도 기울기가 실린다 — 표에서 보이게 함께 적는다 (261229, 43차 ⑤) */
+      cond: (function(){
+        var f = pick(head, /f\s*=\s*([0-9.]+\s*cm)/);
+        var t = pick(head, /기울기\s*(-?[0-9.]+\s*도)/);
+        return t ? (f ? f + ', 기울기 ' + t : '기울기 ' + t) : f;
+      })(),
       concl: pick(text, /^결론\s*:\s*(.*)$/m)};
   }
 
@@ -342,7 +347,20 @@ function parseBlock(b){
         {k:'병렬 전류', u:'mA', v:mAof(pa)},
         {k:'병렬 저항', u:'Ω', v:pick(pa, /전체 저항\s*([0-9.\-]+)/)}
       ],
-      cond: pick(text, /\[같게 둔 조건\]\s*(.*)$/m),
+      /* 머리글이 지고 온 전압으로 센다. 없으면 없다고 적어 교사가 1.5 V 로 센
+         결과인 줄 알게 한다 (261229, 43차 ④) */
+      volts: (function(){
+        var two = head.match(/전지 직렬\s*([0-9.]+)\s*V,\s*병렬\s*([0-9.]+)\s*V/);
+        if (two) return {s:+two[1], p:+two[2]};
+        var one = head.match(/전지\s*([0-9.]+)\s*V/);
+        if (one) return {s:+one[1], p:+one[1]};
+        return {miss:true};
+      })(),
+      cond: (function(){
+        var c = pick(text, /\[같게 둔 조건\]\s*(.*)$/m);
+        var v = pick(head, /\u2014\s*([^\]]+)\]/);
+        return v ? (c ? v + ' · ' + c : v) : c;
+      })(),
       concl: names.join(' / ')};
   }
   return {lab:'모름', team:teamOf(head), raw:text, cells:[], cond:'', concl:''};
@@ -513,14 +531,22 @@ function checkRow(r){
     return out;
   }
   if (r.lab === '회로'){
-    [[0, 1, '직렬'], [2, 3, '병렬']].forEach(function(it){
+    var V = r.volts || {miss:true};
+    /* 두 줄의 전압이 다르면 값이 저마다 맞아도 견줄 것이 없다 (261229, 43차 ④) */
+    if (V.s !== undefined && V.p !== undefined && Math.abs(V.s - V.p) > 0.05)
+      out.push('두 장면의 전압이 다릅니다 — 직렬 ' + V.s.toFixed(1) + ' V, 병렬 '
+             + V.p.toFixed(1) + ' V. 같은 전지로 재야 견줄 수 있어요.');
+    [[0, 1, '직렬', 's'], [2, 3, '병렬', 'p']].forEach(function(it){
       var I = num(r.cells[it[0]].v), R = num(r.cells[it[1]].v);
       if (I === null || R === null || R <= 0) return;
-      var exp = 1500 / R;                         /* 전지 1.5 V = 1500 mV */
-      var tol = Math.max(0.5, 1500 / (R * R) * 0.005 + 0.1);
+      var volt = V[it[3]] !== undefined ? V[it[3]] : 1.5;   /* 글에 없으면 1.5 V 로 본다 */
+      var mv = volt * 1000;
+      var exp = mv / R;
+      var tol = Math.max(0.5, mv / (R * R) * 0.005 + 0.1);
       if (Math.abs(I - exp) > tol)
-        out.push('값 확인 필요 · ' + it[2] + ' — 1.5 V와 ' + r.cells[it[1]].v + ' Ω이면 '
-               + (Math.round(exp * 10) / 10) + ' mA예요. 기록은 ' + r.cells[it[0]].v + ' mA예요.');
+        out.push('값 확인 필요 · ' + it[2] + ' — ' + volt + ' V와 ' + r.cells[it[1]].v + ' Ω이면 '
+               + (Math.round(exp * 10) / 10) + ' mA예요. 기록은 ' + r.cells[it[0]].v + ' mA예요.'
+               + (V.miss ? ' (전압이 글에 없어 1.5 V 로 보고 셌습니다)' : ''));
     });
     return out;
   }
@@ -691,7 +717,10 @@ function render(){
       var why = checkRow(r);
       if (why.length) flags.push('값 확인 필요');
       html += '<tr><td class="pick"><input type="checkbox" data-i="' + r.idx + '"></td>'
-            + '<td>' + esc(r.team || '—') + '</td>';
+            + '<td>' + (r.team ? esc(r.team)
+                : '<input class="teamIn" data-i="' + r.idx + '" inputmode="numeric" placeholder="조?"'
+                  + ' style="width:52px;font-family:inherit;font-size:13px;border:1.5px solid #d99;'
+                  + 'border-radius:6px;padding:2px 4px;">') + '</td>';
       r.cells.forEach(function(c){
         html += '<td class="' + (c.v ? (c.odd ? 'odd' : '') : 'miss') + '">'
               + (c.v ? esc(c.v) : '빔') + '</td>';
@@ -705,6 +734,21 @@ function render(){
     html += '</table>';
   });
   $('tables').innerHTML = html;
+  /* 조 번호를 안 쓰고 낸 글은 짝 찾기와 「혼자 다른 값」 셈에서 빠진다. 학생에게
+     다시 내게 하는 대신 교사가 그 자리에서 조를 쳐 넣는다 (261229, 41차 ③) */
+  $('tables').querySelectorAll('input.teamIn').forEach(function(el){
+    el.onchange = function(){
+      var v = (el.value || '').trim();
+      if (!v) return;
+      var want = +el.getAttribute('data-i'), row = null;
+      parsed.forEach(function(r){ if (r.idx === want) row = r; });
+      if (!row) return;
+      row.team = v;
+      render();
+      msg(teamWord(v) + '로 넣었어요 — 짝 찾기와 「혼자 다른 값」을 다시 셌습니다. '
+        + '조 번호가 겹치는지는 [펼치기] 를 다시 누르면 확인합니다.');
+    };
+  });
   $('outTitle').textContent = '펼친 결과 — ' + store.cur + ' · 모두 ' + parsed.length + '조';
   $('outCard').classList.remove('hidden');
   $('hidCard').classList.add('hidden');
@@ -942,6 +986,11 @@ function openShow(picked){
   $('show').classList.add('hideConcl');
   $('shToggle').textContent = '결론 보이기';
   document.body.style.overflow = 'hidden';
+  /* 겹판으로 덮기만 해서, 발표 중에도 낭독기와 Tab 은 뒤에 있는 교사용 표로
+     들어갔다 — 조 번호와 이름이 그대로 읽혔다. 열 때 뒤를 아예 끈다
+     (261229, 44차 ②) */
+  backOff(true);
+  $('shClose').focus();
   showPick = picked.slice();
   return true;
 }
@@ -988,14 +1037,25 @@ $('shToggle').onclick = function(){
   var on = $('show').classList.toggle('hideConcl');
   this.textContent = on ? '결론 보이기' : '결론 가리기';
 };
+/* 뒤쪽(교사용 표) 을 낭독기·키보드에서 넣었다 뺐다 한다 */
+function backOff(on){
+  var back = document.querySelector('.wrap');
+  if (!back) return;
+  if (on){ back.inert = true; back.setAttribute('inert', ''); back.setAttribute('aria-hidden', 'true'); }
+  else { back.inert = false; back.removeAttribute('inert'); back.removeAttribute('aria-hidden'); }
+}
 $('shClose').onclick = function(){
   $('show').classList.add('hidden');
   document.body.style.overflow = '';
+  backOff(false);
   /* 닫는 순간 조 번호와 이름이 반 앞에 드러났다 (261207, 30차 4번) */
   if (!$('outCard').classList.contains('hidden')){
     $('outCard').classList.add('hidden');
     $('hidCard').classList.remove('hidden');
   }
+  /* 겹판이 닫히면 초점이 사라져 Tab 이 쪽 맨 위로 돌아갔다 */
+  var go = $('hidCard').classList.contains('hidden') ? $('bAnon') : $('bShowTable');
+  if (go) go.focus();
 };
 $('bShowTable').onclick = function(){
   $('hidCard').classList.add('hidden');
