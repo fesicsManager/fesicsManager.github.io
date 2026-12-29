@@ -492,6 +492,86 @@ var SKY = (function(){
   };
 })();
 
+/* ---------- 결론의 방향 ----------
+   네 수가 다 맞는 조는 「값 확인 필요」에 걸리지 않아, 생각이 뒤집힌 결론이
+   2차시 발표 후보에서 그냥 빠졌다. 다만 낱말만 맞춰 보면 「직렬보다 병렬이
+   더 많다」와 「병렬보다 직렬이 더 많다」가 같은 낱말이라 잘못 짚는다.
+   견준 대상과 판단이 또렷할 때만 보고, 모호하면 아무 말도 하지 않는다
+   — 틀렸다고 잘못 찍는 쪽이 더 해롭다 (261229, 45차 ②③) */
+var MORE = /더\s*(많|크|세|높|길|오래)/;
+var LESS = /더\s*(적|작|약|낮|짧)/;
+
+function sideOf(s, A, B){            /* 결론이 더 크다고 말한 쪽 */
+  var more = MORE.test(s), less = LESS.test(s);
+  if (more === less) return null;                  /* 둘 다거나 둘 다 아님 */
+  var iA = s.indexOf(A), iB = s.indexOf(B);
+  if (iA < 0 && iB < 0) return null;
+  if (iA >= 0 && iB >= 0){
+    var ib = s.indexOf('보다');
+    if (ib < 0) return null;                       /* 둘을 다 적었는데 견준 차례가 없다 */
+    var cand = [];
+    if (iA < ib) cand.push([ib - iA, A]);
+    if (iB < ib) cand.push([ib - iB, B]);
+    if (!cand.length) return null;
+    cand.sort(function(x, y){ return x[0] - y[0]; });
+    var base = cand[0][1];
+    return {side: base === A ? B : A, bigger: more};
+  }
+  return {side: iA >= 0 ? A : B, bigger: more};
+}
+
+function conclDir(r){
+  var s = (r.concl || '').replace(/\s+/g, ' ').trim();
+  if (!s || s === '-' || r.twist) return '';
+  if (/줄 알았|줄 알|예상|생각했|처음에는|처음엔|아닐까/.test(s)) return '';
+  if ((s.match(/보다/g) || []).length > 1) return '';
+  var cw = function(i){
+    var c = r.cells[i] || {};
+    return (c.v || '') + (c.u ? ' ' + c.u : '');
+  };
+  var V = function(i){ return num(r.cells[i] && r.cells[i].v); };
+  var ask = ' 어느 두 값을 견주었는지 물어 보세요.';
+
+  if (r.lab === '회로'){
+    var ohm = /저항/.test(s) && !/전류/.test(s);
+    var i1 = ohm ? 1 : 0, i2 = ohm ? 3 : 2;
+    var a = V(i1), b = V(i2);
+    if (a === null || b === null || a === b) return '';
+    var g = sideOf(s, '직렬', '병렬');
+    if (!g) return '';
+    var claim = g.bigger ? g.side : (g.side === '직렬' ? '병렬' : '직렬');
+    if (claim === (a > b ? '직렬' : '병렬')) return '';
+    return '결론은 ' + claim + ' 쪽이 더 크다고 읽히는데, 적어 낸 값은 직렬 '
+         + cw(i1) + ' · 병렬 ' + cw(i2) + ' 예요.' + ask;
+  }
+
+  if (r.lab === '하늘'){
+    var high = /남중|고도/.test(s);
+    var j1 = high ? 1 : 0, j2 = high ? 3 : 2;
+    var x = high ? V(j1) : hm(r.cells[j1] && r.cells[j1].v);
+    var y = high ? V(j2) : hm(r.cells[j2] && r.cells[j2].v);
+    if (x === null || y === null || x === y) return '';
+    var h = sideOf(s, '하지', '동지');
+    if (!h) return '';
+    var says = h.bigger ? h.side : (h.side === '하지' ? '동지' : '하지');
+    if (says === (x > y ? '하지' : '동지')) return '';
+    return '결론은 ' + says + ' 쪽이 더 ' + (high ? '높다' : '길다')
+         + '고 읽히는데, 적어 낸 값은 하지 ' + cw(j1) + ' · 동지 ' + cw(j2) + ' 예요.' + ask;
+  }
+
+  if (r.lab === '빛'){
+    var m = /물체[가를이는]?[^.]{0,24}(멀|가까)[^.]{0,36}상[은이도가]?[^.]{0,24}(멀|가까)/.exec(s);
+    if (!m || m[1] !== m[2]) return '';
+    var a1 = V(0), b1 = V(1), a2 = V(2), b2 = V(3);
+    if (a1 === null || b1 === null || a2 === null || b2 === null) return '';
+    if ((a1 - a2) * (b1 - b2) >= 0) return '';     /* 적어 낸 값부터 서로 반대가 아니다 */
+    return '결론은 물체와 상이 같은 쪽으로 움직였다고 읽히는데, 적어 낸 값은 a '
+         + cw(0) + ' → b ' + cw(1) + ' 과 a ' + cw(2) + ' → b ' + cw(3)
+         + ' 으로 서로 반대예요.' + ask;
+  }
+  return '';
+}
+
 function checkRow(r){
   var out = [];
   if (r.twist){
@@ -716,6 +796,8 @@ function render(){
         flags.push(oddRows > 1 ? '반에서 많이 나온 값과 다름' : '혼자 다른 값');
       var why = checkRow(r);
       if (why.length) flags.push('값 확인 필요');
+      var dir = conclDir(r);
+      if (dir) flags.push('생각 확인');
       html += '<tr><td class="pick"><input type="checkbox" data-i="' + r.idx + '"></td>'
             + '<td>' + (r.team ? esc(r.team)
                 : '<input class="teamIn" data-i="' + r.idx + '" inputmode="numeric" placeholder="조?"'
@@ -729,6 +811,7 @@ function render(){
             + '<td class="left">' + (r.concl ? esc(r.concl) : '<span class="miss">없음</span>') + '</td>'
             + '<td class="flag">' + (flags.length ? esc(flags.join(' · ')) : '')
             + why.map(function(t){ return '<div class="why">' + esc(t.replace(/^값 확인 필요 · /, '')) + '</div>'; }).join('')
+            + (dir ? '<div class="why">' + esc(dir) + '</div>' : '')
             + '</td></tr>';
     });
     html += '</table>';
