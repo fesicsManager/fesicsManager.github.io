@@ -43,7 +43,9 @@
       '.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}',
       '.lk-poe{margin:0 0 14px;padding:12px 14px;border:1px solid #f3d27a;background:#fffbea;border-radius:12px;font-size:15px}',
       '.lk-poe.lk-done{border-color:#a7dcb5;background:#f0fbf3}',
-      '.lk-poe.lk-mini{padding:6px 10px;background:#fffdf3;font-size:14px}',
+      '.lk-poe.lk-mini{display:inline-block;margin:0 0 8px;padding:0;border:0;background:none;font-size:14px}',
+      '.lk-mini>.lk-link{min-height:44px;padding:6px 14px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff;font-size:14px;text-decoration:none}',
+      '.lk-poe.lk-mini>.lk-link{border-color:#f0dc9a;background:#fffdf3;color:#7a5a00}',
       '.lk-poe b.lk-t{display:block;font-size:16px;margin-bottom:4px}',
       '.lk-poe p{margin:2px 0 8px;color:#4b5563;font-size:14px}',
       '.lk-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
@@ -67,7 +69,8 @@
       '.lk-fit{font-size:13px;color:#374151}',
       '.lk-note{font-size:12px;color:#6b7280}',
       '.lk-guide{margin:0 0 10px;padding:10px 14px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:12px;font-size:15px}',
-      '.lk-guide.lk-mini{padding:2px 6px;border:0;background:none}',
+      '.lk-guide.lk-mini{display:inline-block;margin:0 8px 8px 0;padding:0;border:0;background:none}',
+      'table th{word-break:keep-all}',
       '.lk-steps{margin:4px 0 0;padding-left:1.4em}',
       '.lk-steps li{margin:3px 0}',
       '@keyframes lkPulse{0%,100%{box-shadow:0 0 0 0 rgba(37,99,235,.0)}50%{box-shadow:0 0 0 6px rgba(37,99,235,.55)}}',
@@ -522,7 +525,8 @@
   function mode() {
     if (st.reflect && st.predict) return 'done';
     if (st.predict) return observed() ? 'reflect' : 'watch';
-    return st.skip ? 'skipped' : 'ask';
+    // 처음에는 접힌 한 줄 — 실험 그림이 먼저 보이게. 단추를 누르면(skip=false) 펼친다 (261230)
+    return st.skip === false ? 'ask' : 'skipped';
   }
 
   function refreshPoe(force) {
@@ -559,7 +563,6 @@
   // 이름 안에 기호가 남아 있으면 말이 어색해진다 (261125)
   var BAD_CHAR = /[()[\]{}<>=×÷±←→∠√$—–−○●△□▲■°′″/\\|:：⁰-₟]/;
   // 결과 이름 자리에 들어온 '문장' (261125)
-  var SENTENCE = /(세요|보자|봅시다|이면|으면|려면|해요|어요|아요|예요|네요|이다|습니다|겠다|인가|은가|는가)$/;
 
   // '1차 전류'·'2단 도르래'처럼 숫자가 이름의 일부인 것은 떼지 않는다 (261224)
   var ORDINAL = /^[0-9]{1,2}(차|단|종|형|번째)(?=[\s가-힣])/;
@@ -619,40 +622,11 @@
     while (prev) { t = nodeName(prev); if (isName(t)) return t; prev = prev.previousElementSibling; }
     return '';
   }
-  // 조작하는 칸(슬라이더·고르기)의 이름들 — 이것들은 '결과'가 아니다 (261125)
-  function controlNames() {
-    var out = [];
-    var ctrls = document.querySelectorAll('input[type=range], select');
-    for (var i = 0; i < ctrls.length; i++) {
-      if (isOurs(ctrls[i])) continue;
-      var n = sliderName(ctrls[i]);
-      if (n) out.push(n);
-    }
-    return out;
-  }
   function clashes(t, list) {
     for (var i = 0; i < list.length; i++) {
       if (t === list[i] || t.indexOf(list[i]) >= 0 || list[i].indexOf(t) >= 0) return true;
     }
     return false;
-  }
-  function resultName(avoid) {
-    // 결과는 읽은 값이 적히는 자리에서만 찾는다. 표 머리글은 조작 칸 이름이 섞여 있어 쓰지 않는다.
-    var sels = ['.readout span', '[class*=readout] span', '.analysis-card span', '[class*=analysis] span',
-                '[class*=stat] span', '[class*=result] span', '.measure span', '[class*=measure] span', 'dt'];
-    var ctrl = controlNames();
-    for (var i = 0; i < sels.length; i++) {
-      var list = document.querySelectorAll(sels[i]);
-      for (var k = 0; k < list.length; k++) {
-        if (isOurs(list[k])) continue;
-        var t = tidyName(list[k].textContent);
-        if (!isName(t) || SKIP_RESULT.test(t) || SKIP_PICK.test(t) || SKIP_B.test(t) || SENTENCE.test(t)) continue;
-        if (t === avoid || t.indexOf(avoid) >= 0 || avoid.indexOf(t) >= 0) continue;
-        if (clashes(t, ctrl)) continue;
-        return t;
-      }
-    }
-    return '';
   }
   // 받침이 있으면 앞엣것, 없으면 뒤엣것
   // 끝 글자를 소리 내어 읽었을 때 받침이 있으면 앞엣것(을·은), 없으면 뒤엣것(를·는)
@@ -830,49 +804,23 @@
     return '';
   }
   var TAIL_SIZE = ['커질 것 같아요', '작아질 것 같아요', '그대로일 것 같아요'];
-  var TAIL_VAGUE = ['달라질 것 같아요', '비슷할 것 같아요', '반대가 될 것 같아요'];
   function predictIdeas() {
     try {
       // 실험이 직접 적어 둔 예측 문장이 있으면 그것 (window.labGuide.predict = { head, tails }) — 261230
       var own = window.labGuide && window.labGuide.predict;
       if (own) return { a: '', b: '', tails: own.tails, list: own.tails.map(function (t) { return own.head + ' ' + t; }) };
-      // ① 실험이 알려 준 이름으로 — '공기 습도를 크게 하면 일교차는 …' (261127)
+      // 조작 칸과 결과 칸의 이름을 모두 찾았을 때만 문장을 지어 준다 — '공기 습도를 크게 하면 일교차는 …'
+      // '결과도 커질 것 같아요'처럼 뜻이 흐린 문장은 넣지 않고 빈 칸으로 둔다 (261230)
       var info = labInfo();
-      if (info) {
-        var A = info.ctrl.name, B = info.size ? info.out : '', head;
-        var tailB = B ? B + josa(B, '은', '는') + ' ' : '';
-        if (info.ctrl.range && !CHOICEY.test(A)) {
-          head = A + josa(A, '을', '를') + ' 크게 하면 ' + (tailB || '결과도 ');
-        } else {
-          var opt = otherOption(info.ctrl);
-          head = A + josa(A, '을', '를') + (opt ? " '" + opt + "'" + roJosa(opt) + ' 바꾸면 ' : ' 바꾸면 ') + (tailB || '결과가 ');
-        }
-        var t1 = (B || info.ctrl.range) ? TAIL_SIZE : TAIL_VAGUE;
-        return { a: A, b: B, tails: t1, list: [head + t1[0], head + t1[1], head + t1[2]] };
-      }
-      // ② 틀을 모르는 실험은 화면을 더듬어 찾는다 (예전 방식)
-      var rs = Array.prototype.filter.call(document.querySelectorAll('input[type=range]'),
-        function (e) { return !isOurs(e) && usable(e); });
-      var A2 = '';
-      for (var i = 0; i < rs.length && !A2; i++) {
-        var nm = sliderName(rs[i]);
-        if (nm && !SKIP_PICK.test(nm)) A2 = nm;     // 고르기식 조작은 건너뛴다
-      }
-      var B2 = A2 ? resultName(A2) : '';
-      // 이름을 못 찾아도 빈 칸으로 두지 않는다 — 점점 두루뭉술한 문장으로 내려간다 (261125)
-      var head2, tails = TAIL_SIZE;
-      if (A2 && B2) head2 = A2 + josa(A2, '을', '를') + ' 크게 하면 ' + B2 + josa(B2, '은', '는') + ' ';
-      else if (A2) head2 = A2 + josa(A2, '을', '를') + ' 크게 하면 결과도 ';
-      else if (rs.length) head2 = '값을 크게 하면 결과도 ';
+      if (!info || !info.out || !info.size) return null;
+      var A = info.ctrl.name, B = info.out, head = A + josa(A, '을', '를');
+      if (info.ctrl.range && !CHOICEY.test(A)) head += ' 크게 하면 ';
       else {
-        // 슬라이더가 없는 실험 — '크게 한다'는 말이 안 맞는다
-        head2 = '바꿔 보면 결과가 ';
-        tails = TAIL_VAGUE;
+        var opt = otherOption(info.ctrl);
+        head += (opt ? " '" + opt + "'" + roJosa(opt) : '') + ' 바꾸면 ';
       }
-      return {
-        a: A2, b: B2, tails: tails,
-        list: [head2 + tails[0], head2 + tails[1], head2 + tails[2]]
-      };
+      head += B + josa(B, '은', '는') + ' ';
+      return { a: A, b: B, tails: TAIL_SIZE, list: TAIL_SIZE.map(function (t) { return head + t; }) };
     } catch (e) { return null; }
   }
 
@@ -1002,7 +950,7 @@
 
   // ---------- 시작 안내: 이렇게 해 보세요 ----------
   // 처음 연 학생이 "뭘 해야 할지" 알도록 화면에 있는 조작(슬라이더·기록 버튼·기록표)을 찾아 3단계로 알려 준다.
-  // 닫으면 실험마다 기억하고, 작은 [❔ 이렇게 해 보세요] 링크만 남긴다.
+  // 처음에는 [❔ 이렇게 해 보세요] 단추만 보이고, 누르면 펼친다. 펼친 것은 실험마다 기억한다 (261230 실험 그림을 먼저).
   var guide = null;
 
   function visible(e) { return !!(e && e.getClientRects().length); }
@@ -1045,6 +993,8 @@
   function pulse(target) {
     if (!target) return;
     // 숨은 탭 안에 있으면 그 탭을 먼저 연다
+    var fold = target.closest('details');
+    if (fold) fold.open = true;
     if (!visible(target)) {
       var panel = target.closest('[id^="tab-"], [role=tabpanel], .tab-panel, .panel');
       var id = panel && panel.id;
@@ -1058,9 +1008,9 @@
 
   function drawGuide() {
     guide.innerHTML = '';
-    if (st.guide === 'closed') {
+    if (st.guide !== 'open') {
       guide.className = 'lk-ui lk-guide lk-mini';
-      guide.appendChild(button('❔ 이렇게 해 보세요', 'lk-link', function () { st.guide = null; save(); drawGuide(); }));
+      guide.appendChild(button('❔ 이렇게 해 보세요', 'lk-link', function () { st.guide = 'open'; save(); drawGuide(); }));
       return;
     }
     guide.className = 'lk-ui lk-guide';
@@ -1088,7 +1038,7 @@
     else { var h = poeHost(); h.parent.insertBefore(guide, h.before); }
     drawGuide();
     // 기록표는 조금 뒤에 잡히므로(rescan) 한 번 더 그려 3단계 문구를 맞춘다
-    setTimeout(function () { if (st.guide !== 'closed') drawGuide(); }, 900);
+    setTimeout(function () { if (st.guide === 'open') drawGuide(); }, 900);
   }
 
   // ---------- 간단히 보기(?compact=1) ----------
@@ -1120,6 +1070,28 @@
     var t = setInterval(function () { sendHeight(); if (++n > 40) clearInterval(t); }, 500);
   }
 
+  // 표가 칸보다 넓어 오른쪽이 잘려 보이면 옆으로 밀 수 있다고 알린다 (261230)
+  function wideTables() {
+    Array.prototype.forEach.call(document.querySelectorAll('table'), function (t) {
+      if (isOurs(t) || !visible(t)) return;
+      var box = t;
+      for (var i = 0; box && i < 4 && !/auto|scroll/.test(getComputedStyle(box).overflowX); i++) box = box.parentElement;
+      if (!box || i === 4 || box === document.body || box === document.documentElement) return;
+      var wide = box.scrollWidth > box.clientWidth + 6, tip = box.lkTip;
+      if (wide && !tip) {
+        tip = box.lkTip = el('div', 'lk-ui lk-note', '↔ 표를 옆으로 밀면 오른쪽 칸도 보여요.');
+        box.parentNode.insertBefore(tip, box);
+      }
+      if (tip) tip.style.display = wide ? '' : 'none';
+    });
+  }
+  function watchWide() {
+    var timer = 0, later = function () { clearTimeout(timer); timer = setTimeout(wideTables, 600); };
+    later();
+    window.addEventListener('resize', later);
+    document.addEventListener('click', later, true);
+  }
+
   function hideHead() {
     var h1 = document.querySelector('h1');
     if (!h1 || h1.closest('#fxPrinciple')) return;
@@ -1140,6 +1112,7 @@
 
   function init() {
     style();
+    watchWide();
     if (COMPACT) {
       hideHead();
       watchTables();
