@@ -20,6 +20,14 @@
 
   if (parentWindow === window) return;
 
+  // 페직스 카드 안에서는 강의 노트 맨 위의 '← 실험으로 · 실험 목록' 줄을 숨긴다.
+  // 누르면 카드 안에 실험 전체 목록이 열려 돌아올 길이 없었다. 노트를 따로 열면 그대로 보인다 (261230)
+  if (location.pathname.indexOf('/fesicsExternal/notes/') !== -1) {
+    var hideTopbar = document.createElement('style');
+    hideTopbar.textContent = '.topbar{display:none!important}';
+    document.head.appendChild(hideTopbar);
+  }
+
   function referrerOrigin() {
     try {
       if (!document.referrer) return '';
