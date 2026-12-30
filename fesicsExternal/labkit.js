@@ -779,7 +779,7 @@
   }
   function labInfo() {
     try {
-      var list = controlList(), labels = [], i;
+      var list = controlList().filter(function (c) { return usable(c.node); }), labels = [], i;
       if (!list.length) return null;
       for (i = 0; i < list.length; i++) if (list[i].name) labels.push(list[i].name);
       // 조작할 칸: 슬라이더를 먼저 보고, 없으면 고르기 단추를 쓴다
@@ -833,6 +833,9 @@
   var TAIL_VAGUE = ['달라질 것 같아요', '비슷할 것 같아요', '반대가 될 것 같아요'];
   function predictIdeas() {
     try {
+      // 실험이 직접 적어 둔 예측 문장이 있으면 그것 (window.labGuide.predict = { head, tails }) — 261230
+      var own = window.labGuide && window.labGuide.predict;
+      if (own) return { a: '', b: '', tails: own.tails, list: own.tails.map(function (t) { return own.head + ' ' + t; }) };
       // ① 실험이 알려 준 이름으로 — '공기 습도를 크게 하면 일교차는 …' (261127)
       var info = labInfo();
       if (info) {
@@ -849,7 +852,7 @@
       }
       // ② 틀을 모르는 실험은 화면을 더듬어 찾는다 (예전 방식)
       var rs = Array.prototype.filter.call(document.querySelectorAll('input[type=range]'),
-        function (e) { return !isOurs(e); });
+        function (e) { return !isOurs(e) && usable(e); });
       var A2 = '';
       for (var i = 0; i < rs.length && !A2; i++) {
         var nm = sliderName(rs[i]);
@@ -1003,9 +1006,14 @@
   var guide = null;
 
   function visible(e) { return !!(e && e.getClientRects().length); }
+  // 학생이 쓸 수 있는 칸인가 — 숨겨 둔 칸을 보고 '슬라이더 2개를 움직이세요' 하던 것을 막는다 (261230)
+  // 다른 탭 안에 있어 잠깐 안 보이는 것은 쓸 수 있는 칸이다. 액자째 숨어 있으면(모두 안 보임) 가리지 않는다.
+  function usable(e) {
+    return visible(e) || !visible(document.body) || !!e.closest('[id^="tab-"], [role=tabpanel], .tab-panel');
+  }
   function controls() {
-    var ranges = Array.prototype.filter.call(document.querySelectorAll('input[type=range]'), function (e) { return !isOurs(e); });
-    var buttons = Array.prototype.filter.call(document.querySelectorAll('button'), function (b) { return !isOurs(b) && b.id !== 'fxSoundBtn'; });
+    var ranges = Array.prototype.filter.call(document.querySelectorAll('input[type=range]'), function (e) { return !isOurs(e) && usable(e); });
+    var buttons = Array.prototype.filter.call(document.querySelectorAll('button'), function (b) { return !isOurs(b) && b.id !== 'fxSoundBtn' && usable(b); });
     var label = function (b) { return (b.textContent || '').replace(/\s+/g, ' ').trim(); };
     var rec = buttons.filter(function (b) { var t = label(b); return /기록/.test(t) && !/지우|삭제|초기화|보유/.test(t); })[0] || null;
     // 실행 버튼: ▶ 표시 → 시작·측정 같은 말 → '…확인하기' 순으로 찾는다(탭·힌트·안내 버튼은 뺀다)
@@ -1018,6 +1026,9 @@
   }
 
   function guideSteps() {
+    // 실험이 직접 적어 둔 안내 (window.labGuide.steps = [{ text, find }]) — 261230
+    var own = window.labGuide && window.labGuide.steps;
+    if (own) return own.map(function (s) { return { text: s.text, target: s.find ? document.querySelector(s.find) : null }; });
     var c = controls();
     var steps = [];
     if (c.ranges.length) steps.push({ text: '슬라이더' + (c.ranges.length > 1 ? ' ' + c.ranges.length + '개' : '') + '를 움직여 값을 바꿔 보세요.', target: c.ranges[0] });
