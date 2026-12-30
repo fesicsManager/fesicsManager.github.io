@@ -24,6 +24,13 @@
     return ctx;
   }
 
+  // 모든 소리가 지나는 길목. 끄면 이미 예약해 둔 소리까지 바로 멎는다 (261230)
+  var master = null;
+  function out(a) {
+    if (!master) { master = a.createGain(); master.gain.value = on ? 1 : 0; master.connect(a.destination); }
+    return master;
+  }
+
   // 음 하나: 주파수, 시작 지연(초), 길이(초), 파형, 음량 배율, 끝 주파수(글리산도)
   function tone(f, t0, dur, type, g, f2) {
     var a = ac(); if (!a) return;
@@ -36,7 +43,7 @@
     v.gain.setValueAtTime(0.0001, t);
     v.gain.exponentialRampToValueAtTime(peak, t + 0.008);
     v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(v); v.connect(a.destination);
+    o.connect(v); v.connect(out(a));
     o.start(t); o.stop(t + dur + 0.02);
   }
 
@@ -48,7 +55,7 @@
     s.buffer = b; f.type = 'bandpass'; f.Q.value = 1.2;
     f.frequency.setValueAtTime(700, t); f.frequency.exponentialRampToValueAtTime(2400, t + 0.12);
     v.gain.setValueAtTime(VOL * 0.9, t); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
-    s.connect(f); f.connect(v); v.connect(a.destination); s.start(t);
+    s.connect(f); f.connect(v); v.connect(out(a)); s.start(t);
   }
 
   var SFX = {
@@ -85,14 +92,14 @@
       o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f2, t + 0.25);
       v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(peak, t + 0.005);
       v.gain.exponentialRampToValueAtTime(0.0001, t + len);
-      o.connect(v); v.connect(a.destination); o.start(t); o.stop(t + len + 0.05);
+      o.connect(v); v.connect(out(a)); o.start(t); o.stop(t + len + 0.05);
     }
     part(f0, 68, g, ring);                       // 가죽의 기본 떨림
     part(f0 * 1.59, 68 * 1.59, g * 0.35, ring * 0.35); // 가죽의 두 번째 떨림 모양
     var s = noise(a), f = a.createBiquadFilter(), v = a.createGain();   // 북채가 닿는 소리
     f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 0.8;
     v.gain.setValueAtTime(g * 0.6, t); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-    s.connect(f); f.connect(v); v.connect(a.destination); s.start(t); s.stop(t + 0.08);
+    s.connect(f); f.connect(v); v.connect(out(a)); s.start(t); s.stop(t + 0.08);
   }
 
   // 지진 울림: kind 'P'(짧고 빠르게 덜덜) / 'S'(낮고 크게 출렁), dur 초, t0 몇 초 뒤, stop 0~1 이면 그 지점에서 끊김(S파가 외핵에서 멈출 때)
@@ -108,7 +115,7 @@
     v.gain.exponentialRampToValueAtTime(peak, t + (S ? 0.25 : 0.04));
     if (stop) v.gain.setValueAtTime(peak, t + end * 0.6);
     v.gain.exponentialRampToValueAtTime(0.0001, t + end + (stop ? 0.15 : 0.3));
-    s.connect(f); f.connect(wob); wob.connect(v); v.connect(a.destination);
+    s.connect(f); f.connect(wob); wob.connect(v); v.connect(out(a));
     s.start(t); lfo.start(t); s.stop(t + end + 0.4); lfo.stop(t + end + 0.4);
   }
 
@@ -124,7 +131,7 @@
     v.gain.setValueAtTime(0.0001, t);
     v.gain.exponentialRampToValueAtTime(Math.max(0.0002, VOL * 4 * peak), t + (rise || 0.005));
     v.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    s.connect(f); f.connect(v); v.connect(a.destination);
+    s.connect(f); f.connect(v); v.connect(out(a));
     s.start(t, Math.random()); s.stop(t + len + 0.05);
   }
   // 주파수가 미끄러지는 음 한 번(쿵·통의 몸통, 물방울)
@@ -134,7 +141,7 @@
     o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + len);
     v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(Math.max(0.0002, VOL * 4 * peak), t + 0.004);
     v.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    o.connect(v); v.connect(a.destination); o.start(t); o.stop(t + len + 0.05);
+    o.connect(v); v.connect(out(a)); o.start(t); o.stop(t + len + 0.05);
   }
 
   var PH = {
@@ -178,7 +185,7 @@
       for (var i = 1; i < 8; i++) o.frequency.setValueAtTime(60 + Math.random() * 900, t + i * 0.012);
       v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(VOL * (0.6 + 1.2 * p), t + 0.003);
       v.gain.exponentialRampToValueAtTime(0.0001, t + 0.06 + 0.1 * p);
-      o.connect(v); v.connect(a.destination); o.start(t); o.stop(t + 0.2 + 0.1 * p);
+      o.connect(v); v.connect(out(a)); o.start(t); o.stop(t + 0.2 + 0.1 * p);
     },
     // 웅: 전류가 흐르는 동안 낮게 울림(전자석·전동기). dur 초
     hum: function (power, dur, t0) {
@@ -187,7 +194,7 @@
       o.type = 'sawtooth'; o.frequency.value = 60 + 60 * p; f.type = 'lowpass'; f.frequency.value = 500;
       v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(pk, t + 0.08);
       v.gain.setValueAtTime(pk, t + Math.max(0.09, d - 0.1)); v.gain.exponentialRampToValueAtTime(0.0001, t + d);
-      o.connect(f); f.connect(v); v.connect(a.destination); o.start(t); o.stop(t + d + 0.05);
+      o.connect(f); f.connect(v); v.connect(out(a)); o.start(t); o.stop(t + d + 0.05);
     },
     // 휘이: 바람. dur 초
     wind: function (power, dur, t0) {
@@ -199,7 +206,7 @@
       f.frequency.linearRampToValueAtTime(350 + 400 * p, t + d);
       v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(pk, t + d * 0.35);
       v.gain.exponentialRampToValueAtTime(0.0001, t + d);
-      s.connect(f); f.connect(v); v.connect(a.destination); s.start(t, Math.random()); s.stop(t + d + 0.05);
+      s.connect(f); f.connect(v); v.connect(out(a)); s.start(t, Math.random()); s.stop(t + d + 0.05);
     },
     // 쏴아: 비. dur 초
     rain: function (power, dur, t0) {
@@ -208,7 +215,7 @@
       f.type = 'highpass'; f.frequency.value = 1500 - 700 * p;
       v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(pk, t + 0.3);
       v.gain.setValueAtTime(pk, t + Math.max(0.31, d - 0.4)); v.gain.exponentialRampToValueAtTime(0.0001, t + d);
-      s.connect(f); f.connect(v); v.connect(a.destination); s.start(t, Math.random()); s.stop(t + d + 0.05);
+      s.connect(f); f.connect(v); v.connect(out(a)); s.start(t, Math.random()); s.stop(t + d + 0.05);
       for (var i = 0, n = Math.round(d * (3 + 10 * p)); i < n; i++) PH.drip(Math.random() * 0.6, (+t0 || 0) + Math.random() * (d - 0.2));
     },
     // 보글보글: 거품이 생길 때(끓음·기체 발생). dur 초
@@ -244,7 +251,7 @@
       o.type = type || 'sine'; o.frequency.value = Math.max(20, Math.min(12000, +hz || 440));
       v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(pk, t + 0.02);
       v.gain.setValueAtTime(pk, t + d * 0.6); v.gain.exponentialRampToValueAtTime(0.0001, t + d);
-      o.connect(v); v.connect(a.destination); o.start(t); o.stop(t + d + 0.05);
+      o.connect(v); v.connect(out(a)); o.start(t); o.stop(t + d + 0.05);
     },
     // 쉭: 기체가 새거나 뿜어질 때. dur 초
     hiss: function (power, dur, t0) {
@@ -256,6 +263,17 @@
       var a = ac(); if (!a) return; var p = clamp(power, 0.6), t = at(a, t0);
       burst(a, t, 'lowpass', 3000, 300, 0.7, 0.25 + 0.45 * p, 0.12 + 0.12 * p);
       body(a, t, 180, 60, 0.3 + 0.4 * p, 0.1);
+    }
+,
+    // 틱: 방사선 측정기 한 번
+    geiger: function (power, t0) {
+      var a = ac(); if (!a) return; var p = clamp(power, 0.5), t = at(a, t0);
+      burst(a, t, 'bandpass', 2600, 2600, 1.5, 0.35 + 0.4 * p, 0.018, 0.001);
+    },
+    // 쿵쿵 이어서: 1분에 bpm 번 빠르기로 dur 초 동안
+    beats: function (bpm, dur, t0, power) {
+      var gap = 60 / Math.max(20, Math.min(240, +bpm || 70)), d = Math.min(8, +dur || 4);
+      for (var i = 0; i * gap < d; i++) PH.heart(power == null ? 0.7 : power, (+t0 || 0) + i * gap);
     }
   };
   var phLast = {};
@@ -339,6 +357,49 @@
     }).observe(document.body, { childList: true, subtree: true });
   }
 
+  /* ── 실험을 실행하면 그 실험의 현상 소리를 낸다 (261230) ──
+   * 공통 틀(LAB) 실험은 LAB 에 sound(s, p, r, T, t0) 를 적고, 실행 부분에서 fxSound.scene(LAB, p, r, ANIM_MS) 를 부른다.
+   *   s = fxSound, p = 고른 조건, r = 계산 결과, T = 애니메이션 길이(초), t0 = 애니메이션이 시작되는 때(초)
+   *   돌려준 문장은 실행 단추 아래에 '무슨 소리인지' 안내로 보인다. */
+  function note(text) {
+    var b = document.getElementById('runBtn'); if (!b) return;
+    var n = document.getElementById('fxSoundNote');
+    if (!n) {
+      n = document.createElement('p'); n.id = 'fxSoundNote';
+      n.style.cssText = 'margin:.45rem 0 0;font-size:.86rem;line-height:1.45;color:#4A5868;word-break:keep-all;flex-basis:100%';
+      b.parentNode.insertBefore(n, b.nextSibling);
+    }
+    n.textContent = on && text ? '🔊 ' + text : '';
+    n.style.display = n.textContent ? '' : 'none';
+  }
+  window.fxSound.note = note;
+  window.fxSound.scene = function (lab, p, r, ms) {
+    if (!on || !lab || typeof lab.sound !== 'function' || !r || r.fail) return;
+    try { note(lab.sound(window.fxSound, p, r, (ms || 1400) / 1000, 0.3)); } catch (e) {}
+  };
+
+  /* ── 소리 켜기·끄기를 페직스 홈페이지와 맞춘다: 한 곳에서 끄면 모두 꺼진다 (261230) ── */
+  var paintBtn = function () {};
+  function setOn(v, tell) {
+    on = v;
+    try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
+    if (master) master.gain.value = on ? 1 : 0;
+    if (!on) note('');
+    paintBtn();
+    if (tell) tellHome({ type: 'sound', on: on });
+  }
+  function tellHome(m) {
+    if (window.parent === window) return;
+    m.src = 'fesics-lab';
+    try { window.parent.postMessage(m, '*'); } catch (e) {}
+  }
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.source !== window.parent || window.parent === window || !d || d.src !== 'fesics' || d.type !== 'sound' || typeof d.on !== 'boolean') return;
+    if (!/^https:\/\/([a-z0-9-]+\.)?fesics\.(kr|co\.kr)$|^https?:\/\/localhost(:\d+)?$/.test(e.origin)) return;
+    if (d.on !== on) setOn(d.on, false);
+  });
+
   function button() {
     var b = document.createElement('button');
     b.type = 'button'; b.id = 'fxSoundBtn';
@@ -347,11 +408,10 @@
       'border:1px solid rgba(0,0,0,.15);background:rgba(255,255,255,.85);font-size:14px;line-height:1;cursor:pointer;' +
       'box-shadow:0 1px 4px rgba(0,0,0,.15);padding:0;opacity:.75';
     function paint() { b.textContent = on ? '🔊' : '🔇'; b.title = on ? '효과음 끄기' : '효과음 켜기'; }
+    paintBtn = paint;
     paint();
     b.addEventListener('click', function () {
-      on = !on;
-      try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {}
-      paint();
+      setOn(!on, true);
       if (on) play('press', null, true);
     });
     b.addEventListener('mouseenter', function () { b.style.opacity = '1'; });
@@ -359,7 +419,7 @@
     document.body.appendChild(b);
   }
 
-  function init() { button(); watch(); }
+  function init() { button(); watch(); tellHome({ type: 'sound-ask', on: on }); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
