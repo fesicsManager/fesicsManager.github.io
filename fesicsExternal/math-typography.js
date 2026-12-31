@@ -60,9 +60,15 @@
       } else if (/[A-Za-zα-ωΑ-Ω]/.test(c)) {
         var fn = text.slice(i).match(/^(sin|cos|tan|ln|log|exp)(?![a-z])/);
         row.appendChild(element('mi', fn ? fn[0] : c)); i += fn ? fn[0].length : 1;
-      } else if (/\s/.test(c)) { i++; }
+      } else if (/\s/.test(c)) {
+        // 한글 낱말과 이웃 글자 사이의 띄어쓰기를 살린다(MathML 은 빈칸을 버린다). 연산 기호 옆은 그대로 둔다.
+        var before = text[i - 1] || '';
+        while (i < text.length && /\s/.test(text[i])) i++;
+        var after = text[i] || '', operator = /[+−\-×÷·=,()[\]{}|/<>≈≤≥…⋯√]/;
+        if (before && after && /[가-힣]/.test(before + after) && !operator.test(before) && !operator.test(after)) row.appendChild(element('mtext', '\u00a0'));
+      }
       else if (/[가-힣]/.test(c)) {
-        var word = text.slice(i).match(/^[가-힣]+/)[0]; row.appendChild(element('mtext', word)); i += word.length;
+        var word = text.slice(i).match(/^[가-힣]+(?: +[가-힣]+)*/)[0].replace(/ +/g, '\u00a0'); row.appendChild(element('mtext', word)); i += word.length;
       } else { row.appendChild(element('mo', c)); i++; }
     }
   }
