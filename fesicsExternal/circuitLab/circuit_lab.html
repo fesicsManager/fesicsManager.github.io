@@ -2422,17 +2422,23 @@ function goPair(n){
     var hm = ('0' + dt.getHours()).slice(-2) + ':' + ('0' + dt.getMinutes()).slice(-2);
     return (dt.toDateString() === now.toDateString() ? '오늘 ' : (dt.getMonth() + 1) + '월 ' + dt.getDate() + '일 ') + hm;
   }
-  var kept = false;
+  /* 실험 전 예측도 이 기록에 속한다. 표가 비어 있어도 예측만 남아 있으면 앞사람 것이므로
+     되묻고, 무엇이 남았는지 상자에 그대로 보여 준다 (270101, 53차) */
+  var PKEY = 'fxPredict:' + location.pathname;
+  var pGot = ''; try { pGot = localStorage.getItem(PKEY) || ''; } catch (e) {}
+  var kept = !!pGot;
   VAL.forEach(function(id2){ if ((o[MAP[id2]] || '').trim()) kept = true; });
   if (!kept) { fill(o); syncSheetLink(); }
   else {
     var box = document.getElementById('nResume');
     var when = whenWord(o.at);
+    var whoT = (o[MAP.nTeam] || '').trim();
     document.getElementById('nResumeMsg').textContent =
-      '이 기기에 적어 둔 기록이 있어요' + (when ? ' · ' + when : '') + '. '
-      + (o.sig && o.sig !== SIG
-         ? '지금 연 주소와 다른 장면에서 적은 기록입니다. 내 기록이 아니면 [새 기록 시작]을 누르세요.'
-         : '내 기록이 맞으면 이어 쓰고, 아니면 새로 시작하세요.');
+      '이 기기에 ' + (whoT ? whoT + '조 ' : '') + '기록이 있어요' + (when ? ' · ' + when : '')
+      + (pGot ? ' · 실험 전 예측 「' + pGot + '」' : '') + '. '
+      + (o.sig && o.sig !== SIG ? '지금 연 주소와 다른 장면에서 적은 기록입니다. ' : '')
+      + '우리 조 기록이면 [이어 쓰기], 다른 조 기록이면 [새 기록 시작]을 누르세요.'
+      + (pGot ? ' 새로 시작하면 예측도 함께 비웁니다.' : '');
     box.classList.remove('hidden');
     syncSheetLink();
     document.getElementById('nResumeGo').onclick = function(){
@@ -2441,11 +2447,14 @@ function goPair(n){
       document.getElementById('nMsg').textContent = '앞서 적던 기록을 이어 씁니다.';
     };
     document.getElementById('nResumeNew').onclick = function(){
-      try { localStorage.setItem(KEY + ':prev', JSON.stringify(o)); } catch (e) {}
+      /* 예측도 같은 기록이다 — 함께 남겨 두고 함께 비운다 (270101, 53차) */
+      try { o.pred = pGot; localStorage.setItem(KEY + ':prev', JSON.stringify(o)); } catch (e) {}
+      try { localStorage.removeItem(PKEY); } catch (e) {}
+      document.dispatchEvent(new Event('fxRecordReset'));
       for (var id3 in MAP) document.getElementById(id3).value = '';
       store();
       box.classList.add('hidden');
-      document.getElementById('nMsg').textContent = '빈 표로 새로 시작합니다. 앞 기록은 이 기기에 남겨 두었어요.';
+      document.getElementById('nMsg').textContent = '빈 표로 새로 시작합니다. 예측도 비웠어요. 앞 기록은 이 기기에 남겨 두었어요.';
     };
   }
   /* 빛은 f 를, 하늘은 날짜·위도를 글에 적는데 회로만 조건을 적지 않아, 모아 보기가
@@ -2852,6 +2861,7 @@ try {
   var ask = document.getElementById('nAsk');
   if (!card || !ask) return;
   var KEY = 'fxPredict:' + location.pathname;
+  var lockWas = false;
   var got = '';
   try { got = localStorage.getItem(KEY) || ''; } catch (e) {}
 
@@ -2900,12 +2910,28 @@ try {
     var s = document.createElement('span');
     s.innerHTML = '\ud83d\udcdd 처음 고른 답: <b></b>';
     s.querySelector('b').textContent = got;
+    box.appendChild(s);
+    /* 값을 재기 시작한 뒤에도 고칠 수 있으면, 처음부터 맞게 예상한 것처럼 바꿀 수 있다.
+       첫 값이 들어오기 전까지만 고치게 한다 (270101, 53차) */
+    if (started()){
+      var lock = document.createElement('span');
+      lock.style.cssText = 'color:#4a636a;font-size:12px;';
+      lock.textContent = ' · 측정을 시작해 그대로 둡니다';
+      box.appendChild(lock);
+      return;
+    }
     var again = document.createElement('button');
     again.type = 'button'; again.className = 'act';
     again.style.cssText = 'margin-left:8px;font-size:12px;padding:3px 8px;min-height:0;';
     again.textContent = '고치기';
     again.onclick = function(){ save(''); };
-    box.appendChild(s); box.appendChild(again);
+    box.appendChild(again);
+  }
+  function started(){
+    return VALS.some(function(i){
+      var e = document.getElementById(i);
+      return e && (e.value || '').trim();
+    });
   }
   function refresh(){
     var full = got && VALS.every(function(i){
@@ -2914,7 +2940,11 @@ try {
     });
     line.hidden = !full;
     if (full) line.innerHTML = '<b>처음 고른 답과 실제 결과를 견줘 보세요.</b> ' + DONE;
+    if (got && started() !== lockWas){ lockWas = started(); draw(); }
   }
+  /* 「새 기록 시작」은 표와 함께 예측도 비운다 — 앞 조의 예측이 새 조의 측정과
+     짝지어지면 예측 상자가 뜻을 잃는다 (270101, 53차) */
+  document.addEventListener('fxRecordReset', function(){ save(''); });
   card.insertBefore(box, card.firstElementChild ? card.firstElementChild.nextSibling : null);
   ask.parentNode.insertBefore(line, ask);
   draw(); refresh();
